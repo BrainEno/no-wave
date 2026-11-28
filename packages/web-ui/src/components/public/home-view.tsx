@@ -106,7 +106,7 @@ export function HomePageView({ locale, featured, latest, popular, genres }: Home
                 );
               })}
             </div>
-          ) : <div className="nw-mt-48"><EmptyState title={ui.home.empty} body="" /></div>}
+          ) : <div className="nw-mt-48"><EmptyState level={3} title={ui.home.empty} body="" /></div>}
           {/*
             Works four to six of the shelf. They are rows rather than images
             because the triptych is a stage and a stage holds three; the order

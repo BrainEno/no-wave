@@ -198,25 +198,6 @@ RTO; the cross-engine recovery design.
 
 ---
 
-## U-07 — Accessibility beyond the three audited surfaces
-
-**Class: A — the repository can close this** · Tracked as roadmap item 21 (Phase 4).
-
-**The question.** Which surfaces does "accessible" cover, and how is that proved?
-
-**Why it is open.** `e2e/accessibility.spec.ts` runs axe against the home page, an
-article page and the writing desk, and checks the first keyboard stop and touch
-targets. The rest of the product — the comment editor, messages, the account
-pages, search, the tag and category pages, the archive, and the dialogs — is not
-covered by that scan. Nothing decides whether those surfaces are in scope.
-
-**Blocked until answered.** Nothing is blocked: this is a coverage gap. The
-traceability row stays `partial` until the additional surfaces are scanned and
-fixed, and until the definition of "no serious violation" is written down once
-instead of being re-decided per page.
-
----
-
 ## U-09 — Whether the site is installable and readable offline
 
 **Class: B — product decision** · Tracked as roadmap item 21 (Phase 4).

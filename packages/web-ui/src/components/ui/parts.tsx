@@ -74,11 +74,19 @@ export function SectionHeading({ zh, latin, aside, locale }: { zh: string; latin
   );
 }
 
-export function EmptyState({ title, body, href, action }: { title: string; body: string; href?: string; action?: string }) {
+/**
+ * 空状态：一个页面或一个分区没有内容时的那句话。
+ *
+ * 标题层级由调用方决定，因为空状态可能出现在两个位置：紧跟页首 h1 之后
+ * （此时它是 h2），或者出现在一个已经有 h2 的分区里（此时它是 h3）。层级
+ * 跳级会让读屏用户以为漏读了一段，所以这里不写死一个级别。
+ */
+export function EmptyState({ title, body, href, action, level = 2 }: { title: string; body: string; href?: string; action?: string; level?: 2 | 3 }) {
+  const Heading = level === 3 ? "h3" : "h2";
   return (
     <div className="nw-stb" role="status">
       <div className="nw-big" aria-hidden="true">—</div>
-      <h3>{title}</h3>
+      <Heading>{title}</Heading>
       <p>{body}</p>
       {href && action ? <Link className="nw-btn nw-sec" href={href}>{action} →</Link> : null}
     </div>
