@@ -66,30 +66,6 @@ deletion path for tags; the moderator-facing half of issue #415.
 
 ---
 
-## U-02 — Rich text survives a second save, and a hostile scheme stays inert
-
-**Class: A — the repository can close this** · Tracked as an unchecked item in
-[Phase 0](../roadmap/phase-gates.md) and by issue #415's threat model (T15).
-
-**The question.** Does a document keep its structure and its block identifiers
-through save → reload → edit → save, and can a scheme that the API refuses still
-reach a reader through an older row?
-
-**Why it is open.** The server-side adapter is well covered: the application
-contract round-trips its supported node set and fails closed on anything else, and
-an unsafe URL is refused at the boundary
-(`apps/api/src/domain/article.ts`, `apps/api/src/domain/lexical-document-adapter.ts`).
-What is missing is the browser-level proof. No test drives a document through the
-real API twice and compares the two results, and no test renders a work whose
-stored content carries a hostile scheme and asserts that nothing active reaches the
-reader.
-
-**Blocked until answered.** Nothing is blocked: this is a verification gap, not a
-decision. The traceability row for the rich-text browser round trip stays `partial`
-until the tests exist.
-
----
-
 ## U-03 — Where an unsaved draft lives, and for how long
 
 **Class: B — product decision** · Tracked as issue #418, roadmap item 5 (Phase 0)
