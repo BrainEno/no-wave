@@ -88,6 +88,51 @@ test("an editor state without any text content reports empty content", () => {
 });
 
 
+test("an update keeps the identifier of a block the author did not change", () => {
+  const paragraph = (text: string) => ({
+    children: [{ detail: 0, format: 0, mode: "normal", style: "", text, type: "text", version: 1 }],
+    direction: null,
+    format: "",
+    indent: 0,
+    type: "paragraph",
+    version: 1,
+  });
+  const state = {
+    root: {
+      children: [paragraph("改过的第一段。"), paragraph("没有改动的第二段。")],
+      direction: null,
+      format: "",
+      indent: 0,
+      type: "root",
+      version: 1,
+    },
+  };
+  const body = {
+    title: "标识保持",
+    editorState: state,
+    contentBlocksVersion: 1,
+    slug: "existing",
+    publish: false,
+  };
+  const previousBlocks = [
+    { id: "intro", type: "paragraph", text: "原来的第一段。" },
+    { id: "kept", type: "paragraph", text: "没有改动的第二段。" },
+  ];
+  const identifiers = (input: { contentBlocks?: string } | null): string[] =>
+    (JSON.parse(input?.contentBlocks ?? "[]") as { id: string }[]).map((block) => block.id);
+
+  // Without the stored document the server can only number the blocks it sees.
+  const numbered = normalizeArticleWriteBody(body, true);
+  assert.equal(numbered.error, null);
+  assert.deepEqual(identifiers(numbered.input), ["lexical-block-1", "lexical-block-2"]);
+
+  // With it, the block the author did not touch keeps the identifier the
+  // stored document gave it, and only the edited block gets a new one.
+  const reused = normalizeArticleWriteBody(body, true, { previousBlocks });
+  assert.equal(reused.error, null);
+  assert.deepEqual(identifiers(reused.input), ["lexical-block-1", "kept"]);
+});
+
 test("conditional updates preserve full bigint revisions and reject malformed versions", () => {
   const body = createBody({ slug: "existing", publish: true, expectedRevision: "9007199254740993" });
   assert.equal(normalizeArticleWriteBody(body, true).input?.expectedRevision, "9007199254740993");

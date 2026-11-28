@@ -32,6 +32,17 @@ export type ArticleWriteBody = {
 /** Updates address a stored article, so the slug and publish flag are mandatory. */
 export type ArticleUpdateBody = ArticleWriteBody & { slug: string; publish: boolean; expectedRevision?: string };
 
+/**
+ * What the write knows about the document it is replacing.
+ *
+ * Lexical carries no block identifiers, so the server assigns them. When the
+ * write knows which blocks the stored document already has, a block the author
+ * did not change keeps the identifier it had: an identifier that is renumbered
+ * on every save is a position, not an identity — and the reading page's
+ * anchors and the reader's own tools are built on those identifiers.
+ */
+export type ArticleWriteOptions = { previousBlocks?: unknown };
+
 /** A profile write body after validation; optional nullable URLs stay optional. */
 export type ProfileWriteBody = {
   displayName: string;
@@ -45,11 +56,12 @@ export const ARTICLE_WRITE_FIELDS = new Set([
   "slug", "title", "summary", "locale", "contentBlocks", "editorState", "contentBlocksVersion", "publish", "workType", "categoryIds", "tagIds",
 ]);
 
-export function normalizeArticleWriteBody(body: Record<string, unknown>, requirePublish: true): { input: ArticleUpdateBody | null; error: string | null };
-export function normalizeArticleWriteBody(body: Record<string, unknown>, requirePublish: boolean): { input: ArticleWriteBody | null; error: string | null };
+export function normalizeArticleWriteBody(body: Record<string, unknown>, requirePublish: true, options?: ArticleWriteOptions): { input: ArticleUpdateBody | null; error: string | null };
+export function normalizeArticleWriteBody(body: Record<string, unknown>, requirePublish: boolean, options?: ArticleWriteOptions): { input: ArticleWriteBody | null; error: string | null };
 export function normalizeArticleWriteBody(
   body: Record<string, unknown>,
   requirePublish: boolean,
+  { previousBlocks = [] }: ArticleWriteOptions = {},
 ): { input: ArticleWriteBody | null; error: string | null } {
   if (Object.keys(body).some((key) => !ARTICLE_WRITE_FIELDS.has(key) && !(requirePublish && key === "expectedRevision"))) {
     return { input: null, error: "The request contains unsupported fields." };
@@ -95,7 +107,7 @@ export function normalizeArticleWriteBody(
       return { input: null, error: "editorState requires contentBlocksVersion 1." };
     }
     try {
-      contentBlocks = lexicalEditorStateToArticleDocument(body.editorState).contentBlocks;
+      contentBlocks = lexicalEditorStateToArticleDocument(body.editorState, { previousBlocks }).contentBlocks;
     } catch (error: unknown) {
       if (error instanceof ArticleInputError) {
         // Report the adapter's reason — an empty document must not read like an

@@ -26,6 +26,20 @@ function authoringListLocales(url: URL): string[] | null {
   return locale ? [locale] : null;
 }
 
+/**
+ * The edition a write addresses, read before the body itself is validated.
+ *
+ * The stored document has to be known before the Lexical state can be
+ * converted, and the conversion has to happen after the session is known. An
+ * unusable locale is refused by the normalizer a moment later; for the read it
+ * only has to name the edition the write will land in, so it falls back to the
+ * default the normalizer uses.
+ */
+function requestedEditionLocale(body: Record<string, unknown>): string {
+  const locale = body.locale;
+  return locale === "zh-TW" || locale === "en" || locale === "zh-CN" ? locale : "zh-CN";
+}
+
 /** Stable newest-first ordering, with distinct editions of the same id kept. */
 function newestFirst<T extends { id: string; locale: string }>(entries: T[], timestamp: (entry: T) => string | null): T[] {
   return entries.sort((a, b) => (timestamp(b) ?? "").localeCompare(timestamp(a) ?? "") ||
@@ -529,11 +543,6 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
         sendJsonBodyError(response, request, bodyResult);
         return;
       }
-      const normalized = normalizeArticleWriteBody(bodyResult.value, true);
-      if (!normalized.input) {
-        sendBadInput(response, normalized.error ?? "Invalid article input.");
-        return;
-      }
       const articleId = decodeUserId(routeParams.article);
       if (!articleId) {
         sendBadInput(response, "Invalid article ID.");
@@ -543,6 +552,22 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
         const actorId = await authenticatedActorId(request, services, env);
         if (!actorId) {
           sendUnauthenticated(response);
+          return;
+        }
+        // The stored document's blocks: a block the author did not change keeps
+        // the identifier it already has when the document is saved again. The
+        // read is the author's own — another account's work is not this
+        // caller's to inspect, and the write below refuses it either way.
+        const stored = await services.getMyArticle({
+          articleId,
+          actorId,
+          locale: requestedEditionLocale(bodyResult.value),
+        });
+        const normalized = normalizeArticleWriteBody(bodyResult.value, true, {
+          previousBlocks: stored?.contentBlocks,
+        });
+        if (!normalized.input) {
+          sendBadInput(response, normalized.error ?? "Invalid article input.");
           return;
         }
         const article = await services.updateArticle({ ...normalized.input, articleId, actorId });
