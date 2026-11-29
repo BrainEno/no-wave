@@ -493,6 +493,8 @@ mark { background: var(--or); color: #140f0c; }
 .nw-rd [data-block].nw-speaking { background: color-mix(in srgb, var(--or) 10%, transparent); box-shadow: -14px 0 0 color-mix(in srgb, var(--or) 10%, transparent), -17px 0 0 var(--or); }
 .nw-rd > * { margin: 0 0 1.25em; }
 .nw-rd p { font: 400 var(--fs)/2 var(--f-zh); text-indent: 2em; text-align: justify; text-justify: inter-character; hanging-punctuation: allow-end; overflow-wrap: break-word; }
+/* 块内换行（Shift+Enter）保存在块的文字里，阅读页要把它画出来，而不是折成空格。 */
+.nw-rd p, .nw-rd h2, .nw-rd h3, .nw-rd h4, .nw-rd blockquote, .nw-rd li { white-space: pre-line; }
 .nw-rd:lang(en) p, .nw-reader:lang(en) .nw-rd p { text-indent: 0; text-align: left; line-height: 1.75; hyphens: auto; }
 /* 英文首段首字下沉；中文保持首行缩进，不做首字放大（「一、」之类的编号会被放大成装饰）。 */
 .nw-rd:lang(en)[data-form="prose"] > p:first-of-type::first-letter { float: left; margin: .06em .1em 0 0; font: 400 3.6em/.85 var(--f-sf); color: var(--or); }
@@ -690,7 +692,7 @@ mark { background: var(--or); color: #140f0c; }
 .nw-article-fields .nw-field-wide { grid-column: 1 / -1; }
 .nw-article-fields .nw-field-note { grid-column: 1 / -1; margin: 0; color: var(--t2); font-size: 13px; }
 .nw-authoring-bar { position: sticky; bottom: 0; z-index: var(--z-dock); background: var(--paper); padding: var(--space-3) var(--space-4); margin-top: var(--space-6); border-top: 1px solid var(--line-2); box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.05); }
-.nw-lexical-input { min-height: 420px; padding: clamp(18px, 4vw, var(--space-10)); outline: none; line-height: 1.9; font: 400 20px/1.9 var(--f-zh); overflow-wrap: anywhere; }
+.nw-lexical-input { min-height: 420px; padding: clamp(18px, 4vw, var(--space-10)); outline: none; line-height: 1.9; font: 400 20px/1.9 var(--f-zh); overflow-wrap: anywhere; white-space: pre-wrap; }
 .nw-lexical-input p { margin: 0 0 1.2em; }
 .nw-lexical-input h2, .nw-lexical-input h3, .nw-lexical-input h4 { font-family: var(--f-zh); line-height: 1.35; margin: 1.4em 0 .6em; }
 .nw-lexical-input h2 { font-size: 1.75em; } .nw-lexical-input h3 { font-size: 1.45em; } .nw-lexical-input h4 { font-size: 1.2em; }
@@ -1031,7 +1033,7 @@ header[data-tool] .nw-pill { position: absolute; }
 .nw-comment-item header strong { font-size: 15px; }
 .nw-comment-item header time { color: var(--t2); font-size: 12px; }
 .nw-comment-body { font: 400 16px/1.85 var(--f-zh); overflow-wrap: anywhere; }
-.nw-comment-body p { margin: var(--space-3) 0; }
+.nw-comment-body p { margin: var(--space-3) 0; white-space: pre-line; }
 .nw-comment-body a { text-decoration: underline; text-decoration-color: var(--or); text-underline-offset: 3px; }
 .nw-comment-body code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 /* 编辑过的标记（ADR 0031）：读者需要知道这段文字发表后改过，但不该被做成一枚徽章。 */

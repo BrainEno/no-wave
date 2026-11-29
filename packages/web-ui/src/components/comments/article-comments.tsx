@@ -10,7 +10,7 @@ import { ClipboardDOMImportExtension } from "@lexical/clipboard";
 import { HistoryExtension } from "@lexical/history";
 import { LinkExtension, TOGGLE_LINK_COMMAND } from "@lexical/link";
 import { PlainTextExtension } from "@lexical/plain-text";
-import { $formatText, $getSelection, $isRangeSelection, COMMAND_PRIORITY_EDITOR, defineExtension, FORMAT_TEXT_COMMAND, REDO_COMMAND, UNDO_COMMAND } from "lexical";
+import { $formatText, $getSelection, $isRangeSelection, CAN_USE_BEFORE_INPUT, COMMAND_PRIORITY_EDITOR, COMMAND_PRIORITY_HIGH, COMMAND_PRIORITY_LOW, defineExtension, FORMAT_TEXT_COMMAND, INSERT_LINE_BREAK_COMMAND, INSERT_PARAGRAPH_COMMAND, IS_APPLE_WEBKIT, IS_IOS, IS_SAFARI, KEY_ENTER_COMMAND, PASTE_COMMAND, PASTE_TAG, REDO_COMMAND, UNDO_COMMAND } from "lexical";
 import type { LexicalEditor } from "lexical";
 import type { Locale } from "@/lib/content.ts";
 import { isInlineMark } from "@/lib/content-inline.ts";
@@ -247,6 +247,84 @@ function CommentMarksPlugin() {
   return null;
 }
 
+/**
+ * The comment editor's own newline rule.
+ *
+ * A comment is paragraphs of text (ADR 0007), so a newline is a paragraph
+ * here too. Lexical's plain-text editor answers a newline with a line break
+ * — a node the API's rich-text contract refuses — and the refusal reached
+ * the reader as HTTP 400 with their draft still in the box.
+ *
+ * So the composer answers a newline with a paragraph: Enter and Shift+Enter
+ * both start a new one, and a pasted block of text becomes one paragraph per
+ * line. The document the composer submits is normalized to the same shape as
+ * a last resort, so no other way of producing a line break — a drop, an
+ * input method, a pasted HTML fragment — can reach the API either.
+ *
+ * The Enter handler is registered above the plain-text editor's own, which
+ * would answer a newline with a line break. While an input method is
+ * composing, Lexical does not dispatch the key command at all, so a candidate
+ * in the window is never taken for a paragraph break.
+ */
+function CommentNewlinesPlugin() {
+  const [editor] = useLexicalComposerContext();
+  useEffect(() => editor.registerCommand(KEY_ENTER_COMMAND, (event) => {
+    const selection = $getSelection();
+    if (!$isRangeSelection(selection)) return false;
+    if (event !== null) {
+      // Safari and iOS insert their own paragraph through the native
+      // before-input event, which dispatches INSERT_PARAGRAPH_COMMAND; this
+      // plugin answers that with a paragraph too, so the two paths agree.
+      if ((IS_IOS || IS_SAFARI || IS_APPLE_WEBKIT) && CAN_USE_BEFORE_INPUT) return false;
+      event.preventDefault();
+    }
+    selection.insertParagraph();
+    return true;
+  }, COMMAND_PRIORITY_HIGH), [editor]);
+  useEffect(() => editor.registerCommand(INSERT_PARAGRAPH_COMMAND, () => {
+    const selection = $getSelection();
+    if (!$isRangeSelection(selection)) return false;
+    selection.insertParagraph();
+    return true;
+  }, COMMAND_PRIORITY_HIGH), [editor]);
+  useEffect(() => editor.registerCommand(INSERT_LINE_BREAK_COMMAND, () => {
+    // The comment profile has no soft line break: a paragraph is the only
+    // shape the API accepts, so a break becomes one.
+    const selection = $getSelection();
+    if (!$isRangeSelection(selection)) return false;
+    selection.insertParagraph();
+    return true;
+  }, COMMAND_PRIORITY_HIGH), [editor]);
+  useEffect(() => editor.registerCommand(PASTE_COMMAND, (event) => {
+    // The paste command carries the browser's paste event, or the input event
+    // that stands in for it where there is no clipboard to read.
+    const clipboardData = "clipboardData" in event ? event.clipboardData : null;
+    if (!clipboardData) return false;
+    const text = clipboardData.getData("text/plain");
+    if (!text) return false;
+    // A selection this editor cannot write into is none of this handler's
+    // business: the paste is left to the editor that does know what to do.
+    if (!$isRangeSelection($getSelection())) return false;
+    event.preventDefault();
+    editor.update(() => {
+      // A pasted line is a paragraph, the way a typed one is. The plain-text
+      // editor would make a line break out of every newline it pasted.
+      const lines = text.split(/\r\n|\r|\n/);
+      lines.forEach((line, index) => {
+        if (index > 0) {
+          const before = $getSelection();
+          if ($isRangeSelection(before)) before.insertParagraph();
+        }
+        if (line.length === 0) return;
+        const current = $getSelection();
+        if ($isRangeSelection(current)) current.insertText(line);
+      });
+    }, { tag: PASTE_TAG });
+    return true;
+  }, COMMAND_PRIORITY_LOW), [editor]);
+  return null;
+}
+
 function CommentToolbar({
   onLinkError,
   ask,
@@ -365,6 +443,7 @@ function CommentComposer({ resetKey, onSubmit, busy, initialBlocks, submitLabel,
           </div>
           <CommentStatePlugin onEditor={bindEditor} onChange={onChange} />
           <CommentMarksPlugin />
+          <CommentNewlinesPlugin />
         </LexicalExtensionComposer>
         {formError ? <p className="nw-notice-error" role="alert">{formError}</p> : null}
         <div className="nw-authoring-actions">

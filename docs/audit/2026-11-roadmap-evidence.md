@@ -36,6 +36,29 @@ editor only retains an unconfirmed request in the current page and warns against
 refreshing. It does not promise persistent recovery of unsaved edits. The
 remaining rich-text, IME and accessibility acceptance is also not checked here.
 
+### Newlines in the two editors
+
+The API's rich-text contract accepts paragraph blocks and refuses an inline line
+break, and Lexical writes a newline as exactly that. A reader who pressed Enter
+in the comment box was answered with HTTP 400 and kept their draft, and an
+author who pressed Shift+Enter in the article editor was answered the same way
+and lost the save. Nothing in either editor said what a newline would become.
+
+The editors now say it, in one place
+([the newline rules](../../packages/web-ui/src/lib/lexical-newlines.ts)): a
+comment is paragraphs of text, so every newline in a comment — typed, pasted or
+added by an edit — is a paragraph, and the document that is submitted is
+normalized to that shape as well; an article keeps a soft line break as a
+newline inside the block's text, so the break stays inside the heading or
+paragraph it was typed in and the reading page draws it. The browser journeys
+in [editor-newlines E2E](../../e2e/editor-newlines.spec.ts) cover the comment
+(Enter, a real paste, an edit, and a Chinese input method's candidate window)
+and the article's soft break, and the rules themselves are held by
+[unit tests](../../packages/web-ui/src/lib/lexical-newlines.test.ts). The
+acceptance this supports is the newline, IME, keyboard and paste coverage in
+the combined gate; the real input method still needs a desktop spot check, and
+the malformed-payload, accessibility and mobile cases are still open.
+
 ### Account interfaces versus parity
 
 The [account](../../apps/web-rr/app/routes/account.tsx) and

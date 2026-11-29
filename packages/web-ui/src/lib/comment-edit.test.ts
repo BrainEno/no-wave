@@ -123,6 +123,37 @@ test("a comment is submitted from the editor's live document, not from the last 
   );
 });
 
+/**
+ * The document a comment submits is in the shape the API accepts.
+ *
+ * The API's rich-text contract accepts paragraph blocks and refuses an inline
+ * line break, so a comment that holds one is refused with HTTP 400. Lexical
+ * writes a newline as a line break — the composer turns a typed one into a
+ * paragraph, but a pasted line, a dropped text or an input method can still
+ * leave one behind, and the reader would lose the comment they had written.
+ * Both the creation and the edit send this document, so both are covered.
+ */
+test("a submitted comment holds no line break the API would refuse", () => {
+  const withLineBreak: LexicalEditorStateJson = {
+    root: {
+      children: [{
+        type: "paragraph",
+        children: [
+          { type: "text", text: "第一段" },
+          { type: "linebreak", version: 1 },
+          { type: "text", text: "第二段" },
+        ],
+      }],
+    },
+  };
+  const submitted = commentDocumentToSubmit(null, withLineBreak);
+  assert.equal(submitted.root.children.length, 2, "the line break became a paragraph break");
+  assert.deepEqual(
+    submitted.root.children.map((block) => block.children),
+    [[{ type: "text", text: "第一段" }], [{ type: "text", text: "第二段" }]],
+  );
+});
+
 test("the comment section is fully bilingual", () => {
   for (const locale of ["zh-CN", "en"] as const) {
     const copy = commentCopy(locale);
