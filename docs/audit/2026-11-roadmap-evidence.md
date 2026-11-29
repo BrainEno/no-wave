@@ -56,8 +56,18 @@ in [editor-newlines E2E](../../e2e/editor-newlines.spec.ts) cover the comment
 and the article's soft break, and the rules themselves are held by
 [unit tests](../../packages/web-ui/src/lib/lexical-newlines.test.ts). The
 acceptance this supports is the newline, IME, keyboard and paste coverage in
-the combined gate; the real input method still needs a desktop spot check, and
-the malformed-payload, accessibility and mobile cases are still open.
+the combined gate. The malformed-payload and mobile cases that were still open
+are now covered: the Lexical ingress has an HTTP-boundary regression in which a
+malformed or hostile document is a stable 400 that writes nothing, an anonymous
+caller is a 401 before the body is read
+([ADR 0058](../architecture/decisions/0058-private-writes-authenticate-before-their-body.md)),
+and a document the contract can carry survives write, read back, edit and read
+back again
+([lexical-ingress integration](../../apps/api/src/transport/rest/lexical-ingress.integration.test.ts));
+the comment composer is now exercised on a 360–414 pixel screen
+([mobile editors E2E](../../e2e/mobile-editors.spec.ts)). The real input method
+still needs a desktop spot check, which is a human step this repository cannot
+stand in for.
 
 ### Account interfaces versus parity
 
