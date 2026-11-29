@@ -1,6 +1,7 @@
 import type { RestRouteContext, RestRouteHandler } from "./context.ts";
 import {
   authenticatedActorId,
+  authenticatedWriteActor,
   decodeUserId,
   parseInteger,
   readRawImageBody,
@@ -78,8 +79,8 @@ const MEDIA_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object.
   "me.media": async (ctx: RestRouteContext): Promise<void> => {
     const { request, response, services, env, mediaAssets } = ctx;
     if (!services) { sendUnavailable(response); return; }
-    if (!mediaAssets) { sendMediaUnconfigured(response); return; }
     if (request.method === "GET") {
+      if (!mediaAssets) { sendMediaUnconfigured(response); return; }
       try {
         const actorId = await authenticatedActorId(request, services, env);
         if (!actorId) { sendUnauthenticated(response); return; }
@@ -103,9 +104,14 @@ const MEDIA_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object.
       }
       return;
     }
+    // The credential comes before the body and before this deployment's own
+    // configuration (ADR 0058): an upload is the largest document the API
+    // accepts, and an anonymous caller must not be able to make the server
+    // read one — nor learn whether this instance has image storage at all.
+    const actorId = await authenticatedWriteActor(request, response, services, env);
+    if (!actorId) return;
+    if (!mediaAssets) { sendMediaUnconfigured(response); return; }
     try {
-      const actorId = await authenticatedActorId(request, services, env);
-      if (!actorId) { sendUnauthenticated(response); return; }
       const body = await readRawImageBody(request);
       if (body.ok === false) {
         sendRawImageBodyError(response, body);
@@ -134,6 +140,11 @@ const MEDIA_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object.
   "me.media.item": async (ctx: RestRouteContext): Promise<void> => {
     const { request, response, services, env, mediaAssets, routeParams } = ctx;
     if (!services) { sendUnavailable(response); return; }
+    // The credential comes before the body and before this deployment's own
+    // configuration (ADR 0058): a caller with no session is told so, whatever
+    // it sent, and does not learn whether this instance has image storage.
+    const actorId = await authenticatedWriteActor(request, response, services, env);
+    if (!actorId) return;
     if (!mediaAssets) { sendMediaUnconfigured(response); return; }
     if (request.headers["content-length"] || request.headers["transfer-encoding"]) {
       sendBadInput(response, "This endpoint takes no request body.");
@@ -147,8 +158,6 @@ const MEDIA_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object.
       return;
     }
     try {
-      const actorId = await authenticatedActorId(request, services, env);
-      if (!actorId) { sendUnauthenticated(response); return; }
       // The deployment switch (#156) is checked *after* authentication and
       // *before* anything is read or deleted. Order matters twice over: an
       // unauthenticated caller must still get 401 rather than learn how this

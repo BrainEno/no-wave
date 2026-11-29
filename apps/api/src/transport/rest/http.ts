@@ -373,7 +373,7 @@ export async function authenticatedUser(
   request: IncomingMessage,
   services: RestServices,
   env: NodeJS.ProcessEnv,
-): Promise<{ id: string; sessionId: string | null; accessTokenId: string; sessionExpiresAt: number } | null> {
+): Promise<AuthenticatedUser | null> {
   const authorization = request.headers.authorization;
   if (typeof authorization !== "string") return null;
   const authRequest = new Request("http://localhost/", { headers: { authorization } });
@@ -414,6 +414,75 @@ export async function optionalViewerId(
 
 export function sendUnauthenticated(response: ServerResponse): void {
   sendJson(response, 401, { error: { code: "UNAUTHENTICATED", message: "Authentication is required." } });
+}
+
+/**
+ * The answer for a private write that has no credential (ADR 0058).
+ *
+ * The credential is checked before the body is read, so this answer is written
+ * while the request body is still unread. The connection is closed after the
+ * answer, for the same reason an oversized body closes it: the body nobody
+ * read must not be left on a connection the server is about to reuse, and an
+ * anonymous caller should not be able to make the server read an arbitrary
+ * amount of data it is going to discard.
+ */
+export function sendUnauthenticatedWrite(response: ServerResponse, request: IncomingMessage): void {
+  request.pause();
+  response.shouldKeepAlive = false;
+  response.setHeader("connection", "close");
+  sendUnauthenticated(response);
+}
+
+/** The account a verified, unrevoked credential names. */
+export type AuthenticatedUser = {
+  id: string;
+  sessionId: string | null;
+  accessTokenId: string;
+  sessionExpiresAt: number;
+};
+
+/**
+ * The account behind a private write, resolved *before* the body is read
+ * (ADR 0058).
+ *
+ * Three answers, and the caller has to be ready for all of them:
+ *
+ * - the account, when a valid, unrevoked token was presented;
+ * - `401`, when there was no usable credential — the body is still unread, so
+ *   the connection is closed rather than reused with a body nobody read;
+ * - `503`, when identity is not configured at all. A misconfigured instance
+ *   must not look like an anonymous caller: it is an outage, not a refusal.
+ *
+ * `null` therefore means "the request has already been answered".
+ */
+export async function authenticatedWriteUser(
+  request: IncomingMessage,
+  response: ServerResponse,
+  services: RestServices,
+  env: NodeJS.ProcessEnv,
+): Promise<AuthenticatedUser | null> {
+  let user: AuthenticatedUser | null;
+  try {
+    user = await authenticatedUser(request, services, env);
+  } catch (error: unknown) {
+    sendServiceError(response, error);
+    return null;
+  }
+  if (!user) {
+    sendUnauthenticatedWrite(response, request);
+    return null;
+  }
+  return user;
+}
+
+/** {@link authenticatedWriteUser}, narrowed to the account id. */
+export async function authenticatedWriteActor(
+  request: IncomingMessage,
+  response: ServerResponse,
+  services: RestServices,
+  env: NodeJS.ProcessEnv,
+): Promise<string | null> {
+  return (await authenticatedWriteUser(request, response, services, env))?.id ?? null;
 }
 
 export type RawImageBodyResult =

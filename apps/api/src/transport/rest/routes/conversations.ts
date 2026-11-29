@@ -1,5 +1,5 @@
 import type { RestRouteContext, RestRouteHandler } from "./context.ts";
-import { authenticatedActorId, decodeUserId, parseInteger, readJsonObject, sendBadInput, sendJson, sendJsonBodyError, sendServiceError, sendUnauthenticated, sendUnavailable } from "../http.ts";
+import { authenticatedActorId, authenticatedWriteActor, decodeUserId, parseInteger, readJsonObject, sendBadInput, sendJson, sendJsonBodyError, sendServiceError, sendUnauthenticated, sendUnavailable } from "../http.ts";
 import { normalizeConversationCreateBody, normalizeConversationParticipantsBody, normalizeMessageWriteBody } from "../bodies.ts";
 
 /** Direct-message conversations and their messages. */
@@ -8,6 +8,8 @@ const CONVERSATION_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = 
     const { request, response, url, services, env } = ctx;
     if (!services) { sendUnavailable(response); return; }
     if (request.method === "POST") {
+      const actorId = await authenticatedWriteActor(request, response, services, env);
+      if (!actorId) return;
       const bodyResult = await readJsonObject(request);
       if (bodyResult.ok === false) { sendJsonBodyError(response, request, bodyResult); return; }
       const normalized = normalizeConversationCreateBody(bodyResult.value);
@@ -22,8 +24,6 @@ const CONVERSATION_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = 
         return;
       }
       try {
-        const actorId = await authenticatedActorId(request, services, env);
-        if (!actorId) { sendUnauthenticated(response); return; }
         const conversation = await services.createConversation({ actorId, participantIds: normalized.participantIds, idempotencyKey });
         sendJson(response, 201, { data: conversation });
       } catch (error: unknown) { sendServiceError(response, error); }
@@ -59,6 +59,8 @@ const CONVERSATION_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = 
       } catch (error: unknown) { sendServiceError(response, error); }
       return;
     }
+    const senderId = await authenticatedWriteActor(request, response, services, env);
+    if (!senderId) return;
     const bodyResult = await readJsonObject(request);
     if (bodyResult.ok === false) { sendJsonBodyError(response, request, bodyResult); return; }
     const normalized = normalizeMessageWriteBody(bodyResult.value);
@@ -70,8 +72,6 @@ const CONVERSATION_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = 
       return;
     }
     try {
-      const senderId = await authenticatedActorId(request, services, env);
-      if (!senderId) { sendUnauthenticated(response); return; }
       const message = await services.persistMessage({ conversationId, senderId, body: normalized.body, idempotencyKey });
       sendJson(response, 201, { data: message });
     } catch (error: unknown) { sendServiceError(response, error); }
@@ -81,13 +81,13 @@ const CONVERSATION_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = 
     if (!services) { sendUnavailable(response); return; }
     const conversationId = decodeUserId(routeParams.id);
     if (!conversationId) { sendBadInput(response, "Invalid conversation ID."); return; }
+    const actorId = await authenticatedWriteActor(request, response, services, env);
+    if (!actorId) return;
     const bodyResult = await readJsonObject(request);
     if (bodyResult.ok === false) { sendJsonBodyError(response, request, bodyResult); return; }
     const normalized = normalizeConversationParticipantsBody(bodyResult.value);
     if (!normalized.input) { sendBadInput(response, normalized.error ?? "Invalid participant update input."); return; }
     try {
-      const actorId = await authenticatedActorId(request, services, env);
-      if (!actorId) { sendUnauthenticated(response); return; }
       await services.updateConversationParticipants({ conversationId, actorId, ...normalized.input });
       const updated = await services.getConversation({ conversationId, actorId });
       if (!updated) sendJson(response, 404, { error: { code: "NOT_FOUND", message: "The conversation was not found." } });

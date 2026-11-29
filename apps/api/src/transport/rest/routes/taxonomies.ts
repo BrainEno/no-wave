@@ -1,5 +1,5 @@
 import type { RestRouteContext, RestRouteHandler } from "./context.ts";
-import { MAX_TAXONOMY_OFFSET, authenticatedActorId, decodeSlug, decodeUserId, optionalViewerId, parseLocale, parsePagination, parseQuery, readJsonObject, sendBadInput, sendJson, sendJsonBodyError, sendServiceError, sendUnauthenticated, sendUnavailable } from "../http.ts";
+import { MAX_TAXONOMY_OFFSET, authenticatedActorId, authenticatedWriteActor, decodeSlug, decodeUserId, optionalViewerId, parseLocale, parsePagination, parseQuery, readJsonObject, sendBadInput, sendJson, sendJsonBodyError, sendServiceError, sendUnauthenticated, sendUnavailable } from "../http.ts";
 import { normalizeCreateTagBody, normalizeCreateTaxonomyBody } from "../bodies.ts";
 import { articleReadOptions, parseArticleListView, sendRestArticleCollection } from "../article-collection.ts";
 
@@ -9,13 +9,13 @@ const TAXONOMY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
     const { request, response, url, services, env } = ctx;
     if (request.method === "POST") {
       if (!services) { sendUnavailable(response); return; }
+      const actorId = await authenticatedWriteActor(request, response, services, env);
+      if (!actorId) return;
       const bodyResult = await readJsonObject(request);
       if (bodyResult.ok === false) { sendJsonBodyError(response, request, bodyResult); return; }
       const normalized = normalizeCreateTagBody(bodyResult.value);
       if (!normalized.input) { sendBadInput(response, normalized.error ?? "Invalid tag input."); return; }
       try {
-        const actorId = await authenticatedActorId(request, services, env);
-        if (!actorId) { sendUnauthenticated(response); return; }
         const tag = await services.createTag({ ...normalized.input, actorId });
         sendJson(response, 201, { data: tag });
       } catch (error: unknown) { sendServiceError(response, error); }
@@ -43,13 +43,13 @@ const TAXONOMY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
     const { request, response, services, env } = ctx;
     if (request.method === "POST") {
       if (!services) { sendUnavailable(response); return; }
+      const actorId = await authenticatedWriteActor(request, response, services, env);
+      if (!actorId) return;
       const bodyResult = await readJsonObject(request);
       if (bodyResult.ok === false) { sendJsonBodyError(response, request, bodyResult); return; }
       const normalized = normalizeCreateTaxonomyBody(bodyResult.value);
       if (!normalized.input) { sendBadInput(response, normalized.error ?? "Invalid taxonomy input."); return; }
       try {
-        const actorId = await authenticatedActorId(request, services, env);
-        if (!actorId) { sendUnauthenticated(response); return; }
         const taxonomy = await services.createTaxonomy({ ...normalized.input, actorId });
         sendJson(response, 201, { data: taxonomy });
       } catch (error: unknown) { sendServiceError(response, error); }

@@ -323,16 +323,21 @@ test("REST rejects invalid UTF-8 rather than replacing bytes while parsing JSON"
       0xff,
       0x22, 0x7d,
     ]);
+    // The credential comes before the body (ADR 0058), so the body reader is
+    // only reachable by a writer that is allowed to write.
     const response = await fetch(baseUrl + "/api/v1/tags", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer " + signedToken("tag-writer"),
+      },
       body: invalidUtf8Json,
     });
     assert.equal(response.status, 400);
     assert.deepEqual(await response.json(), {
       error: { code: "BAD_USER_INPUT", message: "The request body must be valid JSON." },
     });
-  }, { store: {} });
+  }, { store: {}, env: authEnv });
 });
 
 test("REST stops reading oversized chunked JSON bodies and closes the connection", async () => {
@@ -352,6 +357,7 @@ test("REST stops reading oversized chunked JSON bodies and closes the connection
         headers: {
           "content-type": "application/json",
           "transfer-encoding": "chunked",
+          authorization: "Bearer " + signedToken("tag-writer"),
         },
       }, (incomingResponse) => {
         const chunks = [];
@@ -379,7 +385,7 @@ test("REST stops reading oversized chunked JSON bodies and closes the connection
     assert.deepEqual(JSON.parse(response.body), {
       error: { code: "PAYLOAD_TOO_LARGE", message: "The JSON request body is too large." },
     });
-  }, { store: {} });
+  }, { store: {}, env: authEnv });
 });
 
 test("REST taxonomy mutations preserve normalization inputs, creator identity, and ownership result", async () => {
