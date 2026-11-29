@@ -1,5 +1,5 @@
 import type { RestRouteContext, RestRouteHandler } from "./context.ts";
-import { SUPPORTED_LOCALES, authenticatedActorId, decodeSlug, decodeUserId, optionalViewerId, parseInteger, parseLocale, parseArticlePagination, parsePagination, parseQuery, parseSort, readJsonObject, sendBadInput, sendJson, sendJsonBodyError, sendServiceError, sendUnauthenticated, sendUnavailable } from "../http.ts";
+import { SUPPORTED_LOCALES, authenticatedActorId, authenticatedWriteActor, decodeSlug, decodeUserId, optionalViewerId, parseInteger, parseLocale, parseArticlePagination, parsePagination, parseQuery, parseSort, readJsonObject, sendBadInput, sendJson, sendJsonBodyError, sendServiceError, sendUnauthenticated, sendUnavailable } from "../http.ts";
 import { MAX_ARTICLE_OFFSET, describeArticlePageRefusal, maxArticleOffset } from "../../../domain/article.ts";
 import { decodeCursor } from "../../../domain/cursor.ts";
 import { normalizeArticleWriteBody, normalizeCommentWriteBody, normalizeFeaturedWriteBody, normalizeLikeWriteBody, type ArticleWriteBody } from "../bodies.ts";
@@ -171,6 +171,13 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
       }
       return;
     }
+    // The credential comes before the body (ADR 0058): an anonymous caller is
+    // told it is anonymous and learns nothing about the featured shelf from the
+    // shape of a document it is not allowed to write.
+    const actorId = await authenticatedWriteActor(request, response, services, env);
+    if (!actorId) {
+      return;
+    }
     const bodyResult = await readJsonObject(request);
     if (bodyResult.ok === false) {
       sendJsonBodyError(response, request, bodyResult);
@@ -182,11 +189,6 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
       return;
     }
     try {
-      const actorId = await authenticatedActorId(request, services, env);
-      if (!actorId) {
-        sendUnauthenticated(response);
-        return;
-      }
       const articles = await services.setFeaturedArticles({ actorId, articleIds: normalized.input.articleIds, locale });
       await sendRestArticleCollection(response, services, articles, actorId);
     } catch (error: unknown) {
@@ -200,6 +202,11 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
       return;
     }
     if (request.method === "POST") {
+      // The credential comes before the document (ADR 0058).
+      const authorId = await authenticatedWriteActor(request, response, services, env);
+      if (!authorId) {
+        return;
+      }
       const bodyResult = await readJsonObject(request);
       if (bodyResult.ok === false) {
         sendJsonBodyError(response, request, bodyResult);
@@ -224,11 +231,6 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
       }
       const idempotencyKey = typeof rawIdempotencyKey === "string" ? rawIdempotencyKey : null;
       try {
-        const authorId = await authenticatedActorId(request, services, env);
-        if (!authorId) {
-          sendUnauthenticated(response);
-          return;
-        }
         const article = await createArticleWithSlug((input) => services.createArticle(input), normalized.input, authorId, idempotencyKey);
         sendJson(response, 201, { data: await serializeRestArticle(services, article, authorId) });
       } catch (error: unknown) {
@@ -344,6 +346,10 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
       }
       return;
     }
+    const actorId = await authenticatedWriteActor(request, response, services, env);
+    if (!actorId) {
+      return;
+    }
     const bodyResult = await readJsonObject(request);
     if (bodyResult.ok === false) {
       sendJsonBodyError(response, request, bodyResult);
@@ -355,11 +361,6 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
       return;
     }
     try {
-      const actorId = await authenticatedActorId(request, services, env);
-      if (!actorId) {
-        sendUnauthenticated(response);
-        return;
-      }
       const result = await services.setArticleLike({ slug, locale, actorId, liked: normalized.liked });
       sendJson(response, 200, { data: result });
     } catch (error: unknown) {
@@ -405,6 +406,10 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
       }
       return;
     }
+    const actorId = await authenticatedWriteActor(request, response, services, env);
+    if (!actorId) {
+      return;
+    }
     const bodyResult = await readJsonObject(request);
     if (bodyResult.ok === false) {
       sendJsonBodyError(response, request, bodyResult);
@@ -423,11 +428,6 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
       return;
     }
     try {
-      const actorId = await authenticatedActorId(request, services, env);
-      if (!actorId) {
-        sendUnauthenticated(response);
-        return;
-      }
       const comment = await services.createArticleComment({
         slug, locale, actorId, ...normalized.input,
         ...(typeof rawIdempotencyKey === "string" ? { idempotencyKey: rawIdempotencyKey } : {}),
@@ -456,6 +456,10 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
         sendBadInput(response, "Invalid locale query parameter.");
         return;
       }
+      const actorId = await authenticatedWriteActor(request, response, services, env);
+      if (!actorId) {
+        return;
+      }
       const bodyResult = await readJsonObject(request);
       if (bodyResult.ok === false) {
         sendJsonBodyError(response, request, bodyResult);
@@ -474,11 +478,6 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
         return;
       }
       try {
-        const actorId = await authenticatedActorId(request, services, env);
-        if (!actorId) {
-          sendUnauthenticated(response);
-          return;
-        }
         const updated = await services.updateArticleComment({
           commentId, actorId, locale,
           content: normalized.input.content,
@@ -538,6 +537,11 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
         sendUnavailable(response);
         return;
       }
+      // The credential comes before the document (ADR 0058).
+      const actorId = await authenticatedWriteActor(request, response, services, env);
+      if (!actorId) {
+        return;
+      }
       const bodyResult = await readJsonObject(request);
       if (bodyResult.ok === false) {
         sendJsonBodyError(response, request, bodyResult);
@@ -549,11 +553,6 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
         return;
       }
       try {
-        const actorId = await authenticatedActorId(request, services, env);
-        if (!actorId) {
-          sendUnauthenticated(response);
-          return;
-        }
         // The stored document's blocks: a block the author did not change keeps
         // the identifier it already has when the document is saved again. The
         // read is the author's own — another account's work is not this

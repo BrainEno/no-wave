@@ -1,5 +1,5 @@
 import type { RestRouteContext, RestRouteHandler } from "./context.ts";
-import { authenticatedActorId, readJsonObject, sendBadInput, sendJson, sendJsonBodyError, sendServiceError, sendUnauthenticated, sendUnavailable } from "../http.ts";
+import { authenticatedActorId, authenticatedWriteActor, readJsonObject, sendBadInput, sendJson, sendJsonBodyError, sendServiceError, sendUnauthenticated, sendUnavailable } from "../http.ts";
 import { NotionBundleError } from "../../../application/notion-bundle.ts";
 import { MAX_EXPORT_WORKS, NotionExportRequestError, exportNotionBundle } from "../../../application/notion-export.ts";
 import { NotionImportRequestError, importNotionBundle } from "../../../application/notion-import.ts";
@@ -127,6 +127,12 @@ const IMPORT_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object
     const { request, response, services, env, mediaAssets } = ctx;
     if (!services) { sendUnavailable(response); return; }
 
+    // The credential comes before the body (ADR 0058): a bundle is the
+    // largest document the API accepts, and an anonymous caller must not be
+    // able to make the server read one.
+    const actorId = await authenticatedWriteActor(request, response, services, env);
+    if (!actorId) return;
+
     const bodyResult = await readJsonObject(request, MAX_NOTION_IMPORT_REQUEST_BYTES);
     if (bodyResult.ok === false) { sendJsonBodyError(response, request, bodyResult); return; }
 
@@ -139,8 +145,6 @@ const IMPORT_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object
     }
 
     try {
-      const actorId = await authenticatedActorId(request, services, env);
-      if (!actorId) { sendUnauthenticated(response); return; }
       // Per-request bound and cache. Never fetch a URL for a dry run; the
       // application invokes this only after checking the page's ownership.
       let attempted = 0;
@@ -199,21 +203,15 @@ const IMPORT_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object
   "imports.notion.fetch": async (ctx: RestRouteContext): Promise<void> => {
     const { request, response, services, env } = ctx;
     if (!services) { sendUnavailable(response); return; }
+    // The credential comes before the body (ADR 0058).
+    const actorId = await authenticatedWriteActor(request, response, services, env);
+    if (!actorId) return;
     const bodyResult = await readJsonObject(request);
     if (bodyResult.ok === false) { sendJsonBodyError(response, request, bodyResult); return; }
     if (!notionFetchEnabled(env)) {
       sendJson(response, 409, { error: { code: "NOTION_FETCH_DISABLED", message: "Pulling from Notion is not enabled on this instance. Upload a Notion export instead." } });
       return;
     }
-
-    let actorId: string | null;
-    try {
-      actorId = await authenticatedActorId(request, services, env);
-    } catch (error: unknown) {
-      sendServiceError(response, error);
-      return;
-    }
-    if (!actorId) { sendUnauthenticated(response); return; }
 
     let release: (() => void) | null = null;
     try {
@@ -260,11 +258,14 @@ const IMPORT_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object
   "imports.notion.oauth.start": async (ctx: RestRouteContext): Promise<void> => {
     const { request, response, services, env } = ctx;
     if (!services) { sendUnavailable(response); return; }
+    // The credential comes before this deployment's own configuration
+    // (ADR 0058): an anonymous caller must not learn whether this instance
+    // offers Notion authorization.
+    const actorId = await authenticatedWriteActor(request, response, services, env);
+    if (!actorId) return;
     const config = readNotionOAuthConfig(env);
     if (config === null) { sendNotionOAuthDisabled(response); return; }
     try {
-      const actorId = await authenticatedActorId(request, services, env);
-      if (!actorId) { sendUnauthenticated(response); return; }
       sendJson(response, 200, { data: startNotionOAuth(config, actorId) });
     } catch (error: unknown) {
       sendServiceError(response, error);
@@ -284,19 +285,13 @@ const IMPORT_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object
   "imports.notion.oauth.exchange": async (ctx: RestRouteContext): Promise<void> => {
     const { request, response, services, env } = ctx;
     if (!services) { sendUnavailable(response); return; }
+    // The credential comes before the body (ADR 0058).
+    const actorId = await authenticatedWriteActor(request, response, services, env);
+    if (!actorId) return;
     const bodyResult = await readJsonObject(request);
     if (bodyResult.ok === false) { sendJsonBodyError(response, request, bodyResult); return; }
     const config = readNotionOAuthConfig(env);
     if (config === null) { sendNotionOAuthDisabled(response); return; }
-
-    let actorId: string | null;
-    try {
-      actorId = await authenticatedActorId(request, services, env);
-    } catch (error: unknown) {
-      sendServiceError(response, error);
-      return;
-    }
-    if (!actorId) { sendUnauthenticated(response); return; }
 
     try {
       const input = readNotionOAuthExchange(bodyResult.value);

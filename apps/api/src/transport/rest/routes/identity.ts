@@ -1,5 +1,5 @@
 import type { RestRouteContext, RestRouteHandler } from "./context.ts";
-import { MAX_QUERY_LENGTH, authenticatedActorId, authenticatedUser, decodeUserId, optionalViewerId, parseInteger, parseLocale, readJsonObject, sendBadInput, sendJson, sendJsonBodyError, sendServiceError, sendUnauthenticated, sendUnavailable } from "../http.ts";
+import { MAX_QUERY_LENGTH, authenticatedActorId, authenticatedUser, authenticatedWriteActor, authenticatedWriteUser, decodeUserId, optionalViewerId, parseInteger, parseLocale, readJsonObject, sendBadInput, sendJson, sendJsonBodyError, sendServiceError, sendUnauthenticated, sendUnavailable } from "../http.ts";
 import { normalizeProfileWriteBody, normalizeRoleWriteBody } from "../bodies.ts";
 
 /** Current-user, profile, session and follow-graph endpoints
@@ -56,6 +56,11 @@ const IDENTITY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
       sendBadInput(response, "Invalid user ID or locale query parameter.");
       return;
     }
+    // The credential comes before the body (ADR 0058).
+    const actorId = await authenticatedWriteActor(request, response, services, env);
+    if (!actorId) {
+      return;
+    }
     const bodyResult = await readJsonObject(request);
     if (bodyResult.ok === false) {
       sendJsonBodyError(response, request, bodyResult);
@@ -67,11 +72,6 @@ const IDENTITY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
       return;
     }
     try {
-      const actorId = await authenticatedActorId(request, services, env);
-      if (!actorId) {
-        sendUnauthenticated(response);
-        return;
-      }
       await services.assignUserRole({ actorId, userId, role: normalized.input.role });
       const profile = await services.getAuthorProfile({ userId, locale, viewerId: actorId });
       if (!profile) {
@@ -135,6 +135,11 @@ const IDENTITY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
       sendUnavailable(response);
       return;
     }
+    // The credential comes before the body (ADR 0058).
+    const userId = await authenticatedWriteActor(request, response, services, env);
+    if (!userId) {
+      return;
+    }
     const bodyResult = await readJsonObject(request);
     if (bodyResult.ok === false) {
       sendJsonBodyError(response, request, bodyResult);
@@ -146,11 +151,6 @@ const IDENTITY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
       return;
     }
     try {
-      const userId = await authenticatedActorId(request, services, env);
-      if (!userId) {
-        sendUnauthenticated(response);
-        return;
-      }
       await services.upsertAuthorProfile({ ...normalized.input, userId });
       const profile = await services.getAuthorProfile({ userId, locale: "zh-CN", viewerId: userId });
       if (!profile) {
@@ -242,16 +242,17 @@ const IDENTITY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
       sendUnavailable(response);
       return;
     }
+    // The credential comes before the body (ADR 0058): a caller with no
+    // session is told so, whatever it sent.
+    const user = await authenticatedWriteUser(request, response, services, env);
+    if (!user) {
+      return;
+    }
     if (request.headers["content-length"] || request.headers["transfer-encoding"]) {
       sendBadInput(response, "This endpoint takes no request body.");
       return;
     }
     try {
-      const user = await authenticatedUser(request, services, env);
-      if (!user) {
-        sendUnauthenticated(response);
-        return;
-      }
       const ip = ctx.clientAddress;
       const data = await identity.endSession({
         userId: user.id,
@@ -269,17 +270,18 @@ const IDENTITY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
       sendUnavailable(response);
       return;
     }
+    // The credential comes before the body (ADR 0058): a caller with no
+    // session is told so, and the two passwords it sent are never read.
+    const user = await authenticatedWriteUser(request, response, services, env);
+    if (!user) {
+      return;
+    }
     const bodyResult = await readJsonObject(request, 4096);
     if (bodyResult.ok === false) {
       sendJsonBodyError(response, request, bodyResult);
       return;
     }
     try {
-      const user = await authenticatedUser(request, services, env);
-      if (!user) {
-        sendUnauthenticated(response);
-        return;
-      }
       const ip = ctx.clientAddress;
       const data = await identity.changePassword({
         userId: user.id,
@@ -307,17 +309,17 @@ const IDENTITY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
       sendUnavailable(response);
       return;
     }
+    // The credential comes before the body (ADR 0058).
+    const actorId = await authenticatedWriteActor(request, response, services, env);
+    if (!actorId) {
+      return;
+    }
     const bodyResult = await readJsonObject(request, 4096);
     if (bodyResult.ok === false) {
       sendJsonBodyError(response, request, bodyResult);
       return;
     }
     try {
-      const actorId = await authenticatedActorId(request, services, env);
-      if (!actorId) {
-        sendUnauthenticated(response);
-        return;
-      }
       const ip = ctx.clientAddress;
       const data = await identity.changeEmail({ userId: actorId, body: bodyResult.value, ip });
       sendJson(response, 200, { data });
