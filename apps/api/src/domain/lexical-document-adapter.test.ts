@@ -111,6 +111,31 @@ test("unsupported custom nodes and data that the application contract cannot rep
   assert.throws(() => lexicalEditorStateToArticleDocument(unsafeLink), { code: "BAD_USER_INPUT" });
 });
 
+test("a newline inside a block's text is kept, and the line-break node is still refused", () => {
+  // The article contract stores a block's text, and that text may hold a
+  // newline: it is how a soft line break survives a save. The node Lexical
+  // writes for a line break is a different thing, and the adapter still
+  // refuses it — the editors translate before they send.
+  const state = {
+    root: lexicalElement("root", [
+      lexicalElement("paragraph", [lexicalText("First line\nsecond line")]),
+    ]),
+  };
+  const document = lexicalEditorStateToArticleDocument(state);
+  assert.equal(document.contentBlocks[0].text, "First line\nsecond line");
+
+  const lineBreakNode = {
+    root: lexicalElement("root", [
+      lexicalElement("paragraph", [
+        lexicalText("First line"),
+        { type: "linebreak", version: 1 },
+        lexicalText("second line"),
+      ]),
+    ]),
+  };
+  assert.throws(() => lexicalEditorStateToArticleDocument(lineBreakNode), /unsupported inline node type "linebreak"/);
+});
+
 test("a link the editor's own link command creates is accepted, and any other link metadata still fails closed", () => {
   // Lexical stamps `rel="noreferrer"` on every link its link command creates.
   // The contract keeps the address and the marks, not the HTML attributes, so

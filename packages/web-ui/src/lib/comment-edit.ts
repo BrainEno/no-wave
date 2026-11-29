@@ -1,5 +1,6 @@
 import type { Locale } from "./content.ts";
 import { articleBlocksToLexicalEditorState, type LexicalEditorStateJson } from "./lexical-article-state.ts";
+import { paragraphOnlyEditorState } from "./lexical-newlines.ts";
 
 /**
  * Comment editing (ADR 0031) decided in one place.
@@ -86,6 +87,14 @@ export type CommentEditorDocument = {
  * plainly there. Reading the editor when the reader presses submit closes that
  * window.
  *
+ * The document is also brought into the shape the API accepts before it is
+ * sent. A comment is paragraphs of text, and Lexical writes a newline as an
+ * inline line break that the API's contract refuses; the composer already
+ * turns a typed newline into a paragraph, but a pasted line, a dropped text
+ * or an input method can still leave one behind, and the reader would get
+ * HTTP 400 for a comment they had written. Normalizing here covers the
+ * creation and the edit, because both send this document.
+ *
  * The fallback is for a composer whose editor is not there yet — then the
  * document it started with is all there is.
  */
@@ -93,8 +102,10 @@ export function commentDocumentToSubmit(
   editor: CommentEditorDocument | null,
   fallback: LexicalEditorStateJson,
 ): LexicalEditorStateJson {
-  if (!editor) return fallback;
-  return editor.read(() => editor.getEditorState().toJSON()) as LexicalEditorStateJson;
+  const document = editor
+    ? editor.read(() => editor.getEditorState().toJSON()) as LexicalEditorStateJson
+    : fallback;
+  return paragraphOnlyEditorState(document);
 }
 
 /**

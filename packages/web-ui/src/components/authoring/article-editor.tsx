@@ -26,6 +26,7 @@ import { IDEMPOTENCY_KEY_HEADER, intentForAttempt, type PendingIntent } from "@/
 import type { WorkType } from "@/lib/content.ts";
 import { sanitizeEditorHref } from "@/lib/editor-href.ts";
 import { articleBlocksToLexicalEditorState, type LexicalEditorStateJson } from "@/lib/lexical-article-state.ts";
+import { softBreaksAsNewlines } from "@/lib/lexical-newlines.ts";
 import { floatingBandScrollPadding, type FloatingBand } from "@/lib/floating-bands.ts";
 
 export type AuthoringArticle = {
@@ -347,7 +348,12 @@ function saveBody(draft: Draft, target: SaveTarget, article: AuthoringArticle | 
     summary: draft.summary.trim(),
     locale: draft.locale,
     workType: draft.workType,
-    editorState: draft.editorState,
+    // A soft line break is a newline inside the block's text: the article
+    // contract keeps a block's text, and the API refuses the line-break node
+    // the editor writes, so the break is spelled the way the contract stores
+    // it. The block's structure is untouched — a break inside a heading stays
+    // inside that heading.
+    editorState: draft.editorState ? softBreaksAsNewlines(draft.editorState) : draft.editorState,
     contentBlocksVersion: 1,
     publish: target === "publish",
   });

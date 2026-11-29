@@ -63,7 +63,8 @@ On 2026-10-27, the product owner selected Lexical for both the article editor an
 - [ ] Complete durable recovery of unsaved drafts across page refresh or navigation. The editor only offers in-page recovery for an unconfirmed request; it warns the writer not to refresh.
 - [x] Define and persist the smaller paragraph-only comment rich-text v1 contract with legacy plain-text fallback, safe inline marks/links, REST Lexical ingress, PostgreSQL/SQLite migrations and persistence/security tests.
 - [x] Implement the comment editor with the approved smaller supported-node set. Evidence: [comment editor](../../packages/web-ui/src/components/comments/article-comments.tsx), [comment session E2E](../../e2e/comment-session.spec.ts).
-- [ ] Add round-trip, malformed-payload, security, Chinese IME, accessibility, keyboard and mobile tests.
+- [x] Add Chinese IME, keyboard-only and paste/import coverage for both editors, including the newline rule each profile uses. Evidence: [newline rules](../../packages/web-ui/src/lib/lexical-newlines.ts), [browser journeys](../../e2e/editor-newlines.spec.ts).
+- [ ] Add round-trip, malformed-payload, security, accessibility and mobile tests.
 
 See [ADR 0007](../architecture/decisions/0007-lexical-rich-text-editors.md) for the decision and boundaries.
 
