@@ -407,7 +407,9 @@ function SiteChromeContent({ children }: { children: ReactNode }) {
         <Link href="/account">{ui.nav.account}</Link>
         <Link href={readingListPath(locale)}>{readingShelfCopy(locale).title}</Link>
         <Link href={searchHref}>{ui.nav.search}</Link>
-        <Link href={alternateHref} lang={other} aria-label={ui.nav.language}>{other === "en" ? "English" : "简体中文"}</Link>
+        {/* The accessible name has to contain the visible text (WCAG 2.5.3):
+            a voice-control user says "English" and the link answers to it. */}
+        <Link href={alternateHref} lang={other} aria-label={`${ui.nav.language}：${other === "en" ? "English" : "简体中文"}`}>{other === "en" ? "English" : "简体中文"}</Link>
       </div>
       <div id="smooth-wrapper">
         <div id="smooth-content">

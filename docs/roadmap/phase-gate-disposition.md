@@ -30,7 +30,7 @@ Status: active
   - 说明：仓库内可推进。注册与登录的真实会话已在 e2e 中使用。通知的“返回在线”重连已有用例（e2e/notification-sync.spec.ts 等）；通知在真实离线（setOffline）下的失败与恢复由 e2e/notification-offline-recovery.spec.ts 覆盖，使用真实认证与真实通知，并已连续 3 次通过。其余模块的离线覆盖未逐项核对，仍需按同一方式补充。
 - 第 21 项（phase-gates 第 139 行）：Complete SEO, sitemap, accessibility and PWA behavior after data/persistence contracts stabilize.
   - 归属：A 仓库内可推进
-  - 说明：部分可推进：sitemap、hreflang 与可访问性检查可在仓库内补充；PWA 是否需要属于产品决策，归入负责人决定。
+  - 说明：部分可推进：sitemap、hreflang 与可访问性检查可在仓库内补充；PWA 是否需要属于产品决策，归入负责人决定。可访问性一侧已经补齐：判定标准写死在 docs/testing/accessibility.md 与 e2e/support/accessibility.ts（serious/critical 视为阻断，另加 heading-order 与 page-has-heading-one 两条结构规则），产品自有的每个界面都按同一标准扫描——公开阅读面、账户面、私有面、写作台各子页与四类弹层（e2e/accessibility.spec.ts）；扫描发现的真实缺陷已修：空状态的标题层级跳级（EmptyState 的 level）与移动选单里语言切换的可访问名不含可见文字。仍未覆盖的是读屏软件的实际朗读、评论编辑器的真实输入法组合事件与浏览器缩放/强制配色，这些需要人工抽检；PWA 仍是产品决定（U-09）。
 
 ## B. 需要负责人决策（产品门禁或架构决策）
 

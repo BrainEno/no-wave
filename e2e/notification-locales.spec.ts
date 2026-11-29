@@ -239,7 +239,7 @@ for (const mobile of [false, true]) {
         await page.getByRole("button", { name: "选单", exact: true }).click();
         await page
           .getByRole("dialog", { name: "选单", exact: true })
-          .getByRole("link", { name: "切换语言", exact: true })
+          .getByRole("link", { name: "切换语言：English", exact: true })
           .click();
       } else await page.locator('.nw-pill a.nw-lang[lang="en"]').click();
       await expect(page).toHaveURL(new RegExp(`/en${path}$`));
@@ -253,7 +253,7 @@ for (const mobile of [false, true]) {
         await page.getByRole("button", { name: "Menu", exact: true }).click();
         await page
           .getByRole("dialog", { name: "Menu", exact: true })
-          .getByRole("link", { name: "Switch language", exact: true })
+          .getByRole("link", { name: "Switch language：简体中文", exact: true })
           .click();
       } else await page.locator('.nw-pill a.nw-lang[lang="zh-CN"]').click();
       await expect(page).toHaveURL(new RegExp(`${path}$`));

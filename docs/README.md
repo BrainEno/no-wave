@@ -131,6 +131,7 @@ Architecture decision records and their Accepted/Superseded status live in the [
 
 - [Acceptance Scenarios: Messaging and Notifications](testing/acceptance/messaging-and-notifications.md) — Status: active
 - [Acceptance Scenarios: Security and Authorization](testing/acceptance/security-and-authorization.md) — Status: active
+- [Accessibility: what is covered and how it is proved](testing/accessibility.md) — Status: active
 - [Browser-level tests (Playwright)](testing/end-to-end.md) — Status: active
 - [Framework Portability Spike — Execution Checklist](testing/framework-spike.md) — Status: archived
 - [Testing Strategy: Behavior-First, Risk-Based](testing/strategy.md) — Status: active
