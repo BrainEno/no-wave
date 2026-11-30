@@ -123,3 +123,23 @@ export async function sampleFollow(
     config,
   );
 }
+
+/** A path the source compares against, rather than one it calls. */
+export function isFeatured(path: string): boolean {
+  return path === "api/v1/featured";
+}
+
+/** A pattern that names several routes at once. */
+export function isAuthorCollection(path: string): boolean {
+  return /^api\/v1\/(?:authors|categories|tags)\/[^/?]+\/articles$/.test(path);
+}
+
+/** A fragment: the path continues in the next piece of a concatenation. */
+export function articlePrefix(): string {
+  return "api/v1/articles/";
+}
+
+/** The Web's own URL, not the API's. */
+export function bffUrl(): string {
+  return "/api/v1/me/notifications";
+}

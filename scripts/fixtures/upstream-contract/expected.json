@@ -169,5 +169,62 @@
       "line": 19,
       "message": "the path of this call could not be read"
     }
+  ],
+  "named": [
+    {
+      "file": "web-sample.ts",
+      "line": 39,
+      "path": "api/v1/me/feed?locale"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 52,
+      "path": "api/v1/articles"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 90,
+      "path": "api/v1/me"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 96,
+      "path": "api/v1/articles/slug/like?locale"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 101,
+      "path": "api/v1/users/id/follow?locale"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 107,
+      "path": "api/v1/users/id/follow?locale"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 121,
+      "path": "api/v1/users/id/follow?locale"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 129,
+      "path": "api/v1/featured"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 134,
+      "path": "api/v1/authors/{value}/articles"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 134,
+      "path": "api/v1/categories/{value}/articles"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 134,
+      "path": "api/v1/tags/{value}/articles"
+    }
   ]
 }

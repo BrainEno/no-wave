@@ -20,6 +20,7 @@ import {
   UPSTREAM_SOURCE_ROOTS,
   collectCallArguments,
   contractViolations,
+  namedUpstreamPaths,
   pathText,
   scanUpstream,
 } from "./lib/upstream-contract.ts";
@@ -35,6 +36,7 @@ const SITEMAP_CATALOG = "packages/web-ui/src/lib/sitemap-catalog.ts";
 
 const scan = scanUpstream(REPOSITORY_ROOT, UPSTREAM_SOURCE_ROOTS);
 const violations = contractViolations(REPOSITORY_ROOT, UPSTREAM_SOURCE_ROOTS);
+const named = namedUpstreamPaths(REPOSITORY_ROOT, UPSTREAM_SOURCE_ROOTS);
 const collections = [
   ...new Set(
     collectCallArguments(REPOSITORY_ROOT, SITEMAP_CATALOG, "page", 0).map(
@@ -73,6 +75,6 @@ if (
     scan.calls.map((call) => `${call.method} ${pathText(call.path)}`),
   );
   console.log(
-    `The Web's ${operations.size} upstream operations are routes the API serves, and the sitemap reads ${collections.join(", ")}.`,
+    `The Web's ${operations.size} upstream operations are routes the API serves, its ${named.length} named API paths are routes the API serves, and the sitemap reads ${collections.join(", ")}.`,
   );
 }
