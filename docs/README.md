@@ -59,6 +59,7 @@ Architecture decision records and their Accepted/Superseded status live in the [
 - [离线告警历史证据：只读审阅、比较、检查点与追踪](operations/alert-evidence.md) — Status: active
 - [离线签名告警交接与独立收件箱](operations/alert-handoff.md) — Status: active
 - [API observability](operations/api-observability.md) — Status: active
+- [Configuration inventory](operations/configuration-inventory.md) — Status: active
 - [Host qualification: does the deployment survive the host?](operations/host-qualification.md) — Status: active
 - [Account mail: off until you switch it on](operations/mail-setup.md) — Status: active
 - [Neon deployment and operations](operations/neon-deployment.md) — Status: active
@@ -68,6 +69,7 @@ Architecture decision records and their Accepted/Superseded status live in the [
 - [One portable command: the whole stack on plain Node.js](operations/portable-stack.md) — Status: active
 - [公开站点地图与爬虫资源](operations/public-crawl-resources.md) — Status: active
 - [Scheduled maintenance — the one-shot cleanup run](operations/scheduled-maintenance.md) — Status: active
+- [Web/API upstream contract check](operations/web-api-contract.md) — Status: active
 - [Web article authoring](operations/web-authoring.md) — Status: active
 - [Web 共享刷新协调：迁移、观测与故障处理](operations/web-refresh-coordination.md) — Status: active
 - [本机写作停顿与配对节奏审阅](operations/writing-cadence.md) — Status: active

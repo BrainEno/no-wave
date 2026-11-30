@@ -1,0 +1,252 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+
+import {
+  REPOSITORY_ROOT,
+  UPSTREAM_SOURCE_ROOTS,
+  collectCallArguments,
+  contractViolations,
+  describePath,
+  exportedStringArray,
+  matchRestRoute,
+  parsePathText,
+  pathText,
+  scanUpstream,
+  type UpstreamCall,
+} from "./lib/upstream-contract.ts";
+import { REST_ROUTES } from "../apps/api/src/transport/rest/routes.ts";
+
+/**
+ * The Web/API upstream contract gate.
+ *
+ * The Web builds the API's paths itself, in a dozen modules, and the API
+ * answers from one route table. These tests are the gate between them:
+ *
+ * - the fixture pins what the scanner reads, so a change that loses a shape
+ *   fails here rather than in front of a reader;
+ * - the repository scan proves every path the Web builds is a route the API
+ *   serves, with a method that route accepts;
+ * - the coverage list proves the paths that are easy to forget are still
+ *   there — a scanner that quietly stopped reading the comment thread would
+ *   otherwise look like a scanner with nothing to complain about.
+ */
+
+const FIXTURE_DIRECTORY = "scripts/fixtures/upstream-contract";
+const SITEMAP_CATALOG = "packages/web-ui/src/lib/sitemap-catalog.ts";
+
+/** The collections the sitemap is allowed to read. */
+const SITEMAP_COLLECTIONS = [
+  "articles",
+  "authors",
+  "categories",
+  "tags",
+] as const;
+
+type ExpectedCall = {
+  file: string;
+  line: number;
+  method: string;
+  segments: string[];
+  query: string;
+};
+
+function expectation(): {
+  calls: ExpectedCall[];
+  problems: { file: string; line: number; message: string }[];
+} {
+  return JSON.parse(
+    readFileSync(
+      join(REPOSITORY_ROOT, FIXTURE_DIRECTORY, "expected.json"),
+      "utf8",
+    ),
+  ) as {
+    calls: ExpectedCall[];
+    problems: { file: string; line: number; message: string }[];
+  };
+}
+
+function describe(call: UpstreamCall): ExpectedCall {
+  const path = describePath(call.path);
+  return {
+    file: call.file,
+    line: call.line,
+    method: call.method,
+    segments: path.segments.map((segment) => segment.join(":")),
+    query:
+      path.query.kind === "keys"
+        ? path.query.keys.join(",")
+        : path.query.kind === "none"
+          ? "none"
+          : "dynamic",
+  };
+}
+
+function operations(calls: readonly UpstreamCall[]): Set<string> {
+  return new Set(calls.map((call) => `${call.method} ${pathText(call.path)}`));
+}
+
+test("the fixture pins what the scanner reads from a Web source", () => {
+  const scan = scanUpstream(join(REPOSITORY_ROOT, FIXTURE_DIRECTORY), [""]);
+  const found = {
+    calls: scan.calls.map(describe),
+    problems: scan.problems.map((problem) => ({
+      file: problem.file,
+      line: problem.line,
+      message: problem.message,
+    })),
+  };
+  assert.deepEqual(found, expectation());
+});
+
+test("a query-only suffix is not a path segment", () => {
+  const scan = scanUpstream(join(REPOSITORY_ROOT, FIXTURE_DIRECTORY), [""]);
+  const media = scan.calls.filter((call) =>
+    pathText(call.path).startsWith("api/v1/me/media"),
+  );
+  assert.ok(media.length >= 2, "the fixture must exercise the media suffix");
+  for (const call of media) {
+    assert.deepEqual(
+      describePath(call.path).segments.map((segment) => segment[1]),
+      ["api", "v1", "me", "media"],
+      "the suffix must not become a path segment",
+    );
+  }
+  const queries = media.map((call) => describePath(call.path).query.kind);
+  assert.deepEqual([...new Set(queries)].sort(), ["keys", "none"]);
+});
+
+test("the scanner reads the Web's own source without leaving a path unread", () => {
+  const scan = scanUpstream(REPOSITORY_ROOT, UPSTREAM_SOURCE_ROOTS);
+  assert.deepEqual(
+    scan.problems.map(
+      (problem) => `${problem.file}:${problem.line} ${problem.message}`,
+    ),
+    [],
+  );
+  assert.ok(scan.calls.length > 50, "the scan found suspiciously few calls");
+});
+
+test("every path the Web builds is a route the API serves", () => {
+  assert.deepEqual(
+    contractViolations(REPOSITORY_ROOT, UPSTREAM_SOURCE_ROOTS).map(
+      (violation) => `${violation.file}:${violation.line} ${violation.message}`,
+    ),
+    [],
+  );
+});
+
+test("the route table is the API's own, and the scan reaches it", () => {
+  assert.equal(REST_ROUTES.length, 62);
+  const scan = scanUpstream(REPOSITORY_ROOT, UPSTREAM_SOURCE_ROOTS);
+  const matched = new Set<string>();
+  for (const call of scan.calls) {
+    const match = matchRestRoute(call.path, call.method);
+    assert.equal(
+      match.kind,
+      "matched",
+      `${call.method} ${pathText(call.path)}`,
+    );
+    if (match.kind === "matched") matched.add(match.id);
+  }
+  assert.ok(matched.size >= 30, `only ${matched.size} routes were reached`);
+});
+
+test("the paths that are easy to forget are still scanned", () => {
+  const scan = scanUpstream(REPOSITORY_ROOT, UPSTREAM_SOURCE_ROOTS);
+  const found = operations(scan.calls);
+  const required = [
+    "GET api/v1/articles/{slug}/comments?<dynamic>",
+    "POST api/v1/articles/{slug}/comments?<dynamic>",
+    "PATCH api/v1/comments/{params.id}?locale",
+    "GET api/v1/conversations?limit",
+    "POST api/v1/conversations",
+    "GET api/v1/conversations/{conversationId}",
+    "GET api/v1/conversations/{conversationId}/messages?limit",
+    "GET api/v1/conversations/{conversationId}/messages?limit&before",
+    "POST api/v1/conversations/{conversationId}/messages",
+    "PUT api/v1/conversations/{conversationId}/read",
+    "POST api/v1/auth/{action}",
+    "POST api/v1/auth/refresh",
+    "GET api/v1/me/notifications?<dynamic>",
+    "GET api/v1/me/notifications/unread-count",
+    "POST api/v1/me/notifications/read-all",
+    "PUT api/v1/me/notifications/{id}/read",
+    "GET api/v1/me/media",
+    "POST api/v1/me/media",
+    "DELETE api/v1/me/media/{id}",
+    "GET api/v1/me/feed?locale&limit&offset",
+    "POST api/v1/users/{targetUserId}/follow?locale",
+    "DELETE api/v1/users/{targetUserId}/follow?locale",
+    "GET api/v1/articles/{slug}/like?locale",
+    "PUT api/v1/articles/{slug}/like?locale",
+    "POST api/v1/articles/{slug}/views?locale",
+  ];
+  for (const operation of required) {
+    assert.ok(found.has(operation), `the scan did not find ${operation}`);
+  }
+});
+
+test("the sitemap reads only the four controlled collections", () => {
+  const arguments_ = collectCallArguments(
+    REPOSITORY_ROOT,
+    SITEMAP_CATALOG,
+    "page",
+    0,
+  );
+  const collections = [
+    ...new Set(arguments_.map((entry) => entry.value)),
+  ].sort();
+  assert.deepEqual(collections, [...SITEMAP_COLLECTIONS].sort());
+});
+
+test("the sitemap's collections are routes the API serves", () => {
+  for (const collection of SITEMAP_COLLECTIONS) {
+    const match = matchRestRoute(parsePathText(`api/v1/${collection}`), "GET");
+    assert.equal(match.kind, "matched", collection);
+  }
+});
+
+test("the Web's auth actions are the ones the route allows", () => {
+  const route = REST_ROUTES.find((entry) => entry.id === "auth");
+  assert.ok(route, "the auth route is missing from the table");
+  const allowed = route.segments
+    .flatMap((segment) =>
+      segment.kind === "param" && segment.values ? [...segment.values] : [],
+    )
+    .sort();
+  const actions = [
+    ...(exportedStringArray(
+      REPOSITORY_ROOT,
+      "packages/web-http/src/auth.ts",
+      "AUTH_ACTIONS",
+    ) ?? []),
+    ...(exportedStringArray(
+      REPOSITORY_ROOT,
+      "packages/web-http/src/auth.ts",
+      "IDENTITY_ACTIONS",
+    ) ?? []),
+  ].sort();
+  assert.ok(actions.length > 0, "the Web's auth actions could not be read");
+  assert.deepEqual(
+    actions,
+    allowed,
+    "the Web's auth actions and the API's route disagree",
+  );
+});
+
+test("the scanner reads the API's own route table, not a copy of it", () => {
+  const source = readFileSync(
+    join(REPOSITORY_ROOT, "scripts/lib/upstream-contract.ts"),
+    "utf8",
+  );
+  assert.ok(
+    source.includes('from "@babel/parser"'),
+    "the scanner must parse the Web's source",
+  );
+  assert.ok(
+    source.includes("apps/api/src/transport/rest/routes.ts"),
+    "the scanner must read the API's own route table",
+  );
+});

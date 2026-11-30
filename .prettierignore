@@ -1,0 +1,7 @@
+# Test fixtures are pinned artifacts, not application code.
+#
+# The upstream-contract fixture's expected reading names line numbers, so a
+# formatter must not move its lines: the reading would change without the
+# scanner changing. Format the fixture by hand and regenerate
+# scripts/fixtures/upstream-contract/expected.json.
+scripts/fixtures/

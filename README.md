@@ -249,6 +249,7 @@ This repository ships one deployment path, not a platform manifest: the two cont
 | `pnpm verify:publish` | Verify writing-desk publish visibility without mail; prints article links. |
 | `pnpm openapi:check` | Prove the checked-in OpenAPI contract (`docs/api/openapi.json`) matches the API's route table. |
 | `pnpm openapi:write` | Regenerate that file after an intentional contract change. |
+| `pnpm contract:check` | Prove every path and method the Web builds is a route the API serves. |
 
 ## Full local test suite
 

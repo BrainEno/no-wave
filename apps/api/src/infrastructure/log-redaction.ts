@@ -47,7 +47,6 @@ export function secretValues(env: NodeJS.ProcessEnv = process.env): string[] {
     "MAIL_SMTP_PASSWORD",
     "MEDIA_S3_SECRET_ACCESS_KEY",
     "AWS_SECRET_ACCESS_KEY",
-    "OUTBOX_DRAIN_SECRET",
     "BFF_CLIENT_ADDRESS_SECRET",
     "NOTION_IMPORT_JOB_KEY",
     "NOTION_IMPORT_JOB_KEYS",
