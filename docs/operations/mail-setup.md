@@ -79,6 +79,15 @@ never reached the browser).
    `MAIL_SMTP_HOST` and `MAIL_FROM` the API falls back to the log mailer of ADR 0015, which
    records the mail and delivers nothing.
 
+   Two budgets are optional. `MAIL_SMTP_TIMEOUT_MS` bounds one SMTP exchange (the
+   transport's own default applies when it is unset; the value is capped at 60000), and
+   `MAIL_SMTP_DELIVERY_DEADLINE_MS` bounds one whole delivery, retries included (capped
+   at 10000). `MAIL_FROM_NAME` adds a display name to the sender. `AUTH_IDENTITY_BASE_URL`
+   is the public origin the recovery and verification links are built from, and
+   `AUTH_IDENTITY_MAIL_LOG_LINK=1` makes the log mailer write the link into the log line
+   — a local-development convenience, because a log anybody can read is a password reset
+   waiting to happen.
+
 5. **Restart both processes.** No rebuild.
 6. **Verify.** `/forgot-password` shows the form; send one recovery mail to an address you
    control; the API logs `identity_mail` then `identity_mail_delivered`; `/account` offers

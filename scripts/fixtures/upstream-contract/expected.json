@@ -1,0 +1,173 @@
+{
+  "calls": [
+    {
+      "file": "web-sample.ts",
+      "line": 78,
+      "method": "GET",
+      "segments": [
+        "literal:api",
+        "literal:v1",
+        "literal:articles",
+        "dynamic:slug",
+        "literal:comments"
+      ],
+      "query": "locale"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 84,
+      "method": "GET",
+      "segments": [
+        "literal:api",
+        "literal:v1",
+        "literal:me",
+        "literal:feed"
+      ],
+      "query": "locale,limit"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 85,
+      "method": "GET",
+      "segments": [
+        "literal:api",
+        "literal:v1",
+        "literal:me",
+        "literal:media"
+      ],
+      "query": "none"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 85,
+      "method": "GET",
+      "segments": [
+        "literal:api",
+        "literal:v1",
+        "literal:me",
+        "literal:media"
+      ],
+      "query": "cursor"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 86,
+      "method": "GET",
+      "segments": [
+        "literal:api",
+        "literal:v1",
+        "literal:articles"
+      ],
+      "query": "none"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 86,
+      "method": "GET",
+      "segments": [
+        "literal:api",
+        "literal:v1",
+        "literal:authors",
+        "dynamic:author",
+        "literal:articles"
+      ],
+      "query": "none"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 87,
+      "method": "GET",
+      "segments": [
+        "literal:api",
+        "literal:v1",
+        "literal:conversations",
+        "dynamic:id",
+        "literal:messages"
+      ],
+      "query": "none"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 88,
+      "method": "GET",
+      "segments": [
+        "literal:api",
+        "literal:v1",
+        "literal:me"
+      ],
+      "query": "none"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 94,
+      "method": "GET",
+      "segments": [
+        "literal:api",
+        "literal:v1",
+        "literal:articles",
+        "literal:slug",
+        "literal:like"
+      ],
+      "query": "locale"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 99,
+      "method": "POST",
+      "segments": [
+        "literal:api",
+        "literal:v1",
+        "literal:users",
+        "literal:id",
+        "literal:follow"
+      ],
+      "query": "locale"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 105,
+      "method": "DELETE",
+      "segments": [
+        "literal:api",
+        "literal:v1",
+        "literal:users",
+        "literal:id",
+        "literal:follow"
+      ],
+      "query": "locale"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 119,
+      "method": "POST",
+      "segments": [
+        "literal:api",
+        "literal:v1",
+        "literal:users",
+        "literal:id",
+        "literal:follow"
+      ],
+      "query": "locale"
+    },
+    {
+      "file": "web-sample.ts",
+      "line": 119,
+      "method": "DELETE",
+      "segments": [
+        "literal:api",
+        "literal:v1",
+        "literal:users",
+        "literal:id",
+        "literal:follow"
+      ],
+      "query": "locale"
+    }
+  ],
+  "problems": [
+    {
+      "file": "unreadable.ts",
+      "line": 19,
+      "message": "the path of this call could not be read"
+    }
+  ]
+}

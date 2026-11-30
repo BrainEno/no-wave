@@ -32,7 +32,12 @@ not-yet-entered driver reads. Responses are `no-store`, with no configuration va
 identities, payloads or database errors. Mail/media remain optional.
 
 API request/header/keep-alive defaults are explicitly 60/15/5 seconds, with a
-receive-timeout sweep no longer than one second. Shutdown has one absolute
+receive-timeout sweep no longer than one second. The three budgets are
+configurable, and a value outside its range is refused at start-up rather than
+clamped: `API_REQUEST_TIMEOUT_MS` (default 60000, 100–600000),
+`API_HEADERS_TIMEOUT_MS` (default 15000, 100–120000, never above the request
+timeout) and `API_KEEP_ALIVE_TIMEOUT_MS` (default 5000, 100–30000). Shutdown has
+one absolute
 8-second budget including a reserved 2-second resource close. Slow clients are
 forcibly detached at the drain deadline and reported as `forced`, not silently
 called graceful. Failed/timed-out resource cleanup exits nonzero. Signal
@@ -52,7 +57,10 @@ requests that encounter it receive a sanitized `503`, not a `500`.
 `api_readiness_inflight_reads` and
 `api_readiness_oldest_inflight_read_seconds` distinguish a hung owned query from
 an idle healthy dependency. Timeouts count as dependency failures once per read,
-while `api_readiness_probe_timeouts_total` counts waiting HTTP probes.
+while `api_readiness_probe_timeouts_total` counts waiting HTTP probes. The two
+readiness budgets are configurable: `API_READINESS_TIMEOUT_MS` (default 500, range
+10–5000) bounds one dependency read, and `API_READINESS_CACHE_MS` (default 1000,
+range 0–30000) bounds how long a sample is reused before a new one is taken.
 
 ## Prometheus metrics
 
