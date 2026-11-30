@@ -179,28 +179,34 @@ export function parsePathText(text: string): UpstreamPath {
 }
 
 /**
- * Match a modelled path against the API's route table.
+ * The routes whose shape a modelled path matches, whatever methods they
+ * allow.
  *
  * The table is the API's own, imported from `apps/api/src/transport/rest/`.
  * A literal segment must equal the route's literal; a dynamic segment fills a
  * route parameter, and where the route restricts the parameter's values a
  * literal segment has to be one of them.
+ *
+ * The shape is matched apart from the method: a path that names a route is a
+ * route, and whether a caller may use that method is a separate question. A
+ * named path — a comparison or a pattern rather than a request — carries no
+ * method at all.
  */
-export function matchRestRoute(
+export function matchRestRouteShapes(
   path: UpstreamPath,
-  method: string,
   routes: readonly RestRoute[] = REST_ROUTES,
-): RouteMatch {
+): RestRoute[] {
   const segments = path.segments;
-  if (segments.length < API_PREFIX.length) return { kind: "unmatched" };
+  if (segments.length < API_PREFIX.length) return [];
   for (let index = 0; index < API_PREFIX.length; index += 1) {
     const segment = segments[index]!;
     if (segment.kind !== "literal" || segment.value !== API_PREFIX[index]!) {
-      return { kind: "unmatched" };
+      return [];
     }
   }
   const rest = segments.slice(API_PREFIX.length);
-  if (rest.length === 0) return { kind: "unmatched" };
+  if (rest.length === 0) return [];
+  const found: RestRoute[] = [];
   for (const route of routes) {
     if (route.segments.length !== rest.length) continue;
     let matched = true;
@@ -223,7 +229,24 @@ export function matchRestRoute(
         break;
       }
     }
-    if (!matched) continue;
+    if (matched) found.push(route);
+  }
+  return found;
+}
+
+/**
+ * Match a modelled path and a method against the API's route table.
+ *
+ * A path the API does not serve is unmatched; a path it serves but not with
+ * that method names the route and the methods it does allow.
+ */
+export function matchRestRoute(
+  path: UpstreamPath,
+  method: string,
+  routes: readonly RestRoute[] = REST_ROUTES,
+): RouteMatch {
+  const shapes = matchRestRouteShapes(path, routes);
+  for (const route of shapes) {
     const methods = route.methods as readonly string[];
     if (!methods.includes(method)) {
       return { kind: "method_not_allowed", id: route.id, allow: methods };
@@ -231,6 +254,174 @@ export function matchRestRoute(
     return { kind: "matched", id: route.id };
   }
   return { kind: "unmatched" };
+}
+
+/* -------------------------------------------------------------------------- *
+ * Named paths
+ * -------------------------------------------------------------------------- */
+
+/** The prefix every API path literal carries. */
+const API_LITERAL_PREFIX = "api/v1/";
+
+/**
+ * An API path the Web names in its source without calling it.
+ *
+ * A comparison, a constant or a pattern is not a request, but it is still a
+ * claim about the API. If the route is renamed, the Web stops recognising
+ * the path — quietly, because the code that recognises it is not the code
+ * that called it.
+ */
+export type NamedPath = {
+  readonly file: string;
+  readonly line: number;
+  readonly path: UpstreamPath;
+};
+
+/**
+ * The API path a string literal names, if it names a whole one.
+ *
+ * A literal that ends at a slash is a fragment — the path continues in the
+ * next piece of a concatenation — and a literal that begins with a slash is
+ * the Web's own URL rather than the API's.
+ */
+export function pathFromLiteral(text: string): UpstreamPath | null {
+  if (!text.startsWith(API_LITERAL_PREFIX)) return null;
+  if (text.endsWith("/")) return null;
+  const path = parsePathText(text);
+  if (path.segments.length <= API_PREFIX.length) return null;
+  return path;
+}
+
+/**
+ * Split a pattern into its segments.
+ *
+ * A slash inside a character class is part of the segment, not a separator:
+ * `[^/?]+` is one segment that stands for any value, not two.
+ */
+function splitPatternSegments(text: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let inClass = false;
+  for (const character of text) {
+    if (character === "[") inClass = true;
+    else if (character === "]") inClass = false;
+    if (character === "/" && !inClass) {
+      parts.push(current);
+      current = "";
+      continue;
+    }
+    current += character;
+  }
+  parts.push(current);
+  return parts;
+}
+
+/**
+ * Whether a pattern segment stands for any value.
+ *
+ * The spellings the Web uses are a character class on its own — `[^/?]+` — or
+ * the same class inside a capture group — `([^/]+)`, `([0-9a-f-]{36})`. A
+ * group that chooses between values is not one of them.
+ */
+function isAnyValueSegment(part: string): boolean {
+  const group = /^\((.*)\)$/.exec(part);
+  const inner = group ? group[1]! : part;
+  if (inner.includes("|") || inner.startsWith("?:")) return false;
+  return /^\[[^\]]+\](?:\+|\*|\{\d+\})?$/.test(inner);
+}
+
+/** One segment of a pattern: a fixed value, a set of them, or any value. */
+type PatternSegment =
+  | { readonly kind: "literal"; readonly values: readonly string[] }
+  | { readonly kind: "dynamic" };
+
+/**
+ * The API paths a regular expression names.
+ *
+ * Only the shapes the Web actually uses are understood: a literal prefix, a
+ * group of alternatives, and a segment that stands for any value. A pattern
+ * with anything else in it is skipped rather than guessed at — a wrong guess
+ * would report a route the API does serve.
+ */
+export function pathsFromPattern(pattern: string): UpstreamPath[] {
+  const source = pattern.replace(/\\\//g, "/");
+  if (!source.startsWith("^api/v1/")) return [];
+  let body = source.slice(1);
+  if (body.endsWith("$")) body = body.slice(0, -1);
+  const segments: PatternSegment[] = [];
+  for (const part of splitPatternSegments(body)) {
+    if (isAnyValueSegment(part)) {
+      segments.push({ kind: "dynamic" });
+      continue;
+    }
+    const group = /^\((?:\?:)?([^)]*)\)$/.exec(part);
+    if (group) {
+      segments.push({ kind: "literal", values: group[1]!.split("|") });
+      continue;
+    }
+    if (!/^[A-Za-z0-9._~-]+$/.test(part)) return [];
+    segments.push({ kind: "literal", values: [part] });
+  }
+  let paths: PathSegment[][] = [[]];
+  for (const segment of segments) {
+    const next: PathSegment[][] = [];
+    for (const prefix of paths) {
+      if (segment.kind === "dynamic") {
+        next.push([...prefix, { kind: "dynamic", name: "value" }]);
+        continue;
+      }
+      for (const value of segment.values) {
+        next.push([...prefix, { kind: "literal", value }]);
+      }
+    }
+    paths = next;
+  }
+  return paths.map((segments) => ({ segments, query: { kind: "none" } }));
+}
+
+/**
+ * The API paths the Web names without calling them.
+ *
+ * The Web's own policy modules compare API paths to decide how a request is
+ * handled — which collections may stream, which are buffered whole. Those
+ * comparisons are a second list of API paths, and a list that nothing checks
+ * is a list that rots.
+ */
+export function namedUpstreamPaths(
+  root: string,
+  roots: readonly string[] = UPSTREAM_SOURCE_ROOTS,
+): NamedPath[] {
+  const registry: Registry = {
+    root,
+    roots,
+    models: new Map(),
+    functionScopes: new Map(),
+  };
+  const found: NamedPath[] = [];
+  for (const file of upstreamSourceFiles(root, roots)) {
+    const model = loadModel(registry, file);
+    if (!model) continue;
+    walk(model.program, model.root, registry.functionScopes, (node) => {
+      const paths: UpstreamPath[] = [];
+      if (node.type === "StringLiteral") {
+        const value = stringAt(node, "value");
+        if (value === null) return;
+        const path = pathFromLiteral(value);
+        if (path) paths.push(path);
+      } else if (node.type === "RegExpLiteral") {
+        const pattern = stringAt(node, "pattern");
+        if (pattern === null) return;
+        paths.push(...pathsFromPattern(pattern));
+      } else {
+        return;
+      }
+      const line = lineOf(node);
+      for (const path of paths) {
+        found.push({ file, line, path });
+      }
+    });
+  }
+  return found;
 }
 
 /* -------------------------------------------------------------------------- *
@@ -1663,6 +1854,11 @@ export type ContractViolation = {
 /**
  * The gate: every upstream call the Web makes must be a route the API serves,
  * with a method that route accepts.
+ *
+ * The paths the Web names without calling them are checked too. A comparison
+ * in a policy module is a claim about the API, and a claim that is never
+ * checked is a claim that rots: when the route is renamed, the Web stops
+ * recognising the path and nothing says so.
  */
 export function contractViolations(
   root: string,
@@ -1670,17 +1866,33 @@ export function contractViolations(
 ): ContractViolation[] {
   const violations: ContractViolation[] = [];
   const seen = new Set<string>();
+  const reported = new Set<string>();
   for (const call of scanUpstream(root, roots).calls) {
     const match = matchRestRoute(call.path, call.method);
     if (match.kind === "matched") continue;
     const key = `${call.file}:${call.line}:${call.method}:${pathText(call.path)}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    reported.add(pathText(call.path));
     const message =
       match.kind === "method_not_allowed"
         ? `${call.method} ${pathText(call.path)} is not a method of ${match.id} (the API allows ${match.allow.join(", ")})`
         : `${call.method} ${pathText(call.path)} is not a route the API serves`;
     violations.push({ file: call.file, line: call.line, message });
+  }
+  for (const named of namedUpstreamPaths(root, roots)) {
+    const shapes = matchRestRouteShapes(named.path);
+    if (shapes.length > 0) continue;
+    const text = pathText(named.path);
+    if (reported.has(text)) continue;
+    const key = `${named.file}:${named.line}:${text}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    violations.push({
+      file: named.file,
+      line: named.line,
+      message: `${text} is named here, but the API does not serve it`,
+    });
   }
   return violations;
 }

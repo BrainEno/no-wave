@@ -21,6 +21,12 @@ pnpm contract:check
   invents, or one that no longer exists, is a violation.
 - **Every method is one the route accepts.** `POST` where the API serves `GET`
   is a violation.
+- **Every API path the Web names without calling it is a route the API
+  serves.** The Web's policy modules compare API paths to decide how a
+  request is handled — which collections may stream, which are buffered
+  whole. Those comparisons are a second list of API paths, and a list that
+  nothing checks is a list that rots: when the route is renamed, the Web
+  stops recognising the path and nothing says so.
 - **No path is left unread.** If the scanner cannot resolve a path — a
   computed segment it does not understand, a suffix it cannot classify — it
   reports it instead of silently skipping it. A scanner that quietly stopped
@@ -49,15 +55,22 @@ the call in another are read as one path. It understands:
 - branches that produce different paths from the same call site;
 - a local helper that returns one path or a list of alternative paths;
 - a method helper that returns one verb or several alternatives;
-- a re-dispatch to an already-resolved operation, which is not a new call.
+- a re-dispatch to an already-resolved operation, which is not a new call;
+- a path the source only names — a comparison, a constant, a pattern — which
+  is a claim about the API rather than a request.
 
-## The fixture
+## The fixtures
 
 `scripts/fixtures/upstream-contract/` holds a small Web-shaped source with
 every shape the scanner claims to understand, plus a source with a path it
 cannot read. `scripts/upstream-contract.test.ts` compares the scanner's
 reading of that fixture against `expected.json`, so a change that loses a
 shape fails in the repository rather than in front of a reader.
+
+`scripts/fixtures/upstream-contract-violations/` holds the other half: the
+calls and the named paths the gate has to reject. A gate that reports
+nothing would also pass "the Web's source has no violation", so the
+rejection side needs its own evidence.
 
 `expected.json` records line numbers, so the fixture is excluded from
 Prettier (`.prettierignore`) — a formatter must not move the lines it
@@ -75,6 +88,9 @@ pnpm contract:fixture
 - the fixture's reading is pinned;
 - the repository scan leaves no path unread;
 - every scanned path is a route the API serves, with a method it accepts;
+- every API path the Web names is a route the API serves;
+- the gate rejects a path the API does not serve, a method the route does not
+  accept, and an action outside the fixed set the auth route allows;
 - the route table is the API's own, and the scan reaches a wide share of it;
 - the paths that are easy to forget — the comment thread, conversations,
   notifications, media, feed, follows, likes and views — are still scanned;
@@ -94,15 +110,17 @@ CI without a separate step.
   table, checked by its own smoke run (`pnpm test:routes`).
 - **Runtime configuration.** That is the
   [configuration inventory](configuration-inventory.md).
+- **The API's own routes.** The table is read, not judged: a route nothing
+  calls is a product question, not a contract violation.
 
 ## Current baseline
 
-At the time of writing the scan reads 111 call sites and 75 distinct
-operations, with no unread paths and no violations.
+At the time of writing the scan reads 111 call sites, 75 distinct operations
+and 46 named API paths, with no unread paths and no violations.
 
 ```bash
 pnpm contract:check
-# The Web's 75 upstream operations are routes the API serves, and the sitemap reads articles, authors, categories, tags.
+# The Web's 75 upstream operations are routes the API serves, its 46 named API paths are routes the API serves, and the sitemap reads articles, authors, categories, tags.
 ```
 
 A change that adds a route to the API but not to the Web is fine. A change

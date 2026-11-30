@@ -11,7 +11,10 @@ import {
   describePath,
   exportedStringArray,
   matchRestRoute,
+  matchRestRouteShapes,
+  namedUpstreamPaths,
   parsePathText,
+  pathsFromPattern,
   pathText,
   scanUpstream,
   type UpstreamCall,
@@ -34,6 +37,8 @@ import { REST_ROUTES } from "../apps/api/src/transport/rest/routes.ts";
  */
 
 const FIXTURE_DIRECTORY = "scripts/fixtures/upstream-contract";
+const VIOLATION_FIXTURE_DIRECTORY =
+  "scripts/fixtures/upstream-contract-violations";
 const SITEMAP_CATALOG = "packages/web-ui/src/lib/sitemap-catalog.ts";
 
 /** The collections the sitemap is allowed to read. */
@@ -52,9 +57,13 @@ type ExpectedCall = {
   query: string;
 };
 
+type ExpectedProblem = { file: string; line: number; message: string };
+type ExpectedNamed = { file: string; line: number; path: string };
+
 function expectation(): {
   calls: ExpectedCall[];
-  problems: { file: string; line: number; message: string }[];
+  problems: ExpectedProblem[];
+  named: ExpectedNamed[];
 } {
   return JSON.parse(
     readFileSync(
@@ -63,7 +72,8 @@ function expectation(): {
     ),
   ) as {
     calls: ExpectedCall[];
-    problems: { file: string; line: number; message: string }[];
+    problems: ExpectedProblem[];
+    named: ExpectedNamed[];
   };
 }
 
@@ -88,13 +98,19 @@ function operations(calls: readonly UpstreamCall[]): Set<string> {
 }
 
 test("the fixture pins what the scanner reads from a Web source", () => {
-  const scan = scanUpstream(join(REPOSITORY_ROOT, FIXTURE_DIRECTORY), [""]);
+  const directory = join(REPOSITORY_ROOT, FIXTURE_DIRECTORY);
+  const scan = scanUpstream(directory, [""]);
   const found = {
     calls: scan.calls.map(describe),
     problems: scan.problems.map((problem) => ({
       file: problem.file,
       line: problem.line,
       message: problem.message,
+    })),
+    named: namedUpstreamPaths(directory, [""]).map((named) => ({
+      file: named.file,
+      line: named.line,
+      path: pathText(named.path),
     })),
   };
   assert.deepEqual(found, expectation());
@@ -133,6 +149,74 @@ test("every path the Web builds is a route the API serves", () => {
     contractViolations(REPOSITORY_ROOT, UPSTREAM_SOURCE_ROOTS).map(
       (violation) => `${violation.file}:${violation.line} ${violation.message}`,
     ),
+    [],
+  );
+});
+
+test("the gate rejects what the API does not serve", () => {
+  // A gate that reports nothing would also pass the test above. This fixture
+  // is the other half: the calls it holds must each be reported.
+  const violations = contractViolations(
+    join(REPOSITORY_ROOT, VIOLATION_FIXTURE_DIRECTORY),
+    [""],
+  );
+  assert.deepEqual(
+    violations.map((violation) => violation.message),
+    [
+      "GET api/v1/articles/slug/commentz is not a route the API serves",
+      "POST api/v1/me is not a method of me (the API allows GET)",
+      "POST api/v1/auth/register-all is not a route the API serves",
+      "api/v1/me/articles/archived is named here, but the API does not serve it",
+    ],
+  );
+});
+
+test("a wrapper that carries a path onward is not a call of its own", () => {
+  const scan = scanUpstream(
+    join(REPOSITORY_ROOT, VIOLATION_FIXTURE_DIRECTORY),
+    [""],
+  );
+  assert.deepEqual(
+    scan.calls.map((call) => pathText(call.path)),
+    ["api/v1/articles/slug/commentz", "api/v1/me", "api/v1/auth/register-all"],
+    "the re-dispatched wrapper must not be read as a fourth call",
+  );
+});
+
+test("the pattern reader understands the shapes the Web uses", () => {
+  const read = (pattern: string): string[] =>
+    pathsFromPattern(pattern).map(pathText);
+  assert.deepEqual(
+    read(String.raw`^api\/v1\/(?:authors|categories|tags)\/[^/?]+\/articles$`),
+    [
+      "api/v1/authors/{value}/articles",
+      "api/v1/categories/{value}/articles",
+      "api/v1/tags/{value}/articles",
+    ],
+  );
+  assert.deepEqual(read(String.raw`^api\/v1\/articles\/([^/]+)\/comments$`), [
+    "api/v1/articles/{value}/comments",
+  ]);
+  assert.deepEqual(read(String.raw`^api\/v1\/me\/(articles|feed)$`), [
+    "api/v1/me/articles",
+    "api/v1/me/feed",
+  ]);
+  // A pattern the reader does not understand is skipped, not guessed at.
+  assert.deepEqual(read(String.raw`^api\/v1\/me\/[a-z]{2,4}$`), []);
+  // The Web's own URL is not the API's.
+  assert.deepEqual(read(String.raw`^\/api\/v1\/me$`), []);
+});
+
+test("every API path the Web names is a route the API serves", () => {
+  // The Web's policy modules compare API paths to decide how a request is
+  // handled. Those comparisons are a second list of API paths, and a list
+  // nothing checks is a list that rots.
+  const named = namedUpstreamPaths(REPOSITORY_ROOT, UPSTREAM_SOURCE_ROOTS);
+  assert.ok(named.length > 20, "the scan found suspiciously few named paths");
+  assert.deepEqual(
+    named
+      .filter((entry) => matchRestRouteShapes(entry.path).length === 0)
+      .map((entry) => `${entry.file}:${entry.line} ${pathText(entry.path)}`),
     [],
   );
 });

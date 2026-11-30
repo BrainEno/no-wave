@@ -15,6 +15,8 @@ import { join } from "node:path";
 import {
   REPOSITORY_ROOT,
   describePath,
+  namedUpstreamPaths,
+  pathText,
   scanUpstream,
   type UpstreamCall,
 } from "./lib/upstream-contract.ts";
@@ -45,9 +47,16 @@ const record = {
     line: problem.line,
     message: problem.message,
   })),
+  named: namedUpstreamPaths(join(REPOSITORY_ROOT, FIXTURE_DIRECTORY), [""]).map(
+    (named) => ({
+      file: named.file,
+      line: named.line,
+      path: pathText(named.path),
+    }),
+  ),
 };
 const target = join(REPOSITORY_ROOT, FIXTURE_DIRECTORY, "expected.json");
 writeFileSync(target, `${JSON.stringify(record, null, 2)}\n`, "utf8");
 console.log(
-  `Wrote ${record.calls.length} call(s) and ${record.problems.length} problem(s) to ${target}.`,
+  `Wrote ${record.calls.length} call(s), ${record.named.length} named path(s) and ${record.problems.length} problem(s) to ${target}.`,
 );
