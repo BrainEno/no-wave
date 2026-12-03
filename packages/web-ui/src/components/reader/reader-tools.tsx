@@ -13,23 +13,43 @@ export function ReaderBar({ labels }: { labels: BarLabels }) {
   const [status, setStatus] = useState("");
 
   useEffect(() => {
-    setSystemDark(window.matchMedia("(prefers-color-scheme: dark)").matches);
+    const preference = window.matchMedia("(prefers-color-scheme: dark)");
+    const updateSystem = () => setSystemDark(preference.matches);
+    preference.addEventListener("change", updateSystem);
+    updateSystem();
+
+    const syncStoredTheme = (event: StorageEvent) => {
+      if (event.key !== "nw-theme" && event.key !== null) return;
+      setChoice(event.newValue === "dark" || event.newValue === "light" ? event.newValue : null);
+    };
+    window.addEventListener("storage", syncStoredTheme);
+
     try {
       const saved = Number(window.localStorage.getItem("nw-fs"));
       if (saved >= MIN && saved <= MAX) setSize(saved);
       const theme = window.localStorage.getItem("nw-theme");
       if (theme === "dark" || theme === "light") setChoice(theme);
     } catch { /* 隐私模式下忽略 */ }
+
+    return () => {
+      preference.removeEventListener("change", updateSystem);
+      window.removeEventListener("storage", syncStoredTheme);
+    };
   }, []);
   useEffect(() => {
     document.documentElement.style.setProperty("--fs", `${size}px`);
     return () => { document.documentElement.style.removeProperty("--fs"); };
   }, [size]);
   useEffect(() => {
-    if (!choice) return;
     const root = document.documentElement;
-    root.dataset.theme = choice;
-    return () => { delete root.dataset.theme; };
+    const colorScheme = document.head.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+    if (choice) root.dataset.theme = choice;
+    else delete root.dataset.theme;
+    if (colorScheme) colorScheme.content = choice ?? "light dark";
+    return () => {
+      delete root.dataset.theme;
+      if (colorScheme) colorScheme.content = "light dark";
+    };
   }, [choice]);
 
   const dark = choice ? choice === "dark" : systemDark;
@@ -41,8 +61,12 @@ export function ReaderBar({ labels }: { labels: BarLabels }) {
   };
   const toggleTheme = () => {
     const next = dark ? "light" : "dark";
-    setChoice(next);
-    try { window.localStorage.setItem("nw-theme", next); } catch { /* ignore */ }
+    const followsSystem = next === (systemDark ? "dark" : "light");
+    setChoice(followsSystem ? null : next);
+    try {
+      if (followsSystem) window.localStorage.removeItem("nw-theme");
+      else window.localStorage.setItem("nw-theme", next);
+    } catch { /* ignore */ }
   };
   const copy = async () => {
     try { await navigator.clipboard.writeText(window.location.href); setStatus(labels.copied); } catch { setStatus(window.location.href); }

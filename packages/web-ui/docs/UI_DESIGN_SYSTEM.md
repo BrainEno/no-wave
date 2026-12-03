@@ -39,16 +39,20 @@
 
 ```css
 :root{
+  color-scheme:light dark;
   --paper:#f0ebe1;  --paper-2:#e7e0d2;  --ink:#141211;     /* 纸 / 墨：页面底、主文字 */
   --or:#e2481b;     --red:#8b1a10;                          /* 朱：强调、焦点 / 深红：小字强调 */
   --t2:#5d564d;     --ti:#b5aea3;                           /* 次级文字 / 发丝线底色 */
   --on-image:#f2eee6;  --rail:#141211;                      /* 竖脊与图上文字：不随主题反转 */
 }
 @media (prefers-color-scheme:dark){
-  :root:not([data-theme="light"]){--paper:#121010;--paper-2:#1c1917;--ink:#efe9de;--t2:#b0a89b}
+  :root:not([data-theme="light"]){color-scheme:dark;--paper:#121010;--paper-2:#1c1917;--ink:#efe9de;--t2:#b0a89b}
 }
-:root[data-theme="dark"]{--paper:#121010;--paper-2:#1c1917;--ink:#efe9de;--t2:#b0a89b}
+:root[data-theme="light"]{color-scheme:light}
+:root[data-theme="dark"]{color-scheme:dark;--paper:#121010;--paper-2:#1c1917;--ink:#efe9de;--t2:#b0a89b}
 ```
+
+`color-scheme` 与页面的系统偏好及读者显式纸/墨选择保持一致，使浏览器原生控件、滚动条和画布使用匹配的配色。读者将配色切回当前系统设置时会移除本地覆盖，之后继续跟随系统变化。
 
 | 语义 | 值 | 用法 |
 |---|---|---|

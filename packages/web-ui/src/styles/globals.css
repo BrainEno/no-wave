@@ -1,5 +1,6 @@
 /* 无浪潮 No Wave · 全局样式 v3「铅字与朱印」。规范见 packages/web-ui/docs/UI_DESIGN_SYSTEM.md。 */
 :root {
+  color-scheme: light dark;
   /* 纸、墨、朱：三色构成全部版面；其余都是它们的透明度。 */
   --paper: #f0ebe1; --paper-2: #e7e0d2; --ink: #141211; --or: #e2481b; --red: #8b1a10; --t2: #5d564d; --ti: #b5aea3;
   --on-image: #f2eee6; --rail: #141211; --fs: 19px;
@@ -36,8 +37,9 @@
   --nw-scroll-pad-top: 0px;
   --nw-scroll-pad-bottom: 0px;
 }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --paper: #121010; --paper-2: #1c1917; --ink: #efe9de; --t2: #b0a89b; --field: color-mix(in srgb, var(--paper) 88%, var(--ink)); --accent-text: var(--or); } }
-:root[data-theme="dark"] { --paper: #121010; --paper-2: #1c1917; --ink: #efe9de; --t2: #b0a89b; --field: color-mix(in srgb, var(--paper) 88%, var(--ink)); --accent-text: var(--or); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; --paper: #121010; --paper-2: #1c1917; --ink: #efe9de; --t2: #b0a89b; --field: color-mix(in srgb, var(--paper) 88%, var(--ink)); --accent-text: var(--or); } }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; --paper: #121010; --paper-2: #1c1917; --ink: #efe9de; --t2: #b0a89b; --field: color-mix(in srgb, var(--paper) 88%, var(--ink)); --accent-text: var(--or); }
 *, *::before, *::after { box-sizing: border-box; }
 html { background: var(--paper); -webkit-text-size-adjust: 100%; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; scroll-padding-top: var(--nw-scroll-pad-top); scroll-padding-bottom: var(--nw-scroll-pad-bottom); }
 body { margin: 0; background: transparent; color: var(--ink); font-family: var(--f-body); line-height: 1.6; font-feature-settings: "palt" 0; }

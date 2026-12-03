@@ -86,6 +86,7 @@ function Document({
     <html lang={lang}>
       <head>
         <meta charSet="utf-8" />
+        <meta name="color-scheme" content="light dark" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         {title ? <title>{title}</title> : null}
         {robots ? <meta name="robots" content={robots} /> : null}

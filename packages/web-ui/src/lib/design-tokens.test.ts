@@ -72,6 +72,15 @@ test("the spec's dark colour tokens match globals.css in both dark selectors", (
   assertSameTokens(specDarkAttr, cssDarkAttr, "[data-theme=dark]");
 });
 
+test("native browser UI follows the system scheme unless the reader explicitly selects paper or ink", () => {
+  for (const [scope, source] of [["UI spec", specTokens], ["globals.css", css]] as const) {
+    assert.match(source, /:root\s*\{[^}]*color-scheme:\s*light dark;/, `${scope} declares both supported schemes`);
+    assert.match(source, /@media \(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{[^}]*color-scheme:\s*dark;/, `${scope} follows dark system preference`);
+    assert.match(source, /:root\[data-theme="light"\]\s*\{\s*color-scheme:\s*light;?/, `${scope} honors explicit paper choice`);
+    assert.match(source, /:root\[data-theme="dark"\]\s*\{\s*color-scheme:\s*dark;?/, `${scope} honors explicit ink choice`);
+  }
+});
+
 test("the retired token names do not reappear in the spec's colour block", () => {
   for (const retired of ["orange", "flesh", "text-2", "text-2-on-ink"]) {
     assert.ok(!specTokens.includes(`--${retired}:`), `--${retired} is not an implemented token`);
