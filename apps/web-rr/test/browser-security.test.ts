@@ -24,6 +24,12 @@ function baseline(headers: Headers): void {
 }
 function documentPolicy(headers: Headers, html: string): string[] {
   baseline(headers);
+  const colorSchemeMeta = html.indexOf('<meta name="color-scheme" content="light dark"');
+  const stylesheet = html.indexOf('rel="stylesheet"');
+  assert.ok(
+    colorSchemeMeta >= 0 && stylesheet > colorSchemeMeta,
+    "the system color-scheme hint precedes stylesheets in server HTML",
+  );
   const policy = headers.get("content-security-policy") ?? "";
   assert.match(policy, /(?:^|;)\s*frame-ancestors 'none'(?:;|$)/);
   assert.match(policy, /(?:^|;)\s*object-src 'none'(?:;|$)/);

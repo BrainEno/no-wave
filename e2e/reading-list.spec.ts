@@ -68,6 +68,157 @@ function seed(index: number, patch: Partial<ShelfRecord> = {}): ShelfRecord {
   };
 }
 
+test("reader theme follows the system, can return to it, and synchronizes native UI across tabs", async ({
+  page,
+  context,
+}) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto(`/en/articles/${english}`);
+  const themeButton = page.getByRole("button", {
+    name: "Toggle paper or ink background",
+    exact: true,
+  });
+  const state = (target: Page) =>
+    target.evaluate(() => {
+      const root = document.documentElement;
+      return {
+        theme: root.dataset.theme ?? null,
+        saved: localStorage.getItem("nw-theme"),
+        meta:
+          document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')
+            ?.content ?? null,
+        colorScheme: getComputedStyle(root).colorScheme,
+        paper: getComputedStyle(root).getPropertyValue("--paper").trim(),
+        systemDark: matchMedia("(prefers-color-scheme: dark)").matches,
+      };
+    });
+
+  await expect(themeButton).toHaveAttribute("aria-pressed", "false");
+  await expect
+    .poll(() => state(page))
+    .toEqual({
+      theme: null,
+      saved: null,
+      meta: "light dark",
+      colorScheme: "light dark",
+      paper: "#f0ebe1",
+      systemDark: false,
+    });
+
+  await themeButton.click();
+  await expect
+    .poll(() => state(page))
+    .toEqual({
+      theme: "dark",
+      saved: "dark",
+      meta: "dark",
+      colorScheme: "dark",
+      paper: "#121010",
+      systemDark: false,
+    });
+  await expect(themeButton).toHaveAttribute("aria-pressed", "true");
+
+  // Toggling back to the system's current scheme removes the override rather
+  // than silently pinning the scheme that happens to match today.
+  await themeButton.click();
+  await expect
+    .poll(() => state(page))
+    .toEqual({
+      theme: null,
+      saved: null,
+      meta: "light dark",
+      colorScheme: "light dark",
+      paper: "#f0ebe1",
+      systemDark: false,
+    });
+
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect
+    .poll(() => state(page))
+    .toEqual({
+      theme: null,
+      saved: null,
+      meta: "light dark",
+      colorScheme: "dark",
+      paper: "#121010",
+      systemDark: true,
+    });
+  await expect(themeButton).toHaveAttribute("aria-pressed", "true");
+
+  // An explicit choice survives later OS changes even when it happens to match.
+  await themeButton.click();
+  await expect
+    .poll(() => state(page))
+    .toEqual({
+      theme: "light",
+      saved: "light",
+      meta: "light",
+      colorScheme: "light",
+      paper: "#f0ebe1",
+      systemDark: true,
+    });
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect
+    .poll(() => state(page))
+    .toEqual({
+      theme: "light",
+      saved: "light",
+      meta: "light",
+      colorScheme: "light",
+      paper: "#f0ebe1",
+      systemDark: false,
+    });
+
+  const other = await context.newPage();
+  const storageWriter = await context.newPage();
+  try {
+    await other.emulateMedia({ colorScheme: "dark" });
+    await other.goto(`/en/articles/${english}`);
+    await expect
+      .poll(() => state(other))
+      .toEqual({
+        theme: "light",
+        saved: "light",
+        meta: "light",
+        colorScheme: "light",
+        paper: "#f0ebe1",
+        systemDark: true,
+      });
+    await storageWriter.goto(`/en/articles/${english}`);
+    await storageWriter.evaluate(() => localStorage.removeItem("nw-theme"));
+    await expect
+      .poll(() => state(page))
+      .toEqual({
+        theme: null,
+        saved: null,
+        meta: "light dark",
+        colorScheme: "light dark",
+        paper: "#f0ebe1",
+        systemDark: false,
+      });
+    await expect
+      .poll(() => state(other))
+      .toEqual({
+        theme: null,
+        saved: null,
+        meta: "light dark",
+        colorScheme: "dark",
+        paper: "#121010",
+        systemDark: true,
+      });
+    await expect(themeButton).toHaveAttribute("aria-pressed", "false");
+    await expect(
+      other.getByRole("button", {
+        name: "Toggle paper or ink background",
+        exact: true,
+      }),
+    ).toHaveAttribute("aria-pressed", "true");
+  } finally {
+    await storageWriter.close();
+    await other.close();
+  }
+});
+
 test("visiting never creates reading history; explicit saves survive reload and both language entries are usable", async ({
   page,
 }) => {

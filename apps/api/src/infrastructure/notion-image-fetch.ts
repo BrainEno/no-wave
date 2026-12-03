@@ -27,10 +27,9 @@ export async function fetchNotionImage(
   fetchImpl: typeof fetch = fetch,
 ): Promise<NotionImageFetchResult> {
   if (!isTrustedNotionImageUrl(url)) return { ok: false, reason: "untrusted image host" };
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 4_000);
+  const signal = AbortSignal.timeout(4_000);
   try {
-    const response = await fetchImpl(url, { redirect: "manual", signal: controller.signal });
+    const response = await fetchImpl(url, { redirect: "manual", signal });
     if (!response.ok) {
       await response.body?.cancel();
       return { ok: false, reason: "image download failed or expired" };
@@ -58,7 +57,5 @@ export async function fetchNotionImage(
     return { ok: true, bytes: Buffer.concat(chunks, size), contentType };
   } catch {
     return { ok: false, reason: "image download failed or timed out" };
-  } finally {
-    clearTimeout(timeout);
   }
 }

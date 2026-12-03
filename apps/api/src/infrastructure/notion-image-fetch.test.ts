@@ -11,13 +11,17 @@ test("only the known HTTPS Notion file bucket is eligible", () => {
 
 test("downloads bytes without following redirects and never discloses signed URLs in errors", async () => {
   let redirect: RequestRedirect | undefined;
+  let signal: AbortSignal | null | undefined;
   const success: typeof fetch = async (_url, init) => {
     redirect = init?.redirect;
+    signal = init?.signal;
     return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/png" } });
   };
   const result = await fetchNotionImage(good, success);
   assert.deepEqual(result, { ok: true, bytes: Buffer.from([1, 2, 3]), contentType: "image/png" });
   assert.equal(redirect, "manual");
+  assert.ok(signal instanceof AbortSignal, "the bounded request receives a timeout signal");
+  assert.equal(signal.aborted, false);
   const rejected = await fetchNotionImage(good, async () => new Response(null, { status: 302, headers: { location: "http://127.0.0.1" } }));
   assert.equal(rejected.ok, false);
   assert.doesNotMatch(JSON.stringify(rejected), /secret/);

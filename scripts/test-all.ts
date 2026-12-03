@@ -141,6 +141,7 @@ async function requireSuccess(
   } catch (error) {
     throw new Error(
       `${message}: ${error instanceof Error ? error.message : "unable to start"}`,
+      { cause: error },
     );
   }
   if (result.code !== 0) throw new Error(`${message} (exit ${result.code}).`);

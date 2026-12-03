@@ -168,9 +168,8 @@ export async function collectMonitorTargets(
   parent?: AbortSignal,
 ): Promise<MonitorObservation[]> {
   if (parent?.aborted) throw new MonitorFault("cancelled");
-  const deadline = new AbortController();
-  const signal = parent ? AbortSignal.any([parent, deadline.signal]) : deadline.signal;
-  const timer = setTimeout(() => deadline.abort(), config.runTimeoutMs);
+  const deadline = AbortSignal.timeout(config.runTimeoutMs);
+  const signal = parent ? AbortSignal.any([parent, deadline]) : deadline;
   const results = new Array<MonitorObservation>(config.targets.length);
   let next = 0;
   const abortReason = (): MonitorSourceResult => (parent?.aborted ? "cancelled" : "run_timeout");
@@ -183,11 +182,7 @@ export async function collectMonitorTargets(
         : await scrapeTarget(target, config, signal, abortReason);
     }
   };
-  try {
-    await Promise.all(Array.from({ length: Math.min(4, config.targets.length) }, worker));
-    if (parent?.aborted) throw new MonitorFault("cancelled");
-    return results;
-  } finally {
-    clearTimeout(timer);
-  }
+  await Promise.all(Array.from({ length: Math.min(4, config.targets.length) }, worker));
+  if (parent?.aborted) throw new MonitorFault("cancelled");
+  return results;
 }

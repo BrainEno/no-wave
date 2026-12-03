@@ -260,49 +260,44 @@ export function boundedNotionFetch(fetchImpl: typeof fetch = fetch, options: { t
   const maxBytes = options.maxBytes ?? NOTION_RESPONSE_MAX_BYTES;
   return async (url, init) => {
     if (!url.startsWith(`${NOTION_API_ORIGIN}/v1/`)) throw new NotionApiError("Refused a request outside the Notion API.", 0);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const signal = AbortSignal.timeout(timeoutMs);
+    let response: Response;
     try {
-      let response: Response;
-      try {
-        response = await fetchImpl(url, { method: init.method, headers: init.headers, ...(init.body === undefined ? {} : { body: init.body }), redirect: "manual", signal: controller.signal });
-      } catch {
-        throw new NotionApiError("The Notion API could not be reached.", 0);
-      }
-      if (response.status >= 300 && response.status < 400) {
-        await response.body?.cancel().catch(() => {});
-        throw new NotionApiError("The Notion API answered with a redirect.", response.status);
-      }
-      const declared = Number(response.headers.get("content-length"));
-      if (Number.isFinite(declared) && declared > maxBytes) {
-        await response.body?.cancel().catch(() => {});
-        throw new NotionApiError("The Notion API response is too large.", 413);
-      }
-      const chunks: Uint8Array[] = [];
-      let total = 0;
-      if (response.body) {
-        const reader = response.body.getReader();
-        for (;;) {
-          let next: Awaited<ReturnType<typeof reader.read>>;
-          try { next = await reader.read(); } catch { throw new NotionApiError("The Notion API response was interrupted.", 0); }
-          if (next.done) break;
-          total += next.value.byteLength;
-          if (total > maxBytes) {
-            await reader.cancel().catch(() => {});
-            throw new NotionApiError("The Notion API response is too large.", 413);
-          }
-          chunks.push(next.value);
-        }
-      }
-      const text = Buffer.concat(chunks).toString("utf8");
-      return {
-        status: response.status,
-        ok: response.ok,
-        headers: response.headers,
-        json: async () => JSON.parse(text) as unknown,
-      };
-    } finally {
-      clearTimeout(timer);
+      response = await fetchImpl(url, { method: init.method, headers: init.headers, ...(init.body === undefined ? {} : { body: init.body }), redirect: "manual", signal });
+    } catch {
+      throw new NotionApiError("The Notion API could not be reached.", 0);
     }
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      throw new NotionApiError("The Notion API answered with a redirect.", response.status);
+    }
+    const declared = Number(response.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await response.body?.cancel().catch(() => {});
+      throw new NotionApiError("The Notion API response is too large.", 413);
+    }
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    if (response.body) {
+      const reader = response.body.getReader();
+      for (;;) {
+        let next: Awaited<ReturnType<typeof reader.read>>;
+        try { next = await reader.read(); } catch { throw new NotionApiError("The Notion API response was interrupted.", 0); }
+        if (next.done) break;
+        total += next.value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new NotionApiError("The Notion API response is too large.", 413);
+        }
+        chunks.push(next.value);
+      }
+    }
+    const text = Buffer.concat(chunks).toString("utf8");
+    return {
+      status: response.status,
+      ok: response.ok,
+      headers: response.headers,
+      json: async () => JSON.parse(text) as unknown,
+    };
   };
 }

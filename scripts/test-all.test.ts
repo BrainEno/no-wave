@@ -219,6 +219,27 @@ test("all layers run in order against a private disposable database and clean up
   }
 });
 
+test("command launch failures retain the underlying error as cause without changing the message", async () => {
+  const failure = new Error("fixture spawn failure");
+  const f = await fixture(() => {
+    throw failure;
+  });
+  try {
+    await assert.rejects(runSuite(f.options), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(
+        error.message,
+        "Docker is unavailable; start Docker Desktop/Engine and retry: fixture spawn failure",
+      );
+      assert.equal(error.cause, failure);
+      return true;
+    });
+    assert.equal(f.calls.length, 1);
+  } finally {
+    await f.dispose();
+  }
+});
+
 test("missing dependencies and browser fail before Docker or test processes start", async () => {
   const f = await fixture();
   try {
