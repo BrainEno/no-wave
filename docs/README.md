@@ -95,6 +95,10 @@ Architecture decision records and their Accepted/Superseded status live in the [
 - [React Router 7 prototype — Phase 1 report](archive/react-router-prototype.md) — Status: done
 - [REST transport layout (issue #58, step 2)](archive/rest-transport-split.md) — Status: done
 
+## 代码审查（2026-12）
+
+- [no-wave 全面代码审查（2026-12-03）](full-code-review.md) — Status: active
+
 ## docs/audit
 
 - [Roadmap evidence review](audit/2026-11-roadmap-evidence.md) — Status: archived
