@@ -155,14 +155,14 @@ export function ReadingListPage({ locale }: { locale: Locale }) {
         <p role="status">{copy.total(filtered.length, snapshot.entries.length)}</p>
         <p className="nw-m">{copy.keyboard}</p>
         <div className="nw-shelf-bulk" role="group" aria-label={copy.bulkApply}>
+          <span>{copy.selected(selection.size)}</span>
           <button type="button" disabled={!ready || !rows.length} onClick={selectPage}>{copy.selectPage}</button>
           <button type="button" disabled={!selection.size} onClick={() => setSelection(new Map())}>{copy.clearSelection}</button>
-          <span>{copy.selected(selection.size)}</span>
-          <label>{copy.bulkState}<select value={bulkState} disabled={!ready || !selection.size} onChange={event => setBulkState(event.target.value as ShelfState)}>
+          <label className="nw-shelf-bulk-state">{copy.bulkState}<select value={bulkState} disabled={!ready || !selection.size} onChange={event => setBulkState(event.target.value as ShelfState)}>
             <option value="later">{copy.later}</option><option value="reading">{copy.reading}</option><option value="finished">{copy.finished}</option>
           </select></label>
           <button className="nw-btn" type="button" disabled={!ready || !selection.size} onClick={event => void applyBulk(bulkState, event.currentTarget)}>{copy.bulkApply}</button>
-          <button type="button" disabled={!ready || !selection.size} onClick={event => void applyBulk("remove", event.currentTarget)}>{copy.bulkRemove}</button>
+          <button className="nw-shelf-remove" type="button" disabled={!ready || !selection.size} onClick={event => void applyBulk("remove", event.currentTarget)}>{copy.bulkRemove}</button>
         </div>
         {snapshot.status === "ready" && !filtered.length ? <p>{snapshot.entries.length ? copy.noMatches : copy.empty} <Link href={archivePath(locale)}>{copy.browse}</Link></p> : null}
         <ul className="nw-shelf-rows" ref={rowsElement}>
@@ -172,11 +172,11 @@ export function ReadingListPage({ locale }: { locale: Locale }) {
             return <li key={identity} data-shelf-id={identity}>
               <label className="nw-shelf-select"><input type="checkbox" checked={selection.has(identity)} disabled={!ready} onChange={event => select(record, event.target.checked)} aria-label={`${copy.select}: ${record.title} (${editionLabel})`} /></label>
               <div className="nw-shelf-work"><h3><Link data-shelf-title href={shelfRecordHref(record)} onKeyDown={moveBetweenRows}>{record.title}</Link></h3><p>{record.author} · {editionLabel}</p><p className="nw-m">{record.position ? copy.progress(record.position.percent) : copy.noPosition}</p></div>
-              <label>{copy.status}<select value={record.state} disabled={!ready} aria-label={`${copy.status}: ${record.title} (${editionLabel})`} onChange={event => {
+              <label className="nw-shelf-status">{copy.status}<select value={record.state} disabled={!ready} aria-label={`${copy.status}: ${record.title} (${editionLabel})`} onChange={event => {
                 const state = event.target.value as ShelfState;
                 void perform(event.currentTarget, () => actions.update(identity, record.revision, { state }), () => copy.stateChanged);
               }}><option value="later">{copy.later}</option><option value="reading">{copy.reading}</option><option value="finished">{copy.finished}</option></select></label>
-              <button type="button" disabled={!ready} aria-label={`${copy.remove}: ${record.title} (${editionLabel})`} onClick={event => void removeOne(record, event.currentTarget)}>{copy.remove}</button>
+              <button className="nw-shelf-remove" type="button" disabled={!ready} aria-label={`${copy.remove}: ${record.title} (${editionLabel})`} onClick={event => void removeOne(record, event.currentTarget)}>{copy.remove}</button>
             </li>;
           })}
         </ul>
@@ -187,7 +187,9 @@ export function ReadingListPage({ locale }: { locale: Locale }) {
       </section>
       {feedback ? <p role={failed ? "alert" : "status"}>{feedback}</p> : null}
       <ReadingShelfTransfer locale={locale} />
-      <button type="button" className="nw-btn" disabled={!ready || snapshot.entries.length + snapshot.invalid === 0} onClick={event => void clearAll(event.currentTarget)}>{copy.clear}</button>
+      <div className="nw-shelf-footer">
+        <button type="button" className="nw-btn" disabled={!ready || snapshot.entries.length + snapshot.invalid === 0} onClick={event => void clearAll(event.currentTarget)}>{copy.clear}</button>
+      </div>
       {dialog}
     </main>
   );

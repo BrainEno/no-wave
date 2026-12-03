@@ -111,7 +111,7 @@ export function ReadingShelfTransfer({ locale }: { locale: Locale }) {
       <p>{copy.importHint}</p>
       <div className="nw-reading-actions">
         <button className="nw-btn" type="button" disabled={!ready || snapshot.entries.length === 0} onClick={exportBackup}>{copy.export}</button>
-        <label>{copy.import}<input type="file" accept="application/json,.json" disabled={!ready} onChange={event => {
+        <label className="nw-shelf-import">{copy.import}<input type="file" accept="application/json,.json" disabled={!ready} onChange={event => {
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = "";
           void readFile(file);

@@ -278,7 +278,7 @@ mark { background: var(--or); color: #140f0c; }
 /* ---------- 状态：加载 / 空 / 错误 ---------- */
 .nw-stb { padding: 96px 0; border-top: 1px solid var(--line-2); }
 .nw-stb .nw-big { font: italic 400 72px/1 var(--f-sf); color: var(--or); }
-.nw-stb h3 { margin: var(--space-3) 0 var(--space-2); font: 600 32px/1.35 var(--f-zh); }
+.nw-stb h2, .nw-stb h3 { margin: var(--space-3) 0 var(--space-2); font: 600 clamp(28px, 3.4vw, 40px)/1.3 var(--f-zh); letter-spacing: -.01em; text-wrap: balance; }
 .nw-stb p { margin: 0; max-width: 36em; font-size: 15px; color: var(--t2); }
 .nw-stb .nw-btn { margin-top: var(--space-5); }
 .nw-sk { background: color-mix(in srgb, var(--ink) 10%, transparent); animation: nw-pulse 1.4s ease-in-out infinite; }
@@ -457,6 +457,7 @@ mark { background: var(--or); color: #140f0c; }
 .nw-rh-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-1); }
 .nw-rh h1 { margin: 28px 0 0; font: 700 clamp(44px, 6.4vw, 96px)/1.12 var(--f-zh); letter-spacing: -.015em; text-wrap: balance; overflow-wrap: anywhere; }
 .nw-ep { margin: 0; font: 400 20px/1.8 var(--f-zh); color: var(--t2); max-width: 40em; }
+.nw-ep.nw-mt-24 { margin-top: var(--space-6); }
 .nw-rh .nw-ep { position: relative; margin: 28px 0 0; padding-left: 28px; font: 400 clamp(18px, 1.6vw, 21px)/1.9 var(--f-zh); max-width: 36em; }
 .nw-rh .nw-ep::before { content: ""; position: absolute; left: 0; top: .5em; bottom: .5em; width: 3px; background: var(--or); }
 .nw-by { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-8); align-items: center; justify-content: space-between; margin-top: 44px; padding: var(--space-4) 0; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--line); }
@@ -1317,21 +1318,20 @@ header[data-tool] .nw-pill { position: absolute; }
 .nw-auth-error > p, .nw-notice-error > p { margin: 0; }
 .nw-auth-error > p + p, .nw-notice-error > p + p { margin-top: 6px; }
 
-/* 本机清单与正文定位；所有颜色复用阅读器的纸/墨/强调色。 */
+/* 阅读器查找面板与本机清单共用的小件：表单框、选项面板、按钮行；颜色复用阅读器的纸/墨/强调色。 */
 .nw-reading-entry, .nw-reader-find { min-width: 0; margin: 0; padding: 0; }
 .nw-reading-entry { flex: 0 1 auto; }
 .nw-reader-find form, .nw-reading-options { flex-basis: 100%; padding: 18px; border: 1px solid var(--line); background: var(--field); animation: nw-drop .4s var(--ease-out); }
-.nw-reading-actions, .nw-reading-options, .nw-shelf-filters, .nw-shelf-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
-.nw-reading-actions button, .nw-reading-options button, .nw-shelf-bulk button, .nw-reading-list button, .nw-reader-find button { min-height: 44px; }
+.nw-reading-actions, .nw-reading-options { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.nw-reading-actions button, .nw-reading-options button, .nw-reader-find button { min-height: 44px; }
 .nw-reading-options { margin-top: var(--space-2); }
-.nw-reading-actions { gap: var(--space-2); }
 .nw-reading-actions > a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 6px; font: 500 13px var(--f-ss); color: var(--t2); transition: color .25s; }
 .nw-reading-actions > a:hover { color: var(--or); }
 .nw-reading-options > p { flex-basis: 100%; margin: 0; }
 .nw-reading-check { display: inline-flex; gap: var(--space-2); align-items: center; }
-.nw-reading-entry select, .nw-reading-list select, .nw-reading-list input[type="search"], .nw-reader-find input[type="search"] { max-width: 100%; min-width: 0; min-height: 44px; padding: var(--space-2) 10px; border: 1px solid var(--line-2); background: var(--paper); color: var(--ink); }
+.nw-reading-entry select, .nw-reader-find input[type="search"] { max-width: 100%; min-width: 0; min-height: 44px; padding: var(--space-2) 10px; border: 1px solid var(--line-2); background: var(--paper); color: var(--ink); }
 .nw-reader-find form { margin-top: 0; }
-.nw-reader-find label, .nw-shelf-filters label, .nw-shelf-bulk label { display: flex; flex-direction: column; gap: 6px; }
+.nw-reader-find label { display: flex; flex-direction: column; gap: 6px; }
 .nw-reader-find .nw-reading-actions label { display: inline-flex; flex-direction: row; align-items: center; }
 .nw-reader-find input[type="search"] { width: 100%; }
 .nw-find-excerpt { overflow-wrap: anywhere; }
@@ -1339,30 +1339,6 @@ header[data-tool] .nw-pill { position: absolute; }
 ::highlight(nw-reader-find) { color: var(--ink); background-color: color-mix(in srgb, var(--or) 35%, var(--paper)); }
 ::highlight(nw-reader-find-current) { color: var(--paper); background-color: var(--ink); }
 .nw-rd [data-block]:focus-visible { outline: 2px solid var(--or); outline-offset: 6px; }
-.nw-reading-list { padding-bottom: 100px; overflow-wrap: anywhere; }
-.nw-reading-list > header { max-width: 44rem; margin-bottom: var(--space-8); }
-.nw-reading-list > header h1 { font: 500 clamp(36px, 7vw, 64px)/1.2 var(--f-zh); margin: 0 0 var(--space-5); }
-.nw-shelf-filters { align-items: flex-end; margin: var(--space-6) 0; }
-.nw-shelf-filters label:first-child { flex: 1 1 16rem; }
-.nw-shelf-bulk { padding: var(--space-4) 0; border-block: 1px solid var(--t2); }
-.nw-shelf-bulk > span { flex-basis: 100%; font-size: 14px; }
-.nw-shelf-rows { list-style: none; margin: 0 0 var(--space-6); padding: 0; }
-.nw-shelf-rows > li { display: flex; align-items: center; gap: var(--space-5); padding: var(--space-6) 0; border-bottom: 1px solid var(--t2); }
-.nw-shelf-select { display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
-.nw-shelf-work { flex: 1; min-width: 0; }
-.nw-shelf-work h3 { margin: 0 0 var(--space-2); font: 600 24px/1.4 var(--f-zh); }
-.nw-shelf-work h3 a { display: inline-flex; align-items: center; min-height: 44px; }
-.nw-shelf-work p { margin: var(--space-1) 0 0; }
-.nw-shelf-transfer { margin: var(--space-10) 0; padding: var(--space-6) 0; border-block: 1px solid var(--line-2); }
-.nw-shelf-transfer input[type="file"] { display: block; max-width: 100%; min-height: 44px; }
-.nw-shelf-preview { margin-top: var(--space-6); padding: 18px; border: 1px solid var(--t2); }
-.nw-shelf-preview ul { max-height: 18rem; overflow: auto; }
-@media (max-width: 640px) {
-  .nw-shelf-rows > li { flex-wrap: wrap; gap: var(--space-3); }
-  .nw-shelf-work { flex-basis: calc(100% - 60px); }
-  .nw-shelf-rows > li > label:not(.nw-shelf-select) { margin-left: var(--space-14); }
-  .nw-reading-actions .nw-btn { padding-inline: 14px; }
-}
 
 /* 本机集合工作台只渲染文字；窄屏与长摘要/校验码仍使用原生滚动。 */
 .nw-collections { overflow-wrap: anywhere; }
@@ -1560,16 +1536,15 @@ header[data-tool] .nw-pill { position: absolute; }
 .nw-auth-page .nw-auth-switch .nw-btn:first-child, .nw-auth-page .nw-page-switch .nw-btn:first-child { color: var(--ink); font-weight: 600; }
 
 /* ---------- §28 控件同源：安静按钮 / 下拉 / 搜索框 / 勾选 ---------- */
-.nw-reading-list button:not(.nw-btn), .nw-shelf-transfer button:not(.nw-btn), .nw-quiet {
+.nw-quiet, .nw-reading-list button:not(.nw-btn), .nw-shelf-transfer button:not(.nw-btn) {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 44px; padding: 0 var(--space-4);
   border: 1px solid var(--edge); border-radius: 0; background: transparent; color: var(--ink);
   font: 600 13px/1.2 var(--f-ss); letter-spacing: .03em; transition: border-color .25s, background-color .25s, color .25s;
 }
-.nw-reading-list button:not(.nw-btn):hover:not(:disabled), .nw-shelf-transfer button:not(.nw-btn):hover:not(:disabled), .nw-quiet:hover:not(:disabled) { border-color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, transparent); }
-.nw-reading-list button[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: var(--paper); }
-.nw-reading-list button:not(.nw-btn):disabled, .nw-shelf-transfer button:not(.nw-btn):disabled, .nw-quiet:disabled { opacity: .4; cursor: not-allowed; }
+.nw-quiet:hover:not(:disabled), .nw-reading-list button:not(.nw-btn):hover:not(:disabled), .nw-shelf-transfer button:not(.nw-btn):hover:not(:disabled) { border-color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.nw-quiet:disabled, .nw-reading-list button:not(.nw-btn):disabled, .nw-shelf-transfer button:not(.nw-btn):disabled { opacity: .4; cursor: not-allowed; }
 .nw-reading-list select, .nw-reading-list input[type="search"], .nw-authoring-inbox select, .nw-reader-find input[type="search"], .nw-reading-entry select {
-  min-height: 44px; padding: var(--space-2) var(--space-3); border: 1px solid var(--edge); border-radius: 0; background-color: var(--field); color: var(--ink);
+  box-sizing: border-box; min-height: 44px; padding: var(--space-2) var(--space-3); border: 1px solid var(--edge); border-radius: 0; background-color: var(--field); color: var(--ink);
   font: 400 15px/1.4 var(--f-body); letter-spacing: normal; text-transform: none; transition: border-color .25s;
 }
 .nw-reading-list select, .nw-authoring-inbox select, .nw-reading-entry select {
@@ -1578,49 +1553,83 @@ header[data-tool] .nw-pill { position: absolute; }
   background-position: calc(100% - 20px) 52%, calc(100% - 15px) 52%; background-size: 5px 5px; background-repeat: no-repeat;
 }
 .nw-reading-list select:hover, .nw-reading-list input[type="search"]:hover, .nw-authoring-inbox select:hover, .nw-reader-find input[type="search"]:hover { border-color: var(--ink); }
-.nw-reading-list select:disabled { opacity: .45; cursor: not-allowed; }
+.nw-reading-list select:disabled, .nw-reading-list input[type="search"]:disabled { opacity: .45; cursor: not-allowed; }
 .nw-reading-list input[type="checkbox"], .nw-import-select-page input, .nw-reading-check input { width: 18px; height: 18px; accent-color: var(--ink); }
 
-/* ---------- §29 阅读清单：检索条 + 状态分段 + 书目行 ---------- */
-.nw-shelf-filters { display: grid; grid-template-columns: minmax(0, 1fr) repeat(2, minmax(150px, 200px)) auto; align-items: end; gap: var(--space-4); margin: 0 0 var(--space-5); }
-.nw-shelf-filters label, .nw-shelf-bulk label, .nw-shelf-rows > li > label:not(.nw-shelf-select) { font: 600 11px/1.4 var(--f-ss); letter-spacing: .14em; text-transform: uppercase; color: var(--t2); }
+/* ---------- §29 阅读清单：检索条 · 状态分段 · 批量工具条 · 书目行 · 备份面板 ---------- */
+/* 检索条：1fr + 两个下拉 + 重置；控件同为 44px 高并且底边对齐，标签在上。 */
+.nw-shelf-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, 200px) minmax(150px, 200px) auto; align-items: end; gap: var(--space-4); margin: 0 0 var(--space-5); }
+.nw-shelf-filters label, .nw-shelf-bulk-state, .nw-shelf-status, .nw-shelf-preview label { display: flex; flex-direction: column; gap: 6px; min-width: 0; font: 600 11px/1.4 var(--f-ss); letter-spacing: .14em; text-transform: uppercase; color: var(--t2); }
 .nw-shelf-filters input[type="search"] { width: 100%; }
-.nw-reading-list > .nw-reading-actions { gap: 0; margin: 0 0 var(--space-12); border-bottom: 1px solid var(--line-2); }
-.nw-reading-list > .nw-reading-actions button:not(.nw-btn) { position: relative; min-height: 48px; padding: 0 18px; border: 0; background: none; color: var(--t2); font: 500 15px var(--f-body); }
+/* 状态分段：墨线底、朱色下划线标示当前项。 */
+.nw-reading-list > .nw-reading-actions { gap: 0; margin: 0 0 var(--space-10); border-bottom: 1px solid var(--line-2); }
+.nw-reading-list > .nw-reading-actions button:not(.nw-btn) { position: relative; min-height: 48px; padding: 0 var(--space-4); border: 0; background: none; color: var(--t2); font: 500 15px var(--f-body); }
 .nw-reading-list > .nw-reading-actions button:not(.nw-btn)::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--or); transform: scaleX(0); transform-origin: left; transition: transform .45s var(--ease-out); }
 .nw-reading-list > .nw-reading-actions button:not(.nw-btn):hover:not(:disabled) { background: none; color: var(--ink); }
 .nw-reading-list > .nw-reading-actions button[aria-pressed="true"] { background: none; color: var(--ink); font-weight: 700; }
 .nw-reading-list > .nw-reading-actions button[aria-pressed="true"]::after { transform: scaleX(1); }
+/* 结果区标题：焦点环与 §2 的 3px 橙色焦点环一致。 */
 .nw-reading-list section > h2 { margin: 0; font: 600 clamp(26px, 3vw, 36px)/1.3 var(--f-zh); }
-.nw-reading-list section > h2:focus-visible { outline: 2px solid var(--or); outline-offset: 6px; }
-.nw-reading-list section > h2 + p { margin: 6px 0 0; font: 400 14px var(--f-ss); color: var(--t2); }
+.nw-reading-list section > h2:focus-visible { outline: 3px solid var(--or); outline-offset: 3px; }
+.nw-reading-list section > h2 + p { margin: 6px 0 0; font: 400 14px/1.6 var(--f-ss); color: var(--t2); }
 .nw-reading-list section > h2 + p + .nw-m { margin: var(--space-1) 0 var(--space-5); }
-.nw-shelf-bulk { gap: 10px var(--space-3); padding: 14px var(--space-4); border: 1px solid var(--line-2); background: color-mix(in srgb, var(--ink) 3%, transparent); }
-.nw-shelf-bulk > span { flex-basis: auto; margin-right: auto; font: 500 13px var(--f-ss); color: var(--t2); order: -1; }
-.nw-shelf-bulk label { flex-direction: row; align-items: center; gap: 10px; }
-.nw-shelf-rows { margin-top: var(--space-2); border-top: 1px solid var(--ink); }
-.nw-shelf-rows > li { position: relative; gap: var(--space-6); padding: 22px 0; border-bottom: 1px solid var(--line-2); transition: background-color .3s; }
+.nw-reading-list section > nav.nw-reading-actions { justify-content: space-between; margin: var(--space-6) 0 0; border: 0; }
+/* 批量工具条：计数文字占据剩余宽度，按钮与下拉共用 44px 高度并底边对齐。 */
+.nw-shelf-bulk { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3) var(--space-4); margin: 0 0 var(--space-6); padding: var(--space-4); border: 1px solid var(--line-2); background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.nw-shelf-bulk > span { flex: 1 1 14rem; align-self: center; font: 500 13px/1.6 var(--f-ss); color: var(--t2); }
+.nw-shelf-bulk .nw-btn { min-height: 44px; }
+.nw-shelf-bulk-state select { width: 9.5rem; }
+/* 书目行：复选框 · 书名与元信息 · 状态 · 移除，四列纵向居中对齐。 */
+.nw-shelf-rows { margin: 0 0 var(--space-6); padding: 0; list-style: none; border-top: 1px solid var(--ink); }
+.nw-shelf-rows > li { display: grid; grid-template-columns: 44px minmax(0, 1fr) 168px 96px; align-items: center; column-gap: var(--space-5); row-gap: var(--space-3); padding: 22px 0; border-bottom: 1px solid var(--line-2); transition: background-color .3s; }
 .nw-shelf-rows > li:hover { background: color-mix(in srgb, var(--ink) 3%, transparent); }
-.nw-shelf-rows > li > label:not(.nw-shelf-select) { display: flex; flex-direction: column; gap: 6px; }
-.nw-shelf-rows > li > button:not(.nw-btn) { border-color: transparent; color: var(--t2); }
-.nw-shelf-rows > li > button:not(.nw-btn):hover:not(:disabled) { border-color: var(--edge); color: var(--red); background: none; }
-.nw-shelf-work h3 { margin: 0 0 2px; font: 600 clamp(20px, 2.2vw, 26px)/1.4 var(--f-zh); }
-.nw-shelf-work h3 a { transition: color .3s; }
+.nw-shelf-select { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; }
+.nw-shelf-work { min-width: 0; }
+.nw-shelf-work h3 { margin: 0 0 2px; font: 600 clamp(20px, 2.2vw, 26px)/1.4 var(--f-zh); overflow-wrap: anywhere; }
+.nw-shelf-work h3 a { display: inline-flex; align-items: center; min-height: 44px; transition: color .3s; }
 .nw-shelf-work h3 a:hover { color: var(--accent-text); }
-.nw-shelf-work p { font: 400 14px/1.6 var(--f-body); color: var(--t2); }
+.nw-shelf-work p { margin: 0; font: 400 14px/1.6 var(--f-body); color: var(--t2); }
 .nw-shelf-work p.nw-m { font-size: 12px; letter-spacing: .06em; }
-.nw-reading-list > nav.nw-reading-actions, .nw-reading-list section > nav.nw-reading-actions { justify-content: space-between; margin: 0 0 var(--space-6); border: 0; }
-.nw-shelf-transfer { margin: 64px 0 var(--space-8); padding: 28px clamp(var(--space-4), 3vw, var(--space-8)); border: 1px solid var(--line-2); border-top: 2px solid var(--ink); }
+.nw-shelf-status select { width: 100%; }
+.nw-shelf-remove { justify-self: start; border-color: transparent; color: var(--t2); }
+.nw-shelf-remove:hover:not(:disabled) { border-color: var(--edge); color: var(--red); background: none; }
+/* 备份面板：标题、说明与两个同高按钮；文件选择是伪装成按钮的 label，真实 input 铺满其上，保留键盘焦点。 */
+.nw-shelf-transfer { display: grid; gap: var(--space-3); margin: 64px 0 var(--space-8); padding: 28px clamp(var(--space-4), 3vw, var(--space-8)); border: 1px solid var(--line-2); border-top: 2px solid var(--ink); }
+.nw-shelf-transfer > h2 { margin: 0; font: 600 clamp(24px, 2.6vw, 32px)/1.3 var(--f-zh); }
+.nw-shelf-transfer > p { margin: 0; max-width: 44em; font: 400 14px/1.7 var(--f-ss); color: var(--t2); }
+.nw-shelf-transfer .nw-reading-actions { margin-top: var(--space-2); }
+.nw-shelf-import { position: relative; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 22px; border: 1px solid var(--ink); background: transparent; color: var(--ink); font: 600 14px/1.2 var(--f-ss); cursor: pointer; overflow: hidden; transition: background-color .25s, color .25s; }
+.nw-shelf-import:hover { background: var(--ink); color: var(--paper); }
+.nw-shelf-import:focus-within { outline: 3px solid var(--or); outline-offset: 3px; }
+.nw-shelf-import input[type="file"] { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.nw-shelf-import:has(input:disabled) { opacity: .4; cursor: not-allowed; background: transparent; color: var(--ink); }
+.nw-shelf-preview { display: grid; gap: var(--space-3); margin-top: var(--space-2); padding: var(--space-5); border: 1px solid var(--line-2); background: var(--field); }
+.nw-shelf-preview > h3 { margin: 0; font: 600 20px/1.4 var(--f-zh); }
+.nw-shelf-preview label { max-width: 16rem; }
+.nw-shelf-preview ul { max-height: 18rem; margin: 0; padding: 0; list-style: none; overflow: auto; }
+.nw-shelf-preview li { padding: var(--space-2) 0; border-bottom: 1px solid var(--line-2); font: 400 14px/1.6 var(--f-body); overflow-wrap: anywhere; }
+.nw-shelf-preview .nw-reading-actions { margin-top: var(--space-2); }
+/* 清空按钮：破坏性动作，以朱红描边表达，不使用实心主按钮。 */
+.nw-shelf-footer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-12); }
+.nw-shelf-footer .nw-btn { border-color: var(--red); color: var(--red); }
+.nw-shelf-footer .nw-btn::before { background: var(--red); }
 .nw-reading-list > [role="status"], .nw-reading-list > [role="alert"] { margin: 0 0 var(--space-5); padding: var(--space-3) 0; border-top: 1px solid var(--line-2); font-size: 14px; }
 .nw-reading-list > [role="alert"] { color: var(--red); }
 @media (max-width: 900px) {
-  .nw-shelf-filters { grid-template-columns: 1fr 1fr; }
-  .nw-shelf-filters label:first-child { grid-column: 1 / -1; }
+  .nw-shelf-filters { grid-template-columns: minmax(0, 1fr) minmax(150px, 1fr) minmax(150px, 1fr); }
+  .nw-shelf-filters > label:first-child { grid-column: 1 / -1; }
+  .nw-shelf-rows > li { grid-template-columns: 44px minmax(0, 1fr) 150px 88px; }
 }
 @media (max-width: 640px) {
-  .nw-shelf-filters { grid-template-columns: 1fr; }
+  .nw-shelf-filters { grid-template-columns: minmax(0, 1fr); }
   .nw-reading-list > .nw-reading-actions { flex-wrap: nowrap; overflow-x: auto; }
   .nw-reading-list > .nw-reading-actions button:not(.nw-btn) { flex: none; padding: 0 var(--space-3); }
+  .nw-shelf-bulk > span { flex-basis: 100%; }
+  .nw-shelf-rows > li { grid-template-columns: 44px minmax(0, 1fr); }
+  .nw-shelf-select { grid-row: 1; align-self: start; }
+  .nw-shelf-status, .nw-shelf-remove { grid-column: 2; }
+  .nw-shelf-status { width: min(100%, 15rem); }
+  .nw-shelf-transfer { padding-inline: var(--space-4); }
 }
 
 /* ---------- §29b 通知页：整页收件箱是一份按日分组的清单，不再是框里套框 ---------- */
