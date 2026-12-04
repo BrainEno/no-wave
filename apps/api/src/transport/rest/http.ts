@@ -41,6 +41,46 @@ export function sendBadInput(response: ServerResponse, message = "Invalid query 
   sendJson(response, 400, { error: { code: "BAD_USER_INPUT", message } });
 }
 
+/**
+ * Whether the request carries a body that the handler would have to read.
+ *
+ * `content-length: 0` is a *declaration that there is no body*, not a body.
+ * Reverse proxies, API gateways and some HTTP clients add that header to
+ * bodyless requests, so testing whether the header is *present* — rather than
+ * whether the declared length is greater than zero — made every such request
+ * answer 400 on endpoints that take no body at all: ending a device session
+ * and deleting an uploaded image became impossible behind a gateway that
+ * normalises the header.
+ *
+ * `transfer-encoding` still counts as a body: a chunked request may carry
+ * bytes, and the handler will not read them.
+ *
+ * This is the one place that decides it. `readJsonObject` and
+ * `readRawImageBody` use it to decide whether they must close the connection
+ * instead of draining, and the routes that take no body use it to decide
+ * whether they must refuse the request.
+ */
+export function requestHasBody(request: IncomingMessage): boolean {
+  const declaredLength = request.headers["content-length"];
+  return request.headers["transfer-encoding"] !== undefined ||
+    (typeof declaredLength === "string" && /^\d+$/.test(declaredLength) && BigInt(declaredLength) > 0n);
+}
+
+/**
+ * Refuse a request that carries a body on an endpoint that takes none.
+ *
+ * The body is never read — ADR 0058 answers the credential question first — so
+ * the connection is closed rather than left holding unread bytes. That is the
+ * same choice `readJsonObject` makes for a body it refuses to buffer: an
+ * unbounded body must not be drained just to report a refusal.
+ */
+export function sendBodyNotAllowed(response: ServerResponse, request: IncomingMessage): void {
+  request.pause();
+  response.shouldKeepAlive = false;
+  response.setHeader("connection", "close");
+  sendJson(response, 400, { error: { code: "BAD_USER_INPUT", message: "This endpoint takes no request body." } });
+}
+
 export function parseInteger(params: URLSearchParams, name: string, fallback: number, min: number, max: number): number | null {
   const raw = params.get(name);
   if (raw === null) return fallback;
@@ -254,9 +294,7 @@ export { isRecord };
 export async function readJsonObject(request: IncomingMessage, maxBytes = MAX_JSON_BODY_BYTES): Promise<JsonObjectResult> {
   const contentType = request.headers["content-type"];
   const declaredLength = request.headers["content-length"];
-  const hasUnconsumedBody =
-    request.headers["transfer-encoding"] !== undefined ||
-    (typeof declaredLength === "string" && /^\d+$/.test(declaredLength) && BigInt(declaredLength) > 0n);
+  const hasUnconsumedBody = requestHasBody(request);
   if (typeof contentType !== "string" || !/^application\/json(?:\s*;|$)/i.test(contentType)) {
     return {
       ok: false,
@@ -497,8 +535,7 @@ export function readRawImageBody(request: IncomingMessage, maxBytes = MAX_IMAGE_
   // by letters, not a run of digits — so neither branch ever fired: an oversized
   // upload was buffered instead of refused, and a 415 answered a request whose
   // body was never read without closing the connection.
-  const hasUnconsumedBody = request.headers["transfer-encoding"] !== undefined ||
-    (typeof declaredLength === "string" && /^\d+$/.test(declaredLength) && BigInt(declaredLength) > 0n);
+  const hasUnconsumedBody = requestHasBody(request);
   if (typeof contentType !== "string" || !["image/jpeg", "image/png", "image/webp"].includes(contentType.toLowerCase())) {
     return Promise.resolve({ ok: false, status: 415, code: "UNSUPPORTED_MEDIA_TYPE", message: "Content-Type must be image/jpeg, image/png or image/webp.", ...(hasUnconsumedBody ? { closeConnection: true } : {}) });
   }

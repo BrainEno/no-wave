@@ -1,5 +1,5 @@
 import type { RestRouteContext, RestRouteHandler } from "./context.ts";
-import { MAX_QUERY_LENGTH, authenticatedActorId, authenticatedUser, authenticatedWriteActor, authenticatedWriteUser, decodeUserId, optionalViewerId, parseInteger, parseLocale, readJsonObject, sendBadInput, sendJson, sendJsonBodyError, sendServiceError, sendUnauthenticated, sendUnavailable } from "../http.ts";
+import { MAX_QUERY_LENGTH, authenticatedActorId, authenticatedUser, authenticatedWriteActor, authenticatedWriteUser, decodeUserId, optionalViewerId, parseInteger, parseLocale, readJsonObject, requestHasBody, sendBadInput, sendBodyNotAllowed, sendJson, sendJsonBodyError, sendServiceError, sendUnauthenticated, sendUnavailable } from "../http.ts";
 import { normalizeProfileWriteBody, normalizeRoleWriteBody } from "../bodies.ts";
 
 /** Current-user, profile, session and follow-graph endpoints
@@ -248,8 +248,8 @@ const IDENTITY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
     if (!user) {
       return;
     }
-    if (request.headers["content-length"] || request.headers["transfer-encoding"]) {
-      sendBadInput(response, "This endpoint takes no request body.");
+    if (requestHasBody(request)) {
+      sendBodyNotAllowed(response, request);
       return;
     }
     try {
