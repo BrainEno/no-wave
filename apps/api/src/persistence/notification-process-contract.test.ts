@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -8,6 +9,8 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { promisify } from "node:util";
+import { IDENTITY_MAIL_EVENT_TYPE, identityMailEventKey } from "../application/identity-mail-contract.ts";
+import { sealIdentityMailLink } from "../security/identity-mail-link.ts";
 import { integrityOptions, integrityProviders, notificationIntegrityFixture } from "./test-support/notification-integrity-fixture.ts";
 
 const execute = promisify(execFile);
@@ -23,6 +26,50 @@ async function freePort() {
   assert.ok(address && typeof address === "object");
   await new Promise<void>((resolve, reject) => reservation.close(error => error ? reject(error) : resolve()));
   return address.port;
+}
+async function startSmtpCapture() {
+  const messages: Array<{ wire: string; text: string }> = [];
+  const server = createServer(socket => {
+    let buffer = "";
+    let inData = false;
+    let dataLines: string[] = [];
+    socket.write("220 relay.test ESMTP ready\r\n");
+    socket.on("data", chunk => {
+      buffer += chunk.toString("utf8");
+      for (;;) {
+        const end = buffer.indexOf("\r\n");
+        if (end === -1) break;
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        if (inData) {
+          if (line === ".") {
+            const wire = dataLines.join("\r\n");
+            const bodyStart = wire.indexOf("\r\n\r\n");
+            const encoded = bodyStart < 0 ? "" : wire.slice(bodyStart + 4).replace(/\s/g, "");
+            messages.push({ wire, text: Buffer.from(encoded, "base64").toString("utf8") });
+            dataLines = [];
+            inData = false;
+            socket.write("250 2.0.0 queued\r\n");
+          } else dataLines.push(line.startsWith("..") ? line.slice(1) : line);
+          continue;
+        }
+        if (line.startsWith("EHLO")) socket.write("250-relay.test\r\n250 8BITMIME\r\n");
+        else if (line.startsWith("MAIL FROM") || line.startsWith("RCPT TO")) socket.write("250 2.1.0 Ok\r\n");
+        else if (line === "DATA") { inData = true; socket.write("354 End data with <CR><LF>.<CR><LF>\r\n"); }
+        else if (line === "QUIT") { socket.write("221 Bye\r\n"); socket.end(); }
+        else socket.write("250 2.0.0 Ok\r\n");
+      }
+    });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  return {
+    port: address.port,
+    messages: () => [...messages],
+    close: () => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())),
+  };
 }
 function jsonLines(output: string): Array<Record<string, unknown>> {
   return output.split("\n").filter(line => line.startsWith("{")).map(line => JSON.parse(line) as Record<string, unknown>);
@@ -107,6 +154,131 @@ for (const provider of integrityProviders) {
       if (child.exitCode === null && child.signalCode === null) { child.kill("SIGKILL"); await exited; }
     }
   });
+}
+
+for (const provider of integrityProviders) {
+  for (const mode of ["drain", "worker"] as const) {
+    test(`${provider}: real ${mode} process delivers a private identity-mail outbox event over SMTP`, {
+      ...integrityOptions(provider), timeout: 30_000,
+    }, async (t) => {
+      const directory = await mkdtemp(join(tmpdir(), `nw-identity-mail-${mode}-`));
+      const databaseFile = join(directory, "identity-mail.sqlite");
+      const f = await notificationIntegrityFixture(t, provider, { sqliteFile: databaseFile });
+      const relay = await startSmtpCapture();
+      t.after(async () => { await relay.close(); await rm(directory, { recursive: true, force: true }); });
+
+      let database: NodeJS.ProcessEnv;
+      if (f.db) database = { DATABASE_PROVIDER: "sqlite", DATABASE_PATH: databaseFile };
+      else {
+        const [row] = await f.query("SELECT current_schema() AS name");
+        const url = new URL(process.env.TEST_DATABASE_URL!);
+        url.searchParams.set("search_path", `${String(row.name)},public`);
+        database = { DATABASE_PROVIDER: "postgres", DATABASE_URL: url.toString() };
+      }
+
+      const userId = randomUUID();
+      const email = `identity-worker-${mode}@example.test`;
+      const token = `tok_${randomUUID()}_${randomUUID()}`;
+      const tokenHash = createHash("sha256").update(token).digest("hex");
+      const encryptionKey = "identity-mail-process-test-key-with-more-than-32-bytes";
+      const link = `https://identity.example.test/reset-password?token=${encodeURIComponent(token)}`;
+      const encryptedLink = sealIdentityMailLink({
+        link, purpose: "password_reset", tokenHash,
+        env: { AUTH_IDENTITY_MAIL_ENCRYPTION_KEY: encryptionKey },
+      });
+      await f.query("INSERT INTO auth_accounts (user_id,email,password_hash) VALUES (?,?,?)", [userId, email, "not-a-login-credential"]);
+      const outboxId = randomUUID();
+      await f.store.issueIdentityToken({
+        userId, email, purpose: "password_reset", tokenHash,
+        expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+        mailDelivery: { outboxId, encryptedLink },
+      });
+      const [persisted] = await f.query("SELECT id,event_key,event_type,aggregate_id,payload,delivered_at FROM outbox_events WHERE id = ?", [outboxId]);
+      assert.ok(persisted);
+      const payload = typeof persisted.payload === "string" ? JSON.parse(persisted.payload) as Record<string, unknown> : persisted.payload as Record<string, unknown>;
+      assert.deepEqual(Object.keys(payload).sort(), ["encryptedLink", "purpose", "tokenHash"]);
+      assert.equal(payload.purpose, "password_reset");
+      assert.equal(payload.tokenHash, tokenHash);
+      const persistedText = JSON.stringify(persisted);
+      for (const secret of [email, token, link]) assert.equal(persistedText.includes(secret), false, "the durable event contains no recipient or plaintext bearer link");
+
+      const env: NodeJS.ProcessEnv = {
+        ...cleanEnvironment(), ...database,
+        AUTH_IDENTITY_MAIL_ENCRYPTION_KEY: encryptionKey,
+        MAIL_ENABLED: "true",
+        MAIL_SMTP_HOST: "127.0.0.1",
+        MAIL_SMTP_PORT: String(relay.port),
+        MAIL_SMTP_SECURITY: "none",
+        MAIL_SMTP_TIMEOUT_MS: "2000",
+        MAIL_SMTP_DELIVERY_DEADLINE_MS: "3000",
+        MAIL_FROM: "no-reply@example.test",
+        OUTBOX_MAX_ATTEMPTS: "3",
+        OUTBOX_RETRY_DELAY_SECONDS: "1",
+        OUTBOX_MAX_RETRY_DELAY_SECONDS: "4",
+        ...(mode === "worker" ? {
+          OUTBOX_POLL_INTERVAL_MS: "100",
+          OUTBOX_METRICS_PORT: String(await freePort()),
+          OUTBOX_METRICS_HOST: "127.0.0.1",
+          OUTBOX_METRICS_REFRESH_INTERVAL_MS: "1000",
+        } : {}),
+      };
+      let output = "";
+      let child: ReturnType<typeof spawn> | undefined;
+      let workerExit: Promise<[number | null, NodeJS.Signals | null]> | undefined;
+      try {
+        if (mode === "drain") {
+          const result = await execute(process.execPath, [entry("drain")], { env, timeout: 15_000 });
+          output = result.stdout + result.stderr;
+          assert.equal(jsonLines(output).find(line => line.event === "outbox_drain_completed")?.delivered, 1);
+          assert.ok(jsonLines(output).some(line => line.event === "identity_mail_delivered"));
+        } else {
+          child = spawn(process.execPath, [entry("worker")], { env, stdio: ["ignore", "pipe", "pipe"] });
+          let stdout = "", stderr = "";
+          child.stdout.on("data", data => { stdout += String(data); });
+          child.stderr.on("data", data => { stderr += String(data); });
+          workerExit = once(child, "exit") as Promise<[number | null, NodeJS.Signals | null]>;
+          const deadline = Date.now() + 15_000;
+          while (Date.now() < deadline) {
+            if (child.exitCode !== null) throw new Error(`Worker exited before delivery: ${stderr}`);
+            const [row] = await f.query("SELECT delivered_at FROM outbox_events WHERE id = ?", [outboxId]);
+            if (row?.delivered_at !== null && row?.delivered_at !== undefined) break;
+            await delay(30);
+          }
+          const [row] = await f.query("SELECT delivered_at FROM outbox_events WHERE id = ?", [outboxId]);
+          assert.ok(row?.delivered_at, "the resident worker must durably acknowledge the identity event");
+          const metricsPort = Number(env.OUTBOX_METRICS_PORT);
+          const response = await fetch(`http://127.0.0.1:${metricsPort}/metrics`, { signal: AbortSignal.timeout(1000) });
+          assert.equal(response.status, 200);
+          const metrics = await response.text();
+          assert.ok(metrics.includes('api_identity_mail_deliveries_total{purpose="password_reset",outcome="sent"} 1'));
+          output = stdout + stderr;
+          assert.ok(jsonLines(stdout).some(line => line.event === "identity_mail_delivered"));
+          child.kill("SIGTERM");
+          const [code, signal] = await Promise.race([
+            workerExit,
+            delay(5000, undefined, { ref: false }).then(() => { throw new Error("The identity-mail worker did not stop cleanly."); }),
+          ]);
+          assert.equal(code, 0);
+          assert.equal(signal, null);
+        }
+      } finally {
+        if (child && child.exitCode === null && child.signalCode === null) {
+          child.kill("SIGKILL");
+          await workerExit;
+        }
+      }
+
+      const messages = relay.messages();
+      assert.equal(messages.length, 1, "exactly one SMTP submission was accepted");
+      assert.ok(messages[0]!.wire.includes(`To: ${email}`));
+      assert.ok(messages[0]!.text.includes(link), "the bearer link is decrypted only for the SMTP message");
+      for (const secret of [email, token, link, encryptedLink]) {
+        assert.equal(output.includes(secret), false, "process logs must not include recipient, link, token or ciphertext");
+      }
+      const [finished] = await f.query("SELECT delivered_at FROM outbox_events WHERE id = ?", [outboxId]);
+      assert.ok(finished?.delivered_at);
+    });
+  }
 }
 
 test("both notification entry points reject retry configuration before opening an invalid database", async () => {

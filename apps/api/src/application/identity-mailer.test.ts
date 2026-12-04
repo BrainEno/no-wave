@@ -29,18 +29,26 @@ const SMTP_ENV = {
   MAIL_FROM: "no-reply@no-wave.test",
 };
 
-test("no relay configured means no mail is sent, and the log mailer stays in place", async () => {
+test("a missing relay fails closed, while an explicitly injected log sink stays privacy-safe", async () => {
   assert.equal(resolveSmtpMailerConfig({}), null);
   assert.equal(resolveSmtpMailerConfig({ MAIL_SMTP_HOST: "relay.test" }), null, "a host without a sender is not configured");
   assert.equal(resolveSmtpMailerConfig({ MAIL_FROM: "a@b.test" }), null, "a sender without a host is not configured");
 
+  const message = { to: "writer@example.test", purpose: "password_reset" as const, subject: "重置", text: "正文", link: "https://x/reset?token=private-bearer-token" };
   const lines: string[] = [];
-  const mailer = createLogMailer({ env: {}, log: (line) => lines.push(line) });
-  await mailer.send({ to: "writer@example.test", purpose: "password_reset", subject: "重置", text: "正文", link: "https://x/reset?token=t" });
+  const diagnosticMailer = createLogMailer({ env: { AUTH_IDENTITY_MAIL_LOG_LINK: "1" }, log: line => lines.push(line) });
+  await diagnosticMailer.send(message);
   assert.equal(lines.length, 1);
-  const entry = JSON.parse(lines[0] ?? "{}") as { event?: string; link?: string | null };
+  const entry: Record<string, unknown> = JSON.parse(lines[0] ?? "{}");
   assert.equal(entry.event, "identity_mail");
-  assert.equal(entry.link, null, "the log mailer must not write a usable reset link by default");
+  assert.equal(Object.hasOwn(entry, "link"), false, "a bearer link is never logged, even through the legacy opt-in");
+  assert.equal(Object.hasOwn(entry, "to"), false, "the diagnostic log does not expose the recipient address");
+  assert.equal(JSON.stringify(entry).includes("private-bearer-token"), false);
+
+  const unresolved = resolveIdentityMailer({ MAIL_ENABLED: "true" });
+  await assert.rejects(unresolved.send(message), (error: unknown) =>
+    error instanceof SmtpError && error.code === "MAIL_RELAY_NOT_CONFIGURED",
+  );
 });
 
 test("a configured relay is read from the environment, with TLS by default", () => {
@@ -75,12 +83,8 @@ test("a relay without credentials authenticates as none at all", () => {
   assert.equal(config.user, undefined, "an unauthenticated local relay must not be sent an empty credential");
 });
 
-test("resolveIdentityMailer picks the relay when one is configured", () => {
-  assert.notEqual(resolveIdentityMailer({}), undefined);
-  const withRelay = resolveIdentityMailer(SMTP_ENV);
-  assert.notEqual(withRelay, undefined);
-  // The two mailers are distinguished by what they do, not by a type tag, so
-  // the assertion is that construction succeeds for both paths.
+test("resolveIdentityMailer selects SMTP when mail is enabled and a relay is configured", () => {
+  const withRelay = resolveIdentityMailer({ ...SMTP_ENV, MAIL_ENABLED: "true" });
   assert.equal(typeof withRelay.send, "function");
 });
 

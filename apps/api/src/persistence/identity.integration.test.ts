@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createServer as createSmtpServer, type Socket } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import test, { after, before } from "node:test";
 import { createApiServer } from "../server.ts";
 import { createPostgresClient, createPostgresStore } from "./postgres.ts";
@@ -7,6 +9,10 @@ import { runMigrations } from "./migrate.ts";
 import { createSqliteClient, runSqliteMigrations } from "./sqlite.ts";
 import { createSqliteStore } from "./sqlite-store.ts";
 import { DEFAULT_AUTHOR_DISPLAY_NAME } from "../domain/profile.ts";
+import { openIdentityMailLink } from "../security/identity-mail-link.ts";
+import { IDENTITY_MAIL_EVENT_TYPE, type IdentityMailDeliveryObservation, type IdentityMailOutboxPayload } from "../application/identity-mail-contract.ts";
+import type { StoredOutboxEvent } from "../application/persistence-ports.ts";
+import { createOutboxDelivery } from "./outbox-delivery.ts";
 
 const testDatabase = process.env.TEST_DATABASE_URL;
 let sql;
@@ -19,7 +25,80 @@ after(async () => { if (sql) await sql.end({ timeout: 5 }); });
 
 const password = "correct horse battery staple"; // Disposable test fixture only.
 
-async function fixture(provider) {
+type SlowRelay = {
+  port: number;
+  accepted: number;
+  completed: number;
+  acknowledgementDelays: number[];
+  close: () => Promise<void>;
+};
+
+async function startSlowRelay(delayMs: number): Promise<SlowRelay> {
+  const sockets = new Set<Socket>();
+  const relay = { accepted: 0, completed: 0, acknowledgementDelays: [] as number[] };
+  const server = createSmtpServer((socket: Socket) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+    let buffer = "";
+    let inData = false;
+    socket.write("220 slow-test-relay ESMTP ready\r\n");
+    socket.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString("utf8");
+      for (;;) {
+        const end = buffer.indexOf("\r\n");
+        if (end < 0) break;
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        if (inData) {
+          if (line === ".") {
+            inData = false;
+            relay.accepted += 1;
+            const started = Date.now();
+            setTimeout(() => {
+              if (socket.destroyed) return;
+              relay.completed += 1;
+              relay.acknowledgementDelays.push(Date.now() - started);
+              socket.write("250 2.0.0 queued\r\n");
+            }, delayMs);
+          }
+          continue;
+        }
+        if (line.startsWith("EHLO")) socket.write("250-slow-test-relay\r\n250 8BITMIME\r\n");
+        else if (line.startsWith("MAIL FROM") || line.startsWith("RCPT TO")) socket.write("250 2.1.0 accepted\r\n");
+        else if (line.startsWith("DATA")) { inData = true; socket.write("354 end with dot\r\n"); }
+        else if (line.startsWith("QUIT")) { socket.write("221 bye\r\n"); socket.end(); }
+        else socket.write("250 2.0.0 ok\r\n");
+      }
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => { server.off("error", reject); resolve(); });
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  return {
+    port: address.port,
+    get accepted() { return relay.accepted; },
+    get completed() { return relay.completed; },
+    acknowledgementDelays: relay.acknowledgementDelays,
+    close: () => new Promise<void>((resolve, reject) => {
+      for (const socket of sockets) socket.destroy();
+      server.close(error => error ? reject(error) : resolve());
+    }),
+  };
+}
+
+async function waitUntil(predicate: () => boolean, timeoutMs = 15_000): Promise<void> {
+  const deadline = performance.now() + timeoutMs;
+  while (performance.now() < deadline) {
+    if (predicate()) return;
+    await delay(10);
+  }
+  assert.fail("Timed out waiting for the background SMTP delivery.");
+}
+
+async function fixture(provider: "SQLite" | "PostgreSQL", envOverrides: NodeJS.ProcessEnv = {}) {
   let db;
   let store;
   if (provider === "SQLite") {
@@ -33,6 +112,7 @@ async function fixture(provider) {
     AUTH_JWT_SECRET: `disposable-test-secret-${randomUUID()}`,
     AUTH_JWT_ISSUER: "https://auth.integration.test",
     AUTH_JWT_AUDIENCE: "api-integration",
+    ...envOverrides,
   };
   const email = `test+${randomUUID()}@example.test`;
   let server;
@@ -92,6 +172,102 @@ async function fixture(provider) {
       }
     },
   };
+}
+
+type IdentityFixture = Awaited<ReturnType<typeof fixture>>;
+
+function decodePayload(value: unknown): unknown {
+  return typeof value === "string" ? JSON.parse(value) : value;
+}
+
+async function readIdentityMailEvents(f: IdentityFixture, userId: string): Promise<StoredOutboxEvent[]> {
+  const rows = f.db
+    ? f.db.prepare("SELECT id,event_key,event_type,aggregate_id,payload,attempts,available_at,lease_token FROM outbox_events WHERE aggregate_id = ? AND event_type = ? ORDER BY created_at,id")
+      .all(userId, IDENTITY_MAIL_EVENT_TYPE)
+    : await sql.unsafe("SELECT id,event_key,event_type,aggregate_id,payload,attempts,available_at,lease_token FROM outbox_events WHERE aggregate_id = $1 AND event_type = $2 ORDER BY created_at,id", [userId, IDENTITY_MAIL_EVENT_TYPE]);
+  return rows.map(row => ({
+    id: String(row.id), event_key: String(row.event_key), event_type: String(row.event_type),
+    aggregate_id: String(row.aggregate_id), payload: decodePayload(row.payload), attempts: Number(row.attempts),
+    available_at: new Date(row.available_at).toISOString(), lease_token: String(row.lease_token ?? randomUUID()),
+  }));
+}
+
+async function readIdentityMailEvent(f: IdentityFixture, userId: string, tokenHash?: string): Promise<StoredOutboxEvent> {
+  const event = (await readIdentityMailEvents(f, userId)).find(candidate =>
+    tokenHash === undefined || (candidate.payload as IdentityMailOutboxPayload).tokenHash === tokenHash);
+  assert.ok(event, "the token row and encrypted delivery event must be committed together");
+  return event;
+}
+
+async function startMigrationCapture(f: IdentityFixture, provider: "SQLite" | "PostgreSQL"): Promise<string> {
+  const sessionId = randomUUID();
+  const sourceProvider = provider === "SQLite" ? "sqlite" : "postgres";
+  const targetProvider = provider === "SQLite" ? "postgres" : "sqlite";
+  if (f.db) {
+    f.db.prepare("INSERT INTO provider_migration_sessions (session_id,source_provider,target_provider,schema_version,status) VALUES (?,?,?,?, 'recording')")
+      .run(sessionId, sourceProvider, targetProvider, "identity-mail-test");
+  } else {
+    await sql.unsafe("INSERT INTO provider_migration_sessions (session_id,source_provider,target_provider,schema_version,status) VALUES ($1,$2,$3,$4,'recording')",
+      [sessionId, sourceProvider, targetProvider, "identity-mail-test"]);
+  }
+  return sessionId;
+}
+
+async function readMigrationChanges(f: IdentityFixture, sessionId: string): Promise<Array<{ entity_type: string; payload: unknown }>> {
+  const rows = f.db
+    ? f.db.prepare("SELECT entity_type,payload FROM provider_migration_changes WHERE session_id = ? ORDER BY sequence").all(sessionId)
+    : await sql.unsafe("SELECT entity_type,payload FROM provider_migration_changes WHERE session_id = $1 ORDER BY sequence", [sessionId]);
+  return rows.map(row => ({ entity_type: String(row.entity_type), payload: decodePayload(row.payload) }));
+}
+
+async function removeMigrationCapture(f: IdentityFixture, sessionId: string): Promise<void> {
+  if (f.db) f.db.prepare("DELETE FROM provider_migration_sessions WHERE session_id = ?").run(sessionId);
+  else await sql.unsafe("DELETE FROM provider_migration_sessions WHERE session_id = $1", [sessionId]);
+}
+
+async function createTestIdentityAccount(f: IdentityFixture, email: string): Promise<string> {
+  const userId = randomUUID();
+  const now = Date.now();
+  const created = await f.store.createIdentityAccount({
+    userId, email, passwordHash: "test-only-password-hash",
+    session: {
+      userId, sessionId: randomUUID(), accessTokenId: randomUUID(),
+      refreshHash: createHash("sha256").update(randomBytes(32)).digest("hex"),
+      expiresAt: new Date(now + 30 * 24 * 60 * 60 * 1000).toISOString(),
+      accessExpiresAt: new Date(now + 15 * 60 * 1000).toISOString(),
+    },
+  });
+  assert.equal(created, true);
+  return userId;
+}
+
+async function cleanupPostgresIdentityRows({ f, userIds, resetEmails, verificationEmails, migrationSessionId }: {
+  f: IdentityFixture;
+  userIds: string[];
+  resetEmails: string[];
+  verificationEmails: string[];
+  migrationSessionId?: string;
+}): Promise<void> {
+  if (migrationSessionId) await removeMigrationCapture(f, migrationSessionId);
+  if (f.db) return;
+  const emails = [...new Set([...resetEmails, ...verificationEmails])];
+  const accounts = emails.length > 0
+    ? await sql.unsafe("SELECT user_id FROM auth_accounts WHERE email = ANY($1::text[])", [emails])
+    : [];
+  const allUserIds = [...new Set([...userIds, ...accounts.map(row => String(row.user_id))])];
+  if (allUserIds.length > 0) {
+    await sql.unsafe("DELETE FROM outbox_events WHERE aggregate_id = ANY($1::text[]) AND event_type = $2", [allUserIds, IDENTITY_MAIL_EVENT_TYPE]);
+    await sql.unsafe("DELETE FROM auth_identity_tokens WHERE user_id = ANY($1::text[])", [allUserIds]);
+    await sql.unsafe("DELETE FROM user_profiles WHERE user_id = ANY($1::text[])", [allUserIds]);
+    await sql.unsafe("DELETE FROM auth_accounts WHERE user_id = ANY($1::text[])", [allUserIds]);
+  }
+  const subjects: string[][] = [["password-reset:ip", "127.0.0.1"], ["email-verification:ip", "127.0.0.1"]];
+  for (const email of resetEmails) subjects.push(["password-reset:email", email]);
+  for (const email of verificationEmails) subjects.push(["register:email", email]);
+  for (const userId of allUserIds) subjects.push(["email-verification:user", userId]);
+  const rateSecret = createHmac("sha256", f.env.AUTH_JWT_SECRET!).update("bot-thk:identity-rate-limit:v1").digest();
+  const rateKeys = subjects.map(subject => createHmac("sha256", rateSecret).update(JSON.stringify(subject)).digest("hex"));
+  await sql.unsafe("DELETE FROM auth_rate_limits WHERE key = ANY($1::text[])", [rateKeys]);
 }
 
 function registerIdentityContracts(provider, options = {}) {
@@ -482,6 +658,251 @@ function registerIdentityContracts(provider, options = {}) {
       assert.equal((await f.post("/api/v1/auth/refresh", { refreshToken: first.refreshToken })).status, 401);
     } finally { await f.close(); }
   });
+  test(`${provider}: slow SMTP stays outside recovery and verification HTTP requests`, { ...options, timeout: 45_000 }, async t => {
+    const smtpDelayMs = 1600;
+    const relay = await startSlowRelay(smtpDelayMs);
+    const mailEncryptionKey = `identity-mail-integration-key-${randomUUID()}-at-least-32-bytes`;
+    const userIds: string[] = [];
+    const resetEmails: string[] = [];
+    const verificationEmails: string[] = [];
+    const observations: IdentityMailDeliveryObservation[] = [];
+    const knownDurations: number[] = [];
+    const unknownDurations: number[] = [];
+    const sensitiveLinks: Array<{ token: string; link: string }> = [];
+    let f: IdentityFixture | undefined;
+    let migrationSessionId: string | undefined;
+    let pendingDelivery: Promise<void> | undefined;
+    let deliveryFailed = false;
+    let deliveryError: unknown;
+    try {
+      f = await fixture(provider, {
+        MAIL_ENABLED: "true",
+        MAIL_SMTP_HOST: "127.0.0.1",
+        MAIL_SMTP_PORT: String(relay.port),
+        MAIL_SMTP_SECURITY: "none",
+        MAIL_SMTP_DELIVERY_DEADLINE_MS: String(smtpDelayMs + 1000),
+        MAIL_FROM: "no-reply@example.test",
+        AUTH_IDENTITY_MAIL_ENCRYPTION_KEY: mailEncryptionKey,
+        AUTH_IDENTITY_BASE_URL: "https://identity.integration.test",
+      });
+      const fForTest = f;
+      migrationSessionId = await startMigrationCapture(fForTest, provider);
+      const deliver = createOutboxDelivery({
+        store: fForTest.store, env: fForTest.env,
+        onIdentityMailDelivery: observation => observations.push(observation),
+      });
+      const assertEncrypted = (event: StoredOutboxEvent, recipient: string): void => {
+        const payload = event.payload as IdentityMailOutboxPayload;
+        const plaintextLink = openIdentityMailLink({
+          encryptedLink: payload.encryptedLink, purpose: payload.purpose, tokenHash: payload.tokenHash, env: fForTest.env,
+        });
+        const token = new URL(plaintextLink).searchParams.get("token");
+        assert.ok(token);
+        const serialized = JSON.stringify(event.payload);
+        assert.equal(serialized.includes(token), false, "the bearer token is absent from the durable outbox payload");
+        assert.equal(serialized.includes(plaintextLink), false, "the plaintext link is absent from the durable outbox payload");
+        assert.equal(serialized.includes(recipient), false, "the outbox contains no recipient address");
+        sensitiveLinks.push({ token, link: plaintextLink });
+      };
+      const smtpEmail = `smtp-control-${randomUUID()}@example.test`;
+      const smtpUserId = await createTestIdentityAccount(fForTest, smtpEmail);
+      userIds.push(smtpUserId);
+      resetEmails.push(smtpEmail);
+      const sampleAccounts: Array<{ knownEmail: string; knownUserId: string; unknownEmail: string }> = [];
+      for (let index = 0; index < 9; index += 1) {
+        const knownEmail = `known-${index}-${randomUUID()}@example.test`;
+        const knownUserId = await createTestIdentityAccount(fForTest, knownEmail);
+        userIds.push(knownUserId);
+        resetEmails.push(knownEmail);
+        const unknownEmail = `unknown-${index}-${randomUUID()}@example.test`;
+        resetEmails.push(unknownEmail);
+        sampleAccounts.push({ knownEmail, knownUserId, unknownEmail });
+      }
+      const smtpRequestStarted = performance.now();
+      const smtpRequest = await fForTest.post("/api/v1/auth/forgot-password", { email: smtpEmail });
+      const smtpRequestBody = await smtpRequest.json();
+      const smtpRequestDuration = performance.now() - smtpRequestStarted;
+      assert.equal(smtpRequest.status, 202);
+      assert.deepEqual(smtpRequestBody, { data: { ok: true } });
+      assert.ok(smtpRequestDuration < smtpDelayMs - 50, "the initial recovery request also returns before any SMTP session");
+      const smtpEvent = await readIdentityMailEvent(fForTest, smtpUserId);
+      assertEncrypted(smtpEvent, smtpEmail);
+
+      pendingDelivery = deliver(smtpEvent).catch(error => {
+        deliveryFailed = true;
+        deliveryError = error;
+      });
+      await waitUntil(() => relay.accepted >= 1 || deliveryFailed, 10_000);
+      assert.equal(deliveryFailed, false, `background SMTP delivery failed: ${deliveryError instanceof Error ? deliveryError.name : "unknown"}`);
+      assert.equal(relay.completed, 0, "the fake relay is still withholding its acknowledgement");
+
+      const measureRecovery = async (email: string) => {
+        const startedAt = performance.now();
+        const response = await fForTest.post("/api/v1/auth/forgot-password", { email });
+        const body = await response.json();
+        return { status: response.status, body, durationMs: performance.now() - startedAt };
+      };
+      for (const { knownEmail, knownUserId, unknownEmail } of sampleAccounts) {
+        const [known, unknown] = await Promise.all([
+          measureRecovery(knownEmail), measureRecovery(unknownEmail),
+        ]);
+        knownDurations.push(known.durationMs);
+        unknownDurations.push(unknown.durationMs);
+        assert.equal(known.status, 202);
+        assert.equal(unknown.status, 202);
+        assert.deepEqual(known.body, unknown.body, "known and unknown addresses keep the same REST status and body");
+        assert.deepEqual(known.body, { data: { ok: true } });
+        assert.ok(known.durationMs < smtpDelayMs - 50, `known-address HTTP request waited ${known.durationMs.toFixed(1)}ms`);
+        assert.ok(unknown.durationMs < smtpDelayMs - 50);
+        assertEncrypted(await readIdentityMailEvent(fForTest, knownUserId), knownEmail);
+        assert.equal(relay.accepted, 1, "HTTP requests never open another SMTP connection");
+      }
+      const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
+      const knownMedian = median(knownDurations);
+      const unknownMedian = median(unknownDurations);
+      const medianDelta = Math.abs(knownMedian - unknownMedian);
+      assert.ok(medianDelta < 50,
+        `known median ${knownMedian.toFixed(1)}ms vs unknown median ${unknownMedian.toFixed(1)}ms must differ by under 50ms`);
+
+      await pendingDelivery;
+      pendingDelivery = undefined;
+      assert.equal(deliveryFailed, false);
+      assert.equal(relay.completed, 1);
+      assert.ok(relay.acknowledgementDelays[0]! >= smtpDelayMs - 20);
+      t.diagnostic(`${knownDurations.length} recovery samples: known median ${knownMedian.toFixed(1)}ms; unknown median ${unknownMedian.toFixed(1)}ms; delta ${medianDelta.toFixed(1)}ms; SMTP acknowledgement ${relay.acknowledgementDelays[0]}ms`);
+      assert.equal(observations.filter(item => item.outcome === "sent").length, 1);
+
+      const verificationEmail = `verification-${randomUUID()}@example.test`;
+      verificationEmails.push(verificationEmail);
+      const registration = await fForTest.post("/api/v1/auth/register", { email: verificationEmail, password });
+      assert.equal(registration.status, 201);
+      const tokens = (await registration.json()).data;
+      const meResponse = await fForTest.me(tokens.accessToken);
+      assert.equal(meResponse.status, 200);
+      const userId = (await meResponse.json()).data.id as string;
+      userIds.push(userId);
+      const verificationStartedAt = performance.now();
+      const verificationResponse = await fetch(fForTest.base + "/api/v1/me/email-verification", {
+        method: "POST", headers: { authorization: `Bearer ${tokens.accessToken}` },
+      });
+      const verificationBody = await verificationResponse.json();
+      const verificationDuration = performance.now() - verificationStartedAt;
+      assert.equal(verificationResponse.status, 202);
+      assert.deepEqual(verificationBody, { data: { ok: true, alreadyVerified: false } });
+      assert.ok(verificationDuration < smtpDelayMs - 50, "verification requests enqueue instead of waiting for SMTP");
+      assert.equal(relay.accepted, 1, "verification requests do not contact SMTP");
+      const verificationEvent = await readIdentityMailEvent(fForTest, userId);
+      assertEncrypted(verificationEvent, verificationEmail);
+      const verificationDeliveryStarted = performance.now();
+      await deliver(verificationEvent);
+      assert.ok(performance.now() - verificationDeliveryStarted >= smtpDelayMs - 20);
+
+      assert.equal(relay.accepted, 2);
+      assert.equal(relay.completed, 2);
+      assert.ok(relay.acknowledgementDelays.every(duration => duration >= smtpDelayMs - 20));
+      assert.equal(observations.filter(item => item.outcome === "sent").length, 2);
+      assert.equal(observations.filter(item => item.outcome === "failed").length, 0);
+      const journal = await readMigrationChanges(fForTest, migrationSessionId);
+      assert.ok(journal.some(change => change.entity_type === "outbox_events"), "the active migration journal captured the queued rows");
+      const journalText = JSON.stringify(journal);
+      const observationText = JSON.stringify(observations);
+      for (const { token, link } of sensitiveLinks) {
+        assert.equal(journalText.includes(token), false, "bearer token is absent from provider-migration capture");
+        assert.equal(journalText.includes(link), false, "plaintext link is absent from provider-migration capture");
+        assert.equal(observationText.includes(token), false, "bearer token is absent from worker observations");
+        assert.equal(observationText.includes(link), false, "plaintext link is absent from worker observations");
+      }
+      assert.equal(observationText.includes(mailEncryptionKey), false);
+    } finally {
+      if (pendingDelivery) await pendingDelivery;
+      if (f) {
+        await cleanupPostgresIdentityRows({ f, userIds, resetEmails, verificationEmails, migrationSessionId });
+        await f.close();
+      }
+      await relay.close();
+    }
+  });
+
+  test(`${provider}: replaced and expired identity tokens are skipped by the worker`, options, async () => {
+    const mailEncryptionKey = `identity-mail-replacement-key-${randomUUID()}-at-least-32-bytes`;
+    const f = await fixture(provider, {
+      MAIL_ENABLED: "true",
+      AUTH_IDENTITY_MAIL_ENCRYPTION_KEY: mailEncryptionKey,
+      AUTH_IDENTITY_BASE_URL: "https://identity.integration.test",
+    });
+    const userIds: string[] = [];
+    const resetEmails: string[] = [];
+    const verificationEmails: string[] = [];
+    let migrationSessionId: string | undefined;
+    try {
+      migrationSessionId = await startMigrationCapture(f, provider);
+      const email = `replacement-${randomUUID()}@example.test`;
+      const userId = await createTestIdentityAccount(f, email);
+      userIds.push(userId);
+      resetEmails.push(email);
+      const firstResponse = await f.post("/api/v1/auth/forgot-password", { email });
+      assert.equal(firstResponse.status, 202);
+      const firstEvent = await readIdentityMailEvent(f, userId);
+      const firstPayload = firstEvent.payload as IdentityMailOutboxPayload;
+      assert.deepEqual(await f.store.findIdentityMailDelivery({ tokenHash: firstPayload.tokenHash, purpose: firstPayload.purpose }), { userId, email });
+
+      const secondResponse = await f.post("/api/v1/auth/forgot-password", { email });
+      assert.equal(secondResponse.status, 202);
+      const allEvents = await readIdentityMailEvents(f, userId);
+      assert.equal(allEvents.length, 2, "both durable notifications remain independently addressable");
+      const currentEvent = allEvents.find(event => event.event_key !== firstEvent.event_key);
+      assert.ok(currentEvent);
+      const secondPayload = currentEvent.payload as IdentityMailOutboxPayload;
+      assert.notEqual(firstEvent.event_key, currentEvent.event_key);
+      assert.equal(await f.store.findIdentityMailDelivery({ tokenHash: firstPayload.tokenHash, purpose: firstPayload.purpose }), null,
+        "issuing a replacement invalidates the previous token before the worker sends it");
+      assert.deepEqual(await f.store.findIdentityMailDelivery({ tokenHash: secondPayload.tokenHash, purpose: secondPayload.purpose }), { userId, email });
+
+      const expiredAt = new Date(Date.now() - 60_000).toISOString();
+      if (f.db) f.db.prepare("UPDATE auth_identity_tokens SET expires_at = ? WHERE token_hash = ?").run(expiredAt, secondPayload.tokenHash);
+      else await sql.unsafe("UPDATE auth_identity_tokens SET expires_at = $1 WHERE token_hash = $2", [expiredAt, secondPayload.tokenHash]);
+      assert.equal(await f.store.findIdentityMailDelivery({ tokenHash: secondPayload.tokenHash, purpose: secondPayload.purpose }), null,
+        "an expired token is no longer a deliverable identity event");
+
+      const observations: IdentityMailDeliveryObservation[] = [];
+      let sends = 0;
+      const deliver = createOutboxDelivery({
+        store: f.store, env: f.env,
+        mailer: { async send() { sends += 1; } },
+        onIdentityMailDelivery: observation => observations.push(observation),
+      });
+      await deliver(firstEvent);
+      await deliver(currentEvent);
+      assert.equal(sends, 0);
+      assert.deepEqual(observations.map(item => [item.outcome, item.code]), [
+        ["skipped", "IDENTITY_TOKEN_INACTIVE"], ["skipped", "IDENTITY_TOKEN_INACTIVE"],
+      ]);
+
+      const sensitiveLinks = [firstEvent, currentEvent].map(event => {
+        const payload = event.payload as IdentityMailOutboxPayload;
+        const link = openIdentityMailLink({ encryptedLink: payload.encryptedLink, purpose: payload.purpose, tokenHash: payload.tokenHash, env: f.env });
+        const token = new URL(link).searchParams.get("token");
+        assert.ok(token);
+        assert.equal(JSON.stringify(event.payload).includes(token), false);
+        assert.equal(JSON.stringify(event.payload).includes(link), false);
+        return { token, link };
+      });
+      const journalText = JSON.stringify(await readMigrationChanges(f, migrationSessionId));
+      const observationsText = JSON.stringify(observations);
+      for (const { token, link } of sensitiveLinks) {
+        assert.equal(journalText.includes(token), false);
+        assert.equal(journalText.includes(link), false);
+        assert.equal(observationsText.includes(token), false);
+        assert.equal(observationsText.includes(link), false);
+      }
+      assert.equal(observationsText.includes(email), false);
+      assert.equal(observationsText.includes(mailEncryptionKey), false);
+    } finally {
+      await cleanupPostgresIdentityRows({ f, userIds, resetEmails, verificationEmails, migrationSessionId });
+      await f.close();
+    }
+  });
+
 }
 
 registerIdentityContracts("SQLite");

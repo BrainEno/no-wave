@@ -80,8 +80,7 @@ Current in-process metrics:
 - `api_http_auth_failures_total{method,status}`: API responses with status 401 or 403.
 - `api_persistence_operations_total{operation,outcome}`: persistence-port operation count, separated into success/error.
 - `api_persistence_operation_duration_ms_{bucket,sum,count}`: persistence-port operation wall-clock duration in milliseconds.
-- `api_identity_mail_deliveries_total{purpose,outcome}`: account-mail delivery attempts, by `password_reset` / `email_verification` and `sent` / `failed` / `skipped`.
-- `api_identity_mail_delivery_duration_ms_{bucket,sum,count}`: wall-clock duration of one delivery attempt (including its retry).
+- `api_identity_mail_deliveries_total{purpose,outcome}` and `api_identity_mail_delivery_duration_ms_{bucket,sum,count}`: request-side identity-mail observations in the API (notably `skipped` when `MAIL_ENABLED` is off). **The API does not submit SMTP.** The notification worker exposes the same metric family for actual `sent` / `failed` / `skipped` delivery outcomes; scrape the worker exporter for mail delivery monitoring.
 - `api_background_task_failures_total{task}`: cleanup and notice work that failed — `identity-prune`, `tombstone-purge`, `tombstone-notifications` (see [scheduled maintenance](scheduled-maintenance.md)). The label is a closed set; an unrecognised task collapses to `other`. The error class is in the accompanying log line, not in a label.
 
 The notification worker is a separate process. Enable its dedicated Prometheus listener with `OUTBOX_METRICS_PORT=9100`; `OUTBOX_METRICS_HOST` defaults to `127.0.0.1` and should only be changed to a reachable interface when the scrape network is restricted. The optional endpoint exposes:
@@ -90,6 +89,7 @@ The notification worker is a separate process. Enable its dedicated Prometheus l
 - `api_outbox_pending_events`, `api_outbox_oldest_pending_age_seconds`: nonterminal backlog depth and age (including delayed retries and live leases), sampled every `OUTBOX_METRICS_REFRESH_INTERVAL_MS` milliseconds (default 5000).
 - `api_outbox_dead_letter_events`: durable quarantined rows excluded from pending depth and age. Alert when this is nonzero; inspect the cause before approving a replay. A successful sample replaces both gauges together; a failed read preserves both last-known values.
 - `api_outbox_batch_duration_ms_{bucket,sum,count}`, `api_outbox_batch_failures_total`, `api_outbox_backlog_read_failures_total`: worker duration and observability/dispatch failures.
+- `api_identity_mail_deliveries_total{purpose,outcome}` and `api_identity_mail_delivery_duration_ms_{bucket,sum,count}`: actual worker/drain delivery outcomes and duration. These in-memory series reset on worker restart; scrape each worker separately. The API's same-named family contains request-side observations only and must not be used as evidence of SMTP delivery.
 
 The worker additionally reports `notification_worker_backlog_available`, sample age/timestamp, monotonic current pending age and a freshness budget. Sampling is nonblocking/single-flight with a default 500 ms reporting deadline; late or invalid results cannot replace the last trusted counts. Scrapes never start a database query.
 
@@ -101,27 +101,38 @@ Metrics are in-memory, process-local counters; a restart resets them. Scrape and
 
 ## Alerting on account mail
 
-Recovery is the one flow that can be completely broken while every HTTP metric
-looks healthy: `POST /api/v1/auth/forgot-password` answers `202` whether or not
-the mail went out, because the token is already stored and telling the caller
-would reopen the account-enumeration question. So the delivery counter is the
-**only** signal that recovery is working.
+Recovery can fail while every HTTP metric looks healthy: `POST
+/api/v1/auth/forgot-password` answers `202` for known and unknown addresses after
+committing the token/outbox transaction, without waiting for SMTP. Monitor the
+**notification worker's** `api_identity_mail_deliveries_total` counter and
+`identity_mail_failed` log events, plus worker readiness, outbox backlog and dead
+letters. The API exporter only observes request-side outcomes such as
+`MAIL_DISABLED`; it is not the delivery source.
 
-```
-# No recovery mail has been delivered for two hours while requests kept coming.
+```promql
+# No password-reset submissions over two hours; interpret only when requests are expected.
 sum(increase(api_identity_mail_deliveries_total{purpose="password_reset",outcome="sent"}[2h])) == 0
 
-# More than a fifth of the last hour's attempts failed.
+# More than a fifth of the last hour's delivery attempts failed.
 sum(rate(api_identity_mail_deliveries_total{outcome="failed"}[1h]))
   / clamp_min(sum(rate(api_identity_mail_deliveries_total[1h])), 1) > 0.2
 ```
 
-Both rules need traffic to mean anything; on a quiet site, pair them with the
-`identity_mail_failed` log line, which is emitted at `error` level with the
-purpose and the SMTP error code. There is no queue and no retry after the
-request ends: a transient relay failure is retried **once, inside the request**,
-and a failure that survives that is final — the user asks again and gets a new
-link.
+Scrape each worker independently (the metric is process-local and resets on
+restart); do not combine it with the API's same-named request-side family. Both
+rules need traffic to mean anything. The repository's `mail_delivery_failures`
+rule evaluates the worker's failure-counter increment over a full five-minute
+window. Worker logs are emitted at `error` level with purpose, bounded error code
+and error name, but never address, link, token or raw exception text.
+
+HTTP is no longer involved in SMTP retry. The client may make one bounded retry
+for a connection failure known to precede relay acceptance; durable outbox retry
+then applies its exponential attempt budget and dead-letters exhausted events.
+At-least-once delivery means an ambiguous relay acknowledgement followed by a
+process crash can cause a duplicate mail. A `sent` outcome means the configured
+mailer returned, not that the message reached an inbox. If SMTP is unconfigured,
+the delivery fails with `MAIL_RELAY_NOT_CONFIGURED` and remains retryable; an
+explicitly injected log-only sink is not selected by the production resolver.
 
 ## Alerting on background cleanup
 

@@ -118,15 +118,16 @@ stderr 错误只有 `{"version":1,"event":"monitor_error","code":"…"}`；不�
 | `notification_backlog` | API / worker | pending ≥1000，或 pending >0 且最老年龄 ≥120 s | 60 s / 30 s |
 | `notification_dead_letters` | API / worker | 死信 >0 | 立即 / 30 s |
 | `http_5xx` | API | 完整 5 min 窗口内 requests ≥20 且 5xx 比例 ≥5% | 60 s / 30 s |
-| `mail_delivery_failures` | API | 完整 5 min 窗口内失败投递增量 ≥1 | 立即 / 30 s |
+| `mail_delivery_failures` | notification-worker | 完整 5 min 窗口内身份邮件失败计数增量 ≥1 | 立即 / 30 s |
 
 `target_unavailable`、`service_not_ready`、`database_unavailable`、
 `notification_dead_letters` 为 critical；其余 warning。默认 firing 提醒间隔 1 h。
 Backlog 的 `value` 为最老 pending 秒数；数量阈值也可导致 bad，因此不能只看这个值。
 
-仅 API 评估数据库、HTTP、邮件。worker 的样本不能证明数据库健康。
+API target 评估数据库和 HTTP；`mail_delivery_failures` 只在 `notification-worker`
+target 上评估，因为 SMTP 投递已移出 API request path。worker 的样本不能证明数据库健康。
 `/health`、`/ready`、`/metrics`、REST `health` 请求排除在 HTTP 5xx 的分子/分母外。
-密码恢复可返回 202 而 SMTP 失败；邮件规则只看 `failed` counter，不以 quiet、
+密码恢复可返回 202 而 SMTP 失败；邮件规则只看 worker `failed` counter，不以 quiet、
 `sent` 或 `skipped` 证明真实邮件到达。窗口内失败数回到零的恢复也只表示
 “新窗口没有观测到失败”，不是端到端投递成功证明。
 

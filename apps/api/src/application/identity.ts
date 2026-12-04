@@ -7,10 +7,9 @@ import {
 import { DEFAULT_AUTHOR_DISPLAY_NAME } from "../domain/profile.ts";
 import { accessIssuerConfiguration, signAccessToken } from "../security/authentication.ts";
 import { hashPassword, verifyPassword } from "../security/passwords.ts";
-import {
-  identityLink, isMailEnabled, resolveIdentityMailer,
-  type IdentityMailer, type IdentityTokenPurpose,
-} from "./identity-mailer.ts";
+import { identityLink, isMailEnabled } from "./identity-mailer.ts";
+import type { IdentityMailOutboxIntent, IdentityMailRecipient, IdentityTokenPurpose } from "./identity-mail-contract.ts";
+import { assertIdentityMailEncryptionConfiguration, sealIdentityMailLink } from "../security/identity-mail-link.ts";
 
 const REFRESH_LIFETIME_SECONDS = 30 * 24 * 60 * 60;
 const WINDOW_SECONDS = 15 * 60;
@@ -72,6 +71,12 @@ function requireMail(env: NodeJS.ProcessEnv, purpose: IdentityTokenPurpose, onMa
   throw new MailDisabledError();
 }
 
+/** Validate before looking up an address so an invalid key cannot enumerate accounts. */
+function requireIdentityMailEncryption(env: NodeJS.ProcessEnv): void {
+  try { assertIdentityMailEncryptionConfiguration(env); }
+  catch { throw new IdentityUnavailableError(); }
+}
+
 /** One mail delivery, sent or skipped, as the observability layer sees it. */
 type MailDeliverySample = { purpose: string; outcome: string; durationMs: number; code?: string; message?: string };
 type MailDeliveryObserver = (sample: MailDeliverySample) => void;
@@ -102,7 +107,11 @@ export type IdentityStore = {
   rotateIdentityRefresh(input: { refreshHash: string; nextRefreshHash: string; accessTokenId: string; issuedAt: string; accessExpiresAt: string }): Promise<Rotation>;
   revokeIdentityRefresh(input: { refreshHash: string }): Promise<unknown>;
   consumeRateLimit(input: { key: string; limit: number; windowSeconds: number }): Promise<{ allowed: boolean; resetAt: string }>;
-  issueIdentityToken(input: { userId: string; purpose: IdentityTokenPurpose; email: string; tokenHash: string; expiresAt: string }): Promise<unknown>;
+  issueIdentityToken(input: {
+    userId: string; purpose: IdentityTokenPurpose; email: string; tokenHash: string; expiresAt: string;
+    mailDelivery?: IdentityMailOutboxIntent | null;
+  }): Promise<unknown>;
+  findIdentityMailDelivery(input: { tokenHash: string; purpose: IdentityTokenPurpose }): Promise<IdentityMailRecipient | null>;
   consumeIdentityToken(input: { tokenHash: string; purpose: IdentityTokenPurpose }): Promise<{ userId: string; email: string } | null>;
   /**
    * Replace a password and end the sessions that did not ask for it, as one
@@ -205,13 +214,11 @@ function rateKey(secret: string, scope: string, subject: string): string {
 function timestamp(seconds: number): string { return new Date(seconds * 1000).toISOString(); }
 
 /** Transport-independent registration, login, rotation and logout use cases. */
-export function createIdentityService({ store, env, mailer = null, onMailDelivery = null }: {
+export function createIdentityService({ store, env, onMailDelivery = null }: {
   store: IdentityStore;
   env: NodeJS.ProcessEnv;
-  mailer?: IdentityMailer | null;
   onMailDelivery?: MailDeliveryObserver | null;
 }) {
-  const delivery: IdentityMailer | null = mailer ?? resolveIdentityMailer(env);
   async function consume(scope: string, subject: string, limit: number, windowSeconds: number, secret: string): Promise<void> {
     // Expired state is swept by the explicit maintenance runner, never by an identity request.
     const result = await store.consumeRateLimit({ key: rateKey(secret, scope, subject), limit, windowSeconds });
@@ -227,37 +234,6 @@ export function createIdentityService({ store, env, mailer = null, onMailDeliver
   }
   async function limitTokenRequest(action: "refresh" | "logout", ip: string, secret: string): Promise<void> {
     await consume(`${action}:ip`, ip, 120, WINDOW_SECONDS, secret);
-  }
-  /**
-   * Hand a message to the mailer, if one is configured.
-   *
-   * A recovery flow that fails because mail is broken must not look like a
-   * failed request to the caller — the token is already stored, and the answer
-   * is the same either way. The failure is logged by the observability layer.
-   */
-  async function deliver({ purpose, to, token, subject, text }: {
-    purpose: IdentityTokenPurpose; to: string; token: string; subject: string; text: string;
-  }): Promise<void> {
-    if (!delivery) return;
-    const startedAt = Date.now();
-    try {
-      await delivery.send({ to, purpose, subject, text, link: identityLink({ env, purpose, token }) });
-      onMailDelivery?.({ purpose, outcome: "sent", durationMs: Date.now() - startedAt });
-    } catch (error: unknown) {
-      // Swallowed as far as the caller is concerned: the account state is
-      // already committed, and an undeliverable mail is not a reason to report
-      // a failed request. It *is* a reason to record one. Before a relay
-      // existed, a swallowed failure cost nothing; with one configured, silence
-      // is how recovery breaks for a week without anybody noticing. The address
-      // is left out here on purpose — the observer decides what is safe to keep.
-      onMailDelivery?.({
-        purpose,
-        outcome: "failed",
-        durationMs: Date.now() - startedAt,
-        code: typeof (error as { code?: unknown }).code === "string" ? (error as { code: string }).code : "MAIL_FAILED",
-        message: error instanceof Error ? error.message : "The mail could not be delivered.",
-      });
-    }
   }
   function prepareSession(userId: string, config: ReturnType<typeof accessIssuerConfiguration>): { refreshToken: string; issuedAt: number; session: IdentitySession } {
     const issuedAt = Math.floor(Date.now() / 1000);
@@ -355,21 +331,21 @@ export function createIdentityService({ store, env, mailer = null, onMailDeliver
       const email = normalizeEmail(body.email);
       const config = configuration(env);
       requireMail(env, "password_reset", onMailDelivery);
+      requireIdentityMailEncryption(env);
       await consume("password-reset:ip", ip, 20, REGISTER_WINDOW_SECONDS, config.secret);
       await consume("password-reset:email", email, 5, REGISTER_WINDOW_SECONDS, config.secret);
       const account = await store.findIdentityAccount({ email });
       if (account) {
         const token = randomToken();
-        const issued = await store.issueIdentityToken({
-          userId: account.userId, purpose: "password_reset", email,
-          tokenHash: tokenHash(token), expiresAt: timestamp(Math.floor(Date.now() / 1000) + RESET_TOKEN_LIFETIME_SECONDS),
+        const digest = tokenHash(token);
+        const encryptedLink = sealIdentityMailLink({
+          link: identityLink({ env, purpose: "password_reset", token }),
+          purpose: "password_reset", tokenHash: digest, env,
         });
-        if (issued) await deliver({
-          purpose: "password_reset",
-          to: email,
-          token,
-          subject: "重置你的密码",
-          text: "我们收到了重置密码的请求。如果这不是你本人操作，忽略这封邮件即可，你的密码不会改变。",
+        await store.issueIdentityToken({
+          userId: account.userId, purpose: "password_reset", email, tokenHash: digest,
+          expiresAt: timestamp(Math.floor(Date.now() / 1000) + RESET_TOKEN_LIFETIME_SECONDS),
+          mailDelivery: { outboxId: randomUUID(), encryptedLink },
         });
       }
       return { ok: true };
@@ -571,22 +547,22 @@ export function createIdentityService({ store, env, mailer = null, onMailDeliver
     async requestEmailVerification(userId: string, ip: string) {
       const config = configuration(env);
       requireMail(env, "email_verification", onMailDelivery);
+      requireIdentityMailEncryption(env);
       await consume("email-verification:user", userId, 5, REGISTER_WINDOW_SECONDS, config.secret);
       await consume("email-verification:ip", ip, 20, REGISTER_WINDOW_SECONDS, config.secret);
       const account = await store.findIdentityAccountByUserId({ userId });
       if (!account) throw new IdentityAuthenticationError();
       if (account.emailVerifiedAt) return { ok: true, alreadyVerified: true };
       const token = randomToken();
-      const issued = await store.issueIdentityToken({
-        userId, purpose: "email_verification", email: account.email,
-        tokenHash: tokenHash(token), expiresAt: timestamp(Math.floor(Date.now() / 1000) + VERIFICATION_TOKEN_LIFETIME_SECONDS),
+      const digest = tokenHash(token);
+      const encryptedLink = sealIdentityMailLink({
+        link: identityLink({ env, purpose: "email_verification", token }),
+        purpose: "email_verification", tokenHash: digest, env,
       });
-      if (issued) await deliver({
-        purpose: "email_verification",
-        to: account.email,
-        token,
-        subject: "确认你的邮箱",
-        text: "请打开下面的链接确认这个邮箱属于你。链接只用一次，一天后失效。",
+      await store.issueIdentityToken({
+        userId, purpose: "email_verification", email: account.email, tokenHash: digest,
+        expiresAt: timestamp(Math.floor(Date.now() / 1000) + VERIFICATION_TOKEN_LIFETIME_SECONDS),
+        mailDelivery: { outboxId: randomUUID(), encryptedLink },
       });
       return { ok: true, alreadyVerified: false };
     },

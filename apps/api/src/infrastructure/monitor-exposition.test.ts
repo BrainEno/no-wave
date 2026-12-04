@@ -21,8 +21,10 @@ function apiMetrics() {
     gauge("api_notification_dead_letter_events", 1) + gauge("api_notification_oldest_pending_age_seconds", 150) +
     gauge("api_notification_backlog_sample_timestamp_seconds", now / 1000);
 }
-function workerMetrics() {
-  return createOutboxMetrics().render() + gauge("notification_worker_ready", 1) +
+function workerMetrics(mailFailures = 0) {
+  const metrics = createOutboxMetrics();
+  for (let i = 0; i < mailFailures; i++) metrics.recordIdentityMailDelivery({ purpose: "password_reset", outcome: "failed", durationMs: 200 });
+  return metrics.render() + gauge("notification_worker_ready", 1) +
     gauge("notification_worker_backlog_available", 1) + gauge("notification_worker_backlog_sample_age_seconds", 1) +
     gauge("notification_worker_backlog_sample_timestamp_seconds", now / 1000 - 1) +
     gauge("notification_worker_backlog_oldest_pending_age_seconds", 0) + gauge("notification_worker_backlog_freshness_budget_seconds", 10);
@@ -45,6 +47,8 @@ test("one worker's monotonic freshness gates all last-known backlog gauges", () 
   assert.equal(snapshot.backlog, null, "stale zero is not proof that the durable queue is empty");
   assert.equal(snapshot.http, null);
   assert.equal(snapshot.databaseAvailable, null);
+  assert.equal(snapshot.mailFailures, 0);
+  assert.equal(parseMonitorExposition(workerMetrics(2), "notification-worker", now, 90_000).mailFailures, 2);
 });
 
 test("missing, unavailable or future backlog samples never become healthy zeros", () => {

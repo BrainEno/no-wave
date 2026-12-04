@@ -11,7 +11,7 @@ function fixture(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), "no-wave-monitor-cli-")); chmodSync(directory, 0o700);
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const config = join(directory, "config.json"), state = join(directory, "alerts.json");
-  writeFileSync(config, JSON.stringify({ version: 1, targets: [{ id: "worker-one", role: "notification-worker", metricsUrl: "http://127.0.0.1:9100/metrics" }], rules: { target_unavailable: { forMs: 0, resolveMs: 0 } } }), { mode: 0o600 });
+  writeFileSync(config, JSON.stringify({ version: 1, targets: [{ id: "worker-one", role: "notification-worker", metricsUrl: "http://127.0.0.1:9100/metrics" }], policy: { windowMs: 1000 }, rules: { target_unavailable: { forMs: 0, resolveMs: 0 } } }), { mode: 0o600 });
   let clock = 1_800_000_000_000, requests = 0;
   const stdout: string[] = [], stderr: string[] = [];
   const collect = async (): Promise<MonitorObservation[]> => { requests++; return [{ targetId: "worker-one", observedAt: clock, reason: "timeout", snapshot: null }]; };
@@ -140,13 +140,16 @@ test("offline status is repeatable without scraping or locking and expires a pre
   assert.equal(JSON.parse(f.stdout.at(-1)!).event, "monitor_status");
   assert.equal(readFileSync(f.state, "utf8"), before); assert.equal(f.requests(), 1);
   f.advance();
-  const at = f.dependencies.now();
-  assert.equal(await runMonitorCommand(["check", ...f.options], { ...f.dependencies, collect: async () => [{ targetId: "worker-one", observedAt: at, reason: "ok", snapshot: {
+  const collectHealthy = async () => [{ targetId: "worker-one", observedAt: f.dependencies.now(), reason: "ok" as const, snapshot: {
     instance: "6fe43461-1b4b-43f8-926c-49f18f8f3607", ready: true, databaseAvailable: null,
-    backlog: { pending: 0, deadLetters: 0, oldestAgeSeconds: 0 }, http: null, mailFailures: null,
-  } }] }), 1);
+    backlog: { pending: 0, deadLetters: 0, oldestAgeSeconds: 0 }, http: null, mailFailures: 0,
+  } }];
+  assert.equal(await runMonitorCommand(["check", ...f.options], { ...f.dependencies, collect: collectHealthy }), 1);
   const resolved = JSON.parse(f.stdout.at(-1)!).events[0].id;
   await runMonitorCommand(["ack", ...f.options, "--through", resolved], f.dependencies);
+  f.advance();
+  assert.equal(await runMonitorCommand(["check", ...f.options], { ...f.dependencies, collect: collectHealthy }), 0,
+    "the worker mail-failure counter is known healthy only after a complete observation window");
   const healthy = readFileSync(f.state, "utf8");
   for (let i = 0; i < 2; i++) assert.equal(await runMonitorCommand(["status", ...f.options], f.dependencies), 0);
   assert.equal(JSON.parse(f.stdout.at(-1)!).health, "observed_healthy");

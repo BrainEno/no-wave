@@ -73,7 +73,7 @@ export const persistencePortMethods = Object.freeze({
     "findIdentityRefreshSession", "rotateIdentityRefresh", "revokeIdentityRefresh",
     "replaceIdentityPassword", "setIdentityEmail", "markIdentityEmailVerified",
     "listIdentitySessions", "revokeIdentitySession", "revokeIdentitySessions",
-    "issueIdentityToken", "consumeIdentityToken",
+    "issueIdentityToken", "findIdentityMailDelivery", "consumeIdentityToken",
     "pruneExpiredIdentityState",
   ] as const),
   imports: Object.freeze(["getExternalContentLink", "upsertExternalContentLink", "listExternalContentLinks", "getImportPlanGeneration", "commitNotionImportWork"] as const),

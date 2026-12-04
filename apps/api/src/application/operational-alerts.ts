@@ -61,7 +61,10 @@ function snapshotValue(value: unknown, target: MonitorTarget): MonitorSnapshot {
     http = { requests: nonnegative(counts.requests, true), errors: nonnegative(counts.errors, true) };
     if (http.errors > http.requests) invalid();
     mailFailures = nonnegative(row.mailFailures, true);
-  } else if (row.http !== null || row.mailFailures !== null) invalid();
+  } else {
+    if (row.http !== null) invalid();
+    mailFailures = nonnegative(row.mailFailures, true);
+  }
   return {
     instance: row.instance,
     ready: row.ready,
@@ -115,11 +118,15 @@ function updateHistory(
   if (target.lastSampleAt !== null && observation.observedAt <= target.lastSampleAt) invalid();
   target.instance = snapshot.instance;
   target.lastSampleAt = observation.observedAt;
-  if (!snapshot.http) {
+  if (snapshot.http === null && snapshot.mailFailures === null) {
     target.history = [];
     return { window: null, reason: "counter_warmup", interrupted: changed || gap };
   }
-  const counters = { ...snapshot.http, mailFailures: snapshot.mailFailures! };
+  const counters = {
+    requests: snapshot.http?.requests ?? 0,
+    errors: snapshot.http?.errors ?? 0,
+    mailFailures: snapshot.mailFailures ?? 0,
+  };
   const previous = target.history.at(-1);
   const reset =
     !!previous &&

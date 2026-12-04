@@ -18,6 +18,7 @@ const API_FAMILIES = {
 } as const;
 const WORKER_FAMILIES = {
   notification_worker_process_instance_info: "gauge",
+  api_identity_mail_deliveries_total: "counter",
   notification_worker_ready: "gauge",
   api_outbox_pending_events: "gauge",
   api_outbox_dead_letter_events: "gauge",
@@ -157,6 +158,20 @@ function exporterInstance(families: Map<string, Family>, name: string): string {
   if (sample.value !== 1 || !UUID.test(sample.labels.instance!)) invalid();
   return sample.labels.instance!;
 }
+function identityMailFailures(families: Map<string, Family>): number {
+  let failures = 0;
+  for (const sample of families.get("api_identity_mail_deliveries_total")!.samples) {
+    labelsExactly(sample, ["purpose", "outcome"]);
+    if (
+      !["password_reset", "email_verification", "other"].includes(sample.labels.purpose!) ||
+      !["sent", "failed", "skipped"].includes(sample.labels.outcome!)
+    ) invalid();
+    countValue(sample.value);
+    if (sample.labels.outcome === "failed") failures = countValue(failures + sample.value);
+  }
+  return failures;
+}
+
 function backlog(
   pending: number,
   deadLetters: number,
@@ -202,17 +217,7 @@ function apiSnapshot(families: Map<string, Family>, now: number, maxAgeMs: numbe
     http.requests = countValue(http.requests + sample.value);
     if (Number(status) >= 500) http.errors = countValue(http.errors + sample.value);
   }
-  let mailFailures = 0;
-  for (const sample of families.get("api_identity_mail_deliveries_total")!.samples) {
-    labelsExactly(sample, ["purpose", "outcome"]);
-    if (
-      !["password_reset", "email_verification", "other"].includes(sample.labels.purpose!) ||
-      !["sent", "failed", "skipped"].includes(sample.labels.outcome!)
-    )
-      invalid();
-    countValue(sample.value);
-    if (sample.labels.outcome === "failed") mailFailures = countValue(mailFailures + sample.value);
-  }
+  const mailFailures = identityMailFailures(families);
   return {
     instance,
     ready,
@@ -242,7 +247,7 @@ function workerSnapshot(families: Map<string, Family>, now: number, maxAgeMs: nu
     databaseAvailable: null,
     backlog: available && fresh && age >= 0 && age <= budget && age * 1000 <= maxAgeMs ? observedBacklog : null,
     http: null,
-    mailFailures: null,
+    mailFailures: identityMailFailures(families),
   };
 }
 

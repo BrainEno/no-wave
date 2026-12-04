@@ -1,6 +1,8 @@
 import { createMigrationTransactionId } from "./provider-migration-journal.ts";
 import { createSqliteProviderMigrationCapture, migrationEntityKey, type CapturedChange } from "./sqlite-provider-migration-capture.ts";
 import { DEFAULT_AUTHOR_DISPLAY_NAME } from "../domain/profile.ts";
+import { isUuid } from "../domain/validation.ts";
+import { IDENTITY_MAIL_EVENT_TYPE, identityMailEventKey } from "../application/identity-mail-contract.ts";
 import type { TypedPersistenceAdapterContract } from "../application/persistence-ports.ts";
 import type { SqliteRow, SqliteRunner } from "./sqlite.ts";
 
@@ -171,9 +173,13 @@ export function createSqliteIdentityStore(db: SqliteRunner) {
         return true;
       });
     },
-    async issueIdentityToken({ userId, purpose, email, tokenHash, expiresAt }) {
+    async issueIdentityToken({ userId, purpose, email, tokenHash, expiresAt, mailDelivery }) {
       if (typeof tokenHash !== "string" || !/^[a-f0-9]{64}$/.test(tokenHash)) throw new TypeError("tokenHash must be a 64-character hex digest.");
       if (purpose !== "password_reset" && purpose !== "email_verification") throw new TypeError("purpose must be a supported identity token purpose.");
+      if (mailDelivery !== undefined && mailDelivery !== null &&
+          (!isUuid(mailDelivery.outboxId) || typeof mailDelivery.encryptedLink !== "string" || mailDelivery.encryptedLink.length < 1 || mailDelivery.encryptedLink.length > 8192)) {
+        throw new TypeError("mailDelivery must contain a UUID and bounded encrypted link.");
+      }
       return transaction((transactionId) => {
         const account = get("SELECT email FROM auth_accounts WHERE user_id = ?", userId);
         if (!account || account.email !== email) return false;
@@ -183,12 +189,29 @@ export function createSqliteIdentityStore(db: SqliteRunner) {
         run("DELETE FROM auth_identity_tokens WHERE user_id = ? AND purpose = ?", userId, purpose);
         run("INSERT INTO auth_identity_tokens (token_hash, user_id, purpose, email, expires_at) VALUES (?, ?, ?, ?, ?)",
           tokenHash, userId, purpose, email, new Date(expiresAt).toISOString());
-        migrationCapture.captureInTransaction(db, transactionId, [
+        const changes: CapturedChange[] = [
           ...replaced.map((row) => ({ entityType: "auth_identity_tokens", entityId: row.token_hash, operation: "delete" as const, payload: null })),
           { entityType: "auth_identity_tokens", entityId: tokenHash, operation: "upsert", payload: one("SELECT * FROM auth_identity_tokens WHERE token_hash = ?", tokenHash) },
-        ]);
+        ];
+        if (mailDelivery) {
+          const payload = { purpose, tokenHash, encryptedLink: mailDelivery.encryptedLink };
+          run("INSERT INTO outbox_events (id,event_key,event_type,aggregate_id,payload) VALUES (?,?,?,?,?)",
+            mailDelivery.outboxId, identityMailEventKey(purpose, tokenHash), IDENTITY_MAIL_EVENT_TYPE, userId, JSON.stringify(payload));
+          changes.push({ entityType: "outbox_events", entityId: mailDelivery.outboxId, operation: "upsert", payload: one("SELECT * FROM outbox_events WHERE id = ?", mailDelivery.outboxId) });
+        }
+        migrationCapture.captureInTransaction(db, transactionId, changes);
         return true;
       });
+    },
+    async findIdentityMailDelivery({ tokenHash, purpose }) {
+      if (typeof tokenHash !== "string" || !/^[a-f0-9]{64}$/.test(tokenHash) ||
+          (purpose !== "password_reset" && purpose !== "email_verification")) return null;
+      const row = get(`SELECT t.user_id, t.email FROM auth_identity_tokens t
+        JOIN auth_accounts a ON a.user_id = t.user_id
+        WHERE t.token_hash = ? AND t.purpose = ? AND t.email = a.email
+          AND t.consumed_at IS NULL AND julianday(t.expires_at) > julianday(?)
+          AND (t.purpose <> 'email_verification' OR a.email_verified_at IS NULL)`, tokenHash, purpose, new Date().toISOString());
+      return row ? { userId: row.user_id, email: row.email } : null;
     },
     async consumeIdentityToken({ tokenHash, purpose }) {
       // Single use, and decided by the UPDATE rather than by the SELECT that
@@ -415,5 +438,5 @@ export function createSqliteIdentityStore(db: SqliteRunner) {
         return { allowed: Number(row.attempts) <= limit, resetAt: row.reset_at };
       });
     },
-  }) satisfies Pick<TypedPersistenceAdapterContract, "createIdentityAccount" | "findIdentityAccount" | "createIdentitySession" | "findIdentityRefreshSession" | "rotateIdentityRefresh" | "revokeIdentityRefresh" | "revokeSession" | "issueIdentityToken" | "consumeIdentityToken" | "replaceIdentityPassword" | "listIdentitySessions" | "revokeIdentitySession" | "revokeIdentitySessions" | "markIdentityEmailVerified" | "findIdentityAccountByUserId" | "setIdentityEmail" | "findIdentityCredentials" | "pruneExpiredIdentityState" | "consumeRateLimit">;
+  }) satisfies Pick<TypedPersistenceAdapterContract, "createIdentityAccount" | "findIdentityAccount" | "createIdentitySession" | "findIdentityRefreshSession" | "rotateIdentityRefresh" | "revokeIdentityRefresh" | "revokeSession" | "issueIdentityToken" | "findIdentityMailDelivery" | "consumeIdentityToken" | "replaceIdentityPassword" | "listIdentitySessions" | "revokeIdentitySession" | "revokeIdentitySessions" | "markIdentityEmailVerified" | "findIdentityAccountByUserId" | "setIdentityEmail" | "findIdentityCredentials" | "pruneExpiredIdentityState" | "consumeRateLimit">;
 }

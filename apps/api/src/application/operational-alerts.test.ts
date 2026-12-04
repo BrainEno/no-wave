@@ -16,8 +16,20 @@ function observation(at: number, change: Partial<MonitorSnapshot> = {}): Monitor
   return { targetId: "api-one", reason: "ok", observedAt: at, snapshot: { instance, ready: true, databaseAvailable: true,
     backlog: { pending: 0, deadLetters: 0, oldestAgeSeconds: 0 }, http: { requests: Math.round((at - firstAt) / 1000) + 100, errors: 0 }, mailFailures: 0, ...change } };
 }
+function workerConfig(extra: Record<string, unknown> = {}): MonitorConfig {
+  return parseMonitorConfig({ version: 1, targets: [{ id: "worker-one", role: "notification-worker", metricsUrl: "http://127.0.0.1:9100/metrics" }],
+    policy: { windowMs: 2000, minIntervalMs: 1000, maxGapMs: 5000 },
+    rules: Object.fromEntries(MONITOR_RULES.map(id => [id, { forMs: 2000, resolveMs: 2000, repeatMs: 30_000 }])), ...extra });
+}
+function workerObservation(at: number, mailFailures: number): MonitorObservation {
+  return { targetId: "worker-one", reason: "ok", observedAt: at, snapshot: { instance, ready: true, databaseAvailable: null,
+    backlog: { pending: 0, deadLetters: 0, oldestAgeSeconds: 0 }, http: null, mailFailures } };
+}
 function check(c: MonitorConfig, state: MonitorState | null, at: number, change: Partial<MonitorSnapshot> = {}) {
   return evaluateMonitor(c, state, [observation(at, change)], at);
+}
+function checkWorker(c: MonitorConfig, state: MonitorState | null, at: number, mailFailures: number) {
+  return evaluateMonitor(c, state, [workerObservation(at, mailFailures)], at);
 }
 const row = (result: ReturnType<typeof evaluateMonitor>, id: string) => result.report.targets[0].rules.find(rule => rule.id === id)!;
 
@@ -97,16 +109,20 @@ test("unavailable backlog telemetry cannot clear a last-known dead letter", () =
   assert.equal(row(result, "notification_dead_letters").phase, "inactive");
 });
 
-test("mail failures are a windowed failure count, not a denominator diluted by skipped mail", () => {
-  const c = config({ rules: { mail_delivery_failures: { forMs: 0, resolveMs: 0 } } });
-  let result = check(c, null, firstAt, { mailFailures: 10 });
-  result = check(c, result.state, firstAt + 1000, { mailFailures: 10 });
-  result = check(c, result.state, firstAt + 2000, { mailFailures: 11 });
+test("worker mail failures are a windowed attempt count, and recovery needs a full healthy interval", () => {
+  const c = workerConfig({ rules: { mail_delivery_failures: { forMs: 0, resolveMs: 0 } } });
+  let result = checkWorker(c, null, firstAt, 10);
+  result = checkWorker(c, result.state, firstAt + 1000, 10);
+  result = checkWorker(c, result.state, firstAt + 2000, 11);
   assert.equal(row(result, "mail_delivery_failures").phase, "firing");
   assert.equal(row(result, "mail_delivery_failures").value, 1);
-  result = check(c, result.state, firstAt + 3000, { mailFailures: 11 });
-  result = check(c, result.state, firstAt + 4000, { mailFailures: 11 });
+  result = checkWorker(c, result.state, firstAt + 3000, 11);
+  result = checkWorker(c, result.state, firstAt + 4000, 11);
   assert.equal(row(result, "mail_delivery_failures").phase, "inactive");
+
+  const api = check(config(), null, firstAt);
+  assert.equal(api.report.targets[0]?.rules.some(rule => rule.id === "mail_delivery_failures"), false,
+    "the API cannot falsely report successful SMTP that it did not send");
 });
 
 test("events survive output loss and acknowledgements only remove an exact, durable prefix", () => {
