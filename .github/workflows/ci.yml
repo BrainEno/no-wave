@@ -291,9 +291,12 @@ jobs:
         with:
           node-version: "24"
           cache: pnpm
-      # pnpm still installs: pnpm keeps publishing the lockfile, because Bun
-      # does not apply the repository's three patches on its own. Bun is only
-      # the runtime here.
+      # pnpm still installs. Bun *can* consume the pnpm lockfile — it migrates
+      # it and applies the repository's three patches — but it cannot resolve
+      # this repository's dependencies on its own: the `overrides` entry
+      # `picomatch: workspace:@no-wave/glob-match@*` has no pnpm-free
+      # equivalent. So pnpm keeps publishing the lockfile, and Bun is only the
+      # runtime here (ADR 0060).
       - run: pnpm install --frozen-lockfile
       - uses: oven-sh/setup-bun@v2
         with:
