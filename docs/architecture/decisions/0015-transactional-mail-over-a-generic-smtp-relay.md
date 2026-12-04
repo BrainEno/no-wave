@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-10-31
-- Scope: the last mile of ADR 0014 — how an account mail leaves the API
+- Scope: the generic SMTP submission transport selected for ADR 0014; asynchronous persistence and worker delivery are extended by [ADR 0059](0059-identity-mail-through-a-private-outbox.md)
 
 ## Context
 
@@ -54,15 +54,20 @@ dependency.**
    where SMTP injection lives: a newline in an address is arbitrary commands on
    the socket. The identity service already validated the address; the client
    checks it again, and rejects control characters before it checks the shape.
-6. **The log mailer remains the default.** Without `MAIL_SMTP_HOST` and
-   `MAIL_FROM` the API still logs instead of sending. An instance that has not
-   finished setting up recovery must not start mailing people.
-7. **A delivery failure is logged, never fatal.** The token is already committed
-   when the mail is sent, so a relay outage must not turn into a failed request —
-   but it is now logged as `identity_mail_failed` with the purpose and the error
-   code, because before a relay existed a swallowed error cost nothing and now it
-   would hide a broken recovery flow for weeks. The address is deliberately absent
-   from that line.
+6. **An incomplete relay fails closed.** When `MAIL_ENABLED` is on but either
+   `MAIL_SMTP_HOST` or `MAIL_FROM` is missing, the resolver fails the delivery
+   with `MAIL_RELAY_NOT_CONFIGURED`; the outbox records the failure, retries it
+   durably and eventually dead-letters it rather than acknowledging a log-only
+   message as delivered. `createLogMailer` remains available only when explicitly
+   injected for tests/local diagnostics, and is never selected by the production
+   resolver. Configure and verify a real relay before enabling account mail in
+   production. `AUTH_IDENTITY_MAIL_LOG_LINK` is removed; no opt-in writes a bearer
+   link to logs.
+7. **A delivery failure is logged by the worker and retried durably.** The token
+   and encrypted outbox intent commit before SMTP begins, so relay delay/failure
+   cannot hold or fail the HTTP request. Failures emit `identity_mail_failed`
+   with purpose and a bounded error code/name, never the address, link or raw
+   exception text, then enter the common outbox retry/dead-letter policy.
 
 ## Consequences and remaining gates
 
@@ -70,17 +75,18 @@ dependency.**
   PLAIN/LOGIN, MAIL FROM, RCPT TO, DATA and QUIT; anything a relay says that it
   does not expect is an error, not a surprise. There is no pipelining, no
   connection reuse, no `BDAT`.
-- **No queue, no bounce handling, one bounded retry.** A failure that happened
-  before the relay could have accepted anything (refused connection, DNS miss,
-  connect timeout) is retried once inside the same request; anything after the
-  server has spoken is final, because retrying a message the relay may already
-  have queued is how one reset link becomes two mails. The retry shares a
-  wall-clock budget with the first attempt (default 2 s), so it cannot turn one
-  slow recovery request into two.
-- **Delivery is counted, not just logged.** `api_identity_mail_deliveries_total`
-  and the matching duration histogram make a broken relay alertable; the
-  `identity_mail_failed` log line carries the purpose and the SMTP error code.
-  Without this, recovery can be down for weeks while every HTTP metric is green.
+- **SMTP has one bounded pre-accept retry; the outbox owns durable retry.** A connection failure
+  known to happen before the relay can accept anything (for example, refused connection) may be
+  retried once inside one worker attempt, within the configured delivery deadline (default 2 s).
+  Later/ambiguous SMTP outcomes are not repeated inside that SMTP call; the caller fails and the
+  shared outbox policy schedules durable exponential retry up to its finite budget, then dead-letters.
+  No retry runs inside the HTTP request. Because relay acceptance and database acknowledgement are
+  separate, a worker crash between them can produce a duplicate message.
+- **Delivery is counted and alertable in the worker.** `api_identity_mail_deliveries_total` and its
+  duration histogram are exported by the notification worker; its safe `identity_mail_failed` log
+  includes purpose plus a bounded error code/name, not the address or raw exception text. The API's
+  same-named family reflects request-side observations only. The finite monitor evaluates delivery
+  failures on a worker target, so an HTTP `202` cannot conceal a failed SMTP attempt.
 - **Deliverability is the provider's job and the operator's.** SPF, DKIM and
   DMARC, a verified sender address, and a real `MAIL_FROM` domain are
   configuration, not code, and account mail will land in spam without them.

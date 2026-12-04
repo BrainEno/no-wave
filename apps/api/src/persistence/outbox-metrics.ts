@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
+import type { IdentityMailDeliveryObservation } from "../application/identity-mail-contract.ts";
 
 const HISTOGRAM_BUCKETS_MS = Object.freeze([5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000]);
+const MAIL_PURPOSES = Object.freeze(["password_reset", "email_verification", "other"]);
+const MAIL_OUTCOMES = Object.freeze(["sent", "failed", "skipped"]);
 
 export function createOutboxMetrics() {
   const instanceId = randomUUID();
@@ -15,14 +18,22 @@ export function createOutboxMetrics() {
   let oldestPendingAgeMs = 0;
   let backlogSampledAt = 0;
   const batchDuration = { count: 0, sum: 0, buckets: HISTOGRAM_BUCKETS_MS.map(() => 0) };
+  const identityMail = new Map<string, {
+    purpose: string; outcome: string; count: number;
+    duration: { count: number; sum: number; buckets: number[] };
+  }>();
+
+  function observeHistogram(histogram: { count: number; sum: number; buckets: number[] }, durationMs: number): void {
+    const duration = Number.isFinite(durationMs) ? Math.max(0, durationMs) : 0;
+    histogram.count += 1;
+    histogram.sum += duration;
+    HISTOGRAM_BUCKETS_MS.forEach((bound, index) => {
+      if (duration <= bound) histogram.buckets[index] += 1;
+    });
+  }
 
   function observeBatchDuration(durationMs: number): void {
-    const duration = Number.isFinite(durationMs) ? Math.max(0, durationMs) : 0;
-    batchDuration.count += 1;
-    batchDuration.sum += duration;
-    HISTOGRAM_BUCKETS_MS.forEach((bound, index) => {
-      if (duration <= bound) batchDuration.buckets[index] += 1;
-    });
+    observeHistogram(batchDuration, durationMs);
   }
 
   function recordBatch(
@@ -53,6 +64,18 @@ export function createOutboxMetrics() {
 
   function recordBatchFailure() { batchFailures += 1; }
   function recordBacklogReadFailure() { backlogReadFailures += 1; }
+  function recordIdentityMailDelivery({ purpose, outcome, durationMs }: IdentityMailDeliveryObservation): void {
+    const safePurpose = MAIL_PURPOSES.includes(purpose) ? purpose : "other";
+    const safeOutcome = MAIL_OUTCOMES.includes(outcome) ? outcome : "failed";
+    const key = `${safePurpose}\u0000${safeOutcome}`;
+    let metric = identityMail.get(key);
+    if (!metric) {
+      metric = { purpose: safePurpose, outcome: safeOutcome, count: 0, duration: { count: 0, sum: 0, buckets: HISTOGRAM_BUCKETS_MS.map(() => 0) } };
+      identityMail.set(key, metric);
+    }
+    metric.count += 1;
+    observeHistogram(metric.duration, durationMs);
+  }
 
   function render() {
     const lines = [
@@ -92,6 +115,27 @@ export function createOutboxMetrics() {
       "# HELP api_outbox_batch_duration_ms Outbox batch dispatch duration in milliseconds.",
       "# TYPE api_outbox_batch_duration_ms histogram",
     ];
+    lines.push(
+      "# HELP api_identity_mail_deliveries_total Account-mail delivery attempts by purpose and outcome.",
+      "# TYPE api_identity_mail_deliveries_total counter",
+    );
+    for (const metric of [...identityMail.values()].sort((a, b) =>
+      a.purpose.localeCompare(b.purpose) || a.outcome.localeCompare(b.outcome))) {
+      lines.push(`api_identity_mail_deliveries_total{purpose="${metric.purpose}",outcome="${metric.outcome}"} ${metric.count}`);
+    }
+    lines.push(
+      "# HELP api_identity_mail_delivery_duration_ms Account-mail delivery duration in milliseconds.",
+      "# TYPE api_identity_mail_delivery_duration_ms histogram",
+    );
+    for (const metric of [...identityMail.values()].sort((a, b) =>
+      a.purpose.localeCompare(b.purpose) || a.outcome.localeCompare(b.outcome))) {
+      HISTOGRAM_BUCKETS_MS.forEach((bound, index) => {
+        lines.push(`api_identity_mail_delivery_duration_ms_bucket{purpose="${metric.purpose}",outcome="${metric.outcome}",le="${bound}"} ${metric.duration.buckets[index]}`);
+      });
+      lines.push(`api_identity_mail_delivery_duration_ms_bucket{purpose="${metric.purpose}",outcome="${metric.outcome}",le="+Inf"} ${metric.duration.count}`);
+      lines.push(`api_identity_mail_delivery_duration_ms_sum{purpose="${metric.purpose}",outcome="${metric.outcome}"} ${metric.duration.sum.toFixed(3)}`);
+      lines.push(`api_identity_mail_delivery_duration_ms_count{purpose="${metric.purpose}",outcome="${metric.outcome}"} ${metric.duration.count}`);
+    }
     HISTOGRAM_BUCKETS_MS.forEach((bound, index) => {
       lines.push(`api_outbox_batch_duration_ms_bucket{le="${bound}"} ${batchDuration.buckets[index]}`);
     });
@@ -103,5 +147,5 @@ export function createOutboxMetrics() {
     return lines.join("\n") + "\n";
   }
 
-  return Object.freeze({ recordBatch, recordBacklog, recordBatchFailure, recordBacklogReadFailure, render });
+  return Object.freeze({ recordBatch, recordBacklog, recordBatchFailure, recordBacklogReadFailure, recordIdentityMailDelivery, render });
 }

@@ -1,7 +1,7 @@
 import { createPersistenceRuntime } from "../infrastructure/persistence-runtime.ts";
 import { runOutboxDrain } from "./outbox-drain.ts";
 import { resolveOutboxRetryPolicy } from "./outbox-retry-policy.ts";
-import { createMessageNotificationDelivery } from "./message-notification-delivery.ts";
+import { createOutboxDelivery } from "./outbox-delivery.ts";
 
 /**
  * One-shot notification outbox drain.
@@ -66,7 +66,22 @@ async function runDrain() {
   const store = runtime.adapter;
   try {
     await store.health();
-    const deliver = createMessageNotificationDelivery({ store });
+    const deliver = createOutboxDelivery({
+      store,
+      env: process.env,
+      onIdentityMailDelivery: observation => writeDrainLog(
+        observation.outcome === "failed" ? "error" : "info",
+        observation.outcome === "sent" ? "identity_mail_delivered" :
+          observation.outcome === "skipped" ? "identity_mail_skipped" : "identity_mail_failed",
+        {
+          ...(observation.eventId ? { eventId: observation.eventId } : {}),
+          purpose: observation.purpose,
+          durationMs: Math.round(observation.durationMs),
+          ...(observation.code ? { code: observation.code } : {}),
+          ...(observation.errorName ? { errorName: observation.errorName } : {}),
+        },
+      ),
+    });
 
     writeDrainLog("info", "outbox_drain_started", {
       provider: runtime.provider,

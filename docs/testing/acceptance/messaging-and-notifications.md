@@ -166,3 +166,64 @@ And notifications that share its millisecond are ordered by descending id, so no
 And a notification created between two page requests appears above the cursor instead of shifting the rest  
 And marking notifications read does not change the order  
 And a malformed cursor answers `400 BAD_USER_INPUT`, never a server error.
+
+## Account mail: password recovery and email verification
+
+### MAIL-01 — HTTP does not wait for SMTP and preserves enumeration resistance
+
+**Risk:** Critical
+
+- Given account mail is enabled and the SMTP relay is deliberately slow
+- When the recovery endpoint is called repeatedly for a registered and an unknown address
+- Then both requests return the same `202` status and response body before the relay acknowledges
+- And repeated slow-relay samples show an absolute response-time median difference below 50 ms
+- And the unknown address creates no token or outbox event.
+
+### MAIL-02 — Token and private delivery intent commit atomically
+
+**Risk:** Critical
+
+- Given a registered account requests recovery or an unverified account requests email verification
+- When token issuance commits
+- Then the token record and `identity.mail.requested` outbox event commit in one transaction on SQLite and PostgreSQL
+- And the outbox payload contains only purpose, token digest and authenticated ciphertext
+- And bearer token, recipient address and plaintext link appear in neither outbox nor provider-migration journal nor logs.
+
+### MAIL-03 — Resident worker and one-shot drain deliver through the shared dispatcher
+
+**Risk:** Critical
+
+- Given a valid identity-mail event is due in the outbox
+- When the resident notification worker or `drain:notifications` processes it
+- Then the same delivery dispatcher sends it over the configured relay and acknowledges the owned lease
+- And SQLite and PostgreSQL exercise both process modes
+- And a relay failure or missing relay configuration is retried under the durable outbox policy and eventually dead-lettered within its finite attempt budget
+- And enabled mail without both `MAIL_SMTP_HOST` and `MAIL_FROM` fails as `MAIL_RELAY_NOT_CONFIGURED`, never acknowledged as delivered
+
+### MAIL-04 — Stale identity links are never delivered
+
+**Risk:** High
+
+- Given an event's token is expired, consumed, replaced by a newer token, no longer matches the account's current email, or its verification purpose is already satisfied
+- When a worker or drain attempts delivery
+- Then it records a safe skipped outcome and acknowledges the event without sending the stale link.
+
+### MAIL-05 — Worker delivery failure is alertable and diagnostics are private
+
+**Risk:** High
+
+- Given an SMTP delivery fails after the API has returned
+- When the worker records the outcome
+- Then its private metrics expose a failed identity-mail counter and the read-only monitor can fire `mail_delivery_failures` for a worker target
+- And structured logs contain only bounded event/purpose/error metadata, never the recipient, bearer token, plaintext link, ciphertext or raw exception text.
+
+### MAIL-06 — Disabled mail does not issue new tokens
+
+**Risk:** High
+
+- Given `MAIL_ENABLED` is off
+- When a recovery or verification-mail request arrives
+- Then the API returns `409 MAIL_DISABLED` before rate-limit spending, token issuance or outbox insertion
+- And an identity event already queued but processed by a worker while mail is disabled is marked skipped and acknowledged, not silently deferred for later re-enabling.
+
+Evidence lives in `apps/api/src/persistence/identity.integration.test.ts`, `identity-mail-delivery.test.ts`, `notification-process-contract.test.ts`, the SQLite/PostgreSQL persistence contract suites and the operational monitor integration tests. Release acceptance also requires Node 24, a PostgreSQL test database and a real identity-mail resident-worker subprocess; SQLite helper-level tests alone do not close this gate.

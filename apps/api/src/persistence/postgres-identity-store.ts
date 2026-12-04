@@ -1,6 +1,8 @@
 import { createMigrationTransactionId } from "./provider-migration-journal.ts";
 import { createPostgresProviderMigrationCapture, migrationEntityKey, type CapturedChange } from "./postgres-provider-migration-capture.ts";
 import { DEFAULT_AUTHOR_DISPLAY_NAME } from "../domain/profile.ts";
+import { isUuid } from "../domain/validation.ts";
+import { IDENTITY_MAIL_EVENT_TYPE, identityMailEventKey } from "../application/identity-mail-contract.ts";
 import type { TypedPersistenceAdapterContract } from "../application/persistence-ports.ts";
 import type { PgDatabase, PgExecutor } from "./postgres-driver.ts";
 
@@ -225,9 +227,13 @@ export function createPostgresIdentityStore(sql: PgDatabase) {
         return true;
       });
     },
-    async issueIdentityToken({ userId, purpose, email, tokenHash, expiresAt }) {
+    async issueIdentityToken({ userId, purpose, email, tokenHash, expiresAt, mailDelivery }) {
       if (typeof tokenHash !== "string" || !/^[a-f0-9]{64}$/.test(tokenHash)) throw new TypeError("tokenHash must be a 64-character hex digest.");
       if (purpose !== "password_reset" && purpose !== "email_verification") throw new TypeError("purpose must be a supported identity token purpose.");
+      if (mailDelivery !== undefined && mailDelivery !== null &&
+          (!isUuid(mailDelivery.outboxId) || typeof mailDelivery.encryptedLink !== "string" || mailDelivery.encryptedLink.length < 1 || mailDelivery.encryptedLink.length > 8192)) {
+        throw new TypeError("mailDelivery must contain a UUID and bounded encrypted link.");
+      }
       return sql.begin(async (tx) => {
         const transactionId = createMigrationTransactionId();
         // Serialize issuance even when the purpose currently has no rows: two
@@ -240,12 +246,32 @@ export function createPostgresIdentityStore(sql: PgDatabase) {
           [tokenHash, userId, purpose, email, new Date(expiresAt).toISOString()],
         );
         const rows = await tx.unsafe("SELECT * FROM auth_identity_tokens WHERE token_hash = $1", [tokenHash]);
-        await captureChanges(tx, transactionId, [
+        const changes: CapturedChange[] = [
           ...replaced.sort((a, b) => String(a.token_hash).localeCompare(String(b.token_hash))).map((row) => ({ entityType: "auth_identity_tokens", entityId: row.token_hash, operation: "delete" as const, payload: null })),
           { entityType: "auth_identity_tokens", entityId: tokenHash, operation: "upsert", payload: rows[0] },
-        ]);
+        ];
+        if (mailDelivery) {
+          const payload = { purpose, tokenHash, encryptedLink: mailDelivery.encryptedLink };
+          await tx.unsafe(
+            "INSERT INTO outbox_events (id,event_key,event_type,aggregate_id,payload) VALUES ($1,$2,$3,$4,$5::jsonb)",
+            [mailDelivery.outboxId, identityMailEventKey(purpose, tokenHash), IDENTITY_MAIL_EVENT_TYPE, userId, payload],
+          );
+          const outbox = await tx.unsafe("SELECT * FROM outbox_events WHERE id = $1", [mailDelivery.outboxId]);
+          changes.push({ entityType: "outbox_events", entityId: mailDelivery.outboxId, operation: "upsert", payload: outbox[0] });
+        }
+        await captureChanges(tx, transactionId, changes);
         return true;
       });
+    },
+    async findIdentityMailDelivery({ tokenHash, purpose }) {
+      if (typeof tokenHash !== "string" || !/^[a-f0-9]{64}$/.test(tokenHash) ||
+          (purpose !== "password_reset" && purpose !== "email_verification")) return null;
+      const rows = await sql.unsafe(`SELECT t.user_id, t.email FROM auth_identity_tokens t
+        JOIN auth_accounts a ON a.user_id = t.user_id
+        WHERE t.token_hash = $1 AND t.purpose = $2 AND t.email = a.email
+          AND t.consumed_at IS NULL AND t.expires_at > clock_timestamp()
+          AND (t.purpose <> 'email_verification' OR a.email_verified_at IS NULL)`, [tokenHash, purpose]);
+      return rows[0] ? { userId: rows[0].user_id, email: rows[0].email } : null;
     },
     async consumeIdentityToken({ tokenHash, purpose }) {
       // Single use, decided by the UPDATE: two redemptions racing on one link
@@ -525,5 +551,5 @@ export function createPostgresIdentityStore(sql: PgDatabase) {
         return { allowed: Number(rows[0].attempts) <= limit, resetAt: new Date(rows[0].reset_at).toISOString() };
       });
     },
-  }) satisfies Pick<TypedPersistenceAdapterContract, "createIdentityAccount" | "findIdentityAccount" | "createIdentitySession" | "findIdentityRefreshSession" | "rotateIdentityRefresh" | "revokeIdentityRefresh" | "revokeSession" | "issueIdentityToken" | "consumeIdentityToken" | "replaceIdentityPassword" | "listIdentitySessions" | "revokeIdentitySession" | "revokeIdentitySessions" | "markIdentityEmailVerified" | "findIdentityAccountByUserId" | "setIdentityEmail" | "findIdentityCredentials" | "pruneExpiredIdentityState" | "consumeRateLimit">;
+  }) satisfies Pick<TypedPersistenceAdapterContract, "createIdentityAccount" | "findIdentityAccount" | "createIdentitySession" | "findIdentityRefreshSession" | "rotateIdentityRefresh" | "revokeIdentityRefresh" | "revokeSession" | "issueIdentityToken" | "findIdentityMailDelivery" | "consumeIdentityToken" | "replaceIdentityPassword" | "listIdentitySessions" | "revokeIdentitySession" | "revokeIdentitySessions" | "markIdentityEmailVerified" | "findIdentityAccountByUserId" | "setIdentityEmail" | "findIdentityCredentials" | "pruneExpiredIdentityState" | "consumeRateLimit">;
 }

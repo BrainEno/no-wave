@@ -1,140 +1,103 @@
-# Account mail: off until you switch it on
+# Account mail: encrypted outbox, off until enabled
 
 Status: active
 
-Password recovery and email verification are built, shipped and **switched off**. Nothing in
-this repository sends mail until an operator sets `MAIL_ENABLED` in the repository-root
-`.env.local`. The transport is finished (ADR 0015); what is missing is an account with a
-relay provider, and a deployment must never look like it can mail when it cannot.
+Related: [ADR 0014](../architecture/decisions/0014-password-recovery-and-email-verification.md), [ADR 0015](../architecture/decisions/0015-transactional-mail-over-a-generic-smtp-relay.md), [ADR 0059](../architecture/decisions/0059-identity-mail-through-a-private-outbox.md)
 
-This page is the whole procedure: what the switch does, what visitors see while it is off,
-how to turn it on once a relay exists, and how to tell from the logs which state you are in.
+Password-recovery and email-verification requests do **not** connect to SMTP. With mail enabled, the API writes the token digest and an encrypted link intent to the durable outbox in the same transaction as the token, then returns the same `202` response for known and unknown addresses. The resident notification worker or scheduled `drain:notifications` process performs SMTP delivery later. Mail is still off by default, and this repository has not authorized or observed a production relay deployment.
 
-## The switch
+This page describes the switch, privacy and key contract, required process configuration, rollout, and monitoring. Do not enable the feature until the API, Web, worker/drain, database and relay configuration agree.
 
-| | |
-|---|---|
-| Variable | `MAIL_ENABLED` |
-| Off (default) | unset, empty, or anything that is not one of `true`, `1`, `yes`, `on` |
-| On | `true`, `1`, `yes`, `on` — trimmed, case-insensitive, so a hand-edited `TRUE ` works |
-| Where | repository-root `.env.local`. Both processes read that one file: the API through `node --env-file-if-exists`, the Web server through `apps/web-rr/vite.config.ts`. A shell export wins over the file. |
-| Read | per request, by both processes. Flipping it needs a restart of the two processes, **not** a rebuild. |
-| Unknown values | mean off. A typo must not switch mail on. |
-
-Two tiers read it, and each has its own copy of the predicate: `isMailEnabled` in
-`apps/api/src/application/identity-mailer.ts` and in `packages/web-ui/src/lib/mail-feature.ts`. The
-API must not import a Web package, so the two are written against the same contract and each
-is pinned by its own test rather than sharing an import. `.env.example` is the operator's
-version of that contract.
-
-It is deliberately **not** `NEXT_PUBLIC_*`. Those are inlined at build time, and being able to
-switch mail off without rebuilding the site is the point — which is also why
-`/forgot-password`, `/reset-password` and `/verify-email` are `force-dynamic`: as static
-prerenders they baked the build's answer into the HTML, so changing the variable did nothing
-until a rebuild.
-
-**A configured relay is not consent.** `MAIL_SMTP_HOST` and `MAIL_FROM` alone do not switch
-mail on. A deployment can hold working credentials with the feature off.
-
-## While it is off
+## The switch and request behavior
 
 | | Behaviour |
 |---|---|
-| `POST /api/v1/auth/forgot-password`, `POST /api/v1/me/email-verification` | `409 MAIL_DISABLED`, `{"error":{"code":"MAIL_DISABLED","message":"Account mail is not enabled on this instance."}}` |
-| Rate limits, tokens | untouched. The guard runs before the limit is spent and before a token is issued: a reset token nobody can receive would make the account look recoverable when it is not. |
-| `POST /api/v1/auth/reset-password`, `POST /api/v1/auth/verify-email` | unaffected. A link already in somebody's hand must still redeem. |
-| Register, sign in, write, publish | unaffected. Verification is a stamp, not a gate (ADR 0014): an unverified address loses nothing. |
-| Observability | `outcome: "skipped"`, `durationMs: 0`, `code: "MAIL_DISABLED"`; log `identity_mail_skipped` — "No mail was sent because account mail is switched off." Not `identity_mail_failed`: nothing failed. |
-| Web: `/sign-in` | no 找回密码 link |
-| Web: `/forgot-password`, `/reset-password`, `/verify-email` | `未启用邮件功能` / "Mail is off" instead of a form; no address is collected for a mail that cannot be sent |
-| Web: `/account` | email address and verification state, no 发送验证邮件 action |
+| Variable | `MAIL_ENABLED` |
+| Off (default) | unset, empty, or any value other than `true`, `1`, `yes`, `on` |
+| On | `true`, `1`, `yes`, `on` — trimmed and case-insensitive |
+| Processes | API, Web and notification worker/one-shot drain must use the same value |
+| Read | from each process's environment at runtime; changing a deployment secret requires restarting/redeploying that process, not rebuilding the Web app |
+| When off | API endpoints return `409 MAIL_DISABLED` before spending a rate limit or issuing a token; Web hides the relevant forms/actions |
 
-The refusal is a 409 and not a 202 (which would claim a mail had been sent) and not a 503 (a
-switched-off feature is not an outage, "try again later" is the wrong advice, and the Web
-proxy replaces every 5xx upstream body with `SERVICE_UNAVAILABLE`, so as a 503 the reason
-never reached the browser).
+`MAIL_ENABLED` is a runtime decision, not a substitute for an SMTP relay. With it on, `POST /api/v1/auth/forgot-password` and `POST /api/v1/me/email-verification` return `202 {"data":{"ok":true}}`. An unknown address receives the same response but creates no token or outbox event. SMTP latency is entirely outside the request path. See [ADR 0059](../architecture/decisions/0059-identity-mail-through-a-private-outbox.md).
 
-## Turning it on
+**Keep the value aligned across roles.** If API is off, it creates no new events. If a worker/drain sees an already queued identity-mail event while its own value is off, it records a `skipped` outcome and acknowledges that event; it will not resume sending it when mail is turned on later. A stopped worker leaves events pending; a running worker with mail disabled consumes them as skipped. After re-enabling, a user must request a fresh link.
 
-1. **Get a relay.** Brevo's free plan is the documented default: 300 mails/day, no credit
-   card, plain SMTP submission. Any relay that speaks SMTP works — nothing here is
-   provider-specific. (Terms checked 2026-10; verify before relying on them.)
-2. **Add and verify the sender address** you will use as `MAIL_FROM` (Brevo: *Senders,
-   Domains & Dedicated IPs*). A relay refuses a sender it does not know.
-3. **Copy the SMTP credential.** For Brevo that is the SMTP master key, not the API key; the
-   user looks like `7xxxxx@smtp-brevo.com`.
-4. **Write it to the repository-root `.env.local`** — never to a tracked file:
+The switch is deliberately not `NEXT_PUBLIC_*`. The Web uses it at request time; `/forgot-password`, `/reset-password` and `/verify-email` are dynamic routes rather than build-time snapshots. See `packages/web-ui/src/lib/mail-feature.ts` and `apps/web-rr/app/lib/runtime.ts`.
 
-   ```dotenv
-   MAIL_ENABLED=true
-   MAIL_SMTP_HOST=smtp-relay.brevo.com
-   MAIL_SMTP_PORT=587
-   MAIL_SMTP_SECURITY=starttls
-   MAIL_SMTP_USER=7xxxxx@smtp-brevo.com
-   MAIL_SMTP_PASSWORD=<smtp master key>
-   MAIL_FROM=no-reply@your-domain.example
-   ```
+## Privacy and cryptographic key
 
-   `MAIL_ENABLED` alone, with no relay, does not send anything either: without
-   `MAIL_SMTP_HOST` and `MAIL_FROM` the API falls back to the log mailer of ADR 0015, which
-   records the mail and delivers nothing.
+The durable event contains exactly `purpose`, a SHA-256 digest of the token and an AES-256-GCM-encrypted link. Its event key is derived from purpose and token digest. Neither the outbox nor provider-migration journal stores a bearer token, recipient address or plaintext link. The delivery process decrypts the link only in memory after checking that the token is unconsumed, unexpired, still belongs to the account's current email address, and (for verification) the account has not already been verified. Expired, consumed, replaced or otherwise inactive links are skipped and acknowledged.
 
-   Two budgets are optional. `MAIL_SMTP_TIMEOUT_MS` bounds one SMTP exchange (the
-   transport's own default applies when it is unset; the value is capped at 60000), and
-   `MAIL_SMTP_DELIVERY_DEADLINE_MS` bounds one whole delivery, retries included (capped
-   at 10000). `MAIL_FROM_NAME` adds a display name to the sender. `AUTH_IDENTITY_BASE_URL`
-   is the public origin the recovery and verification links are built from, and
-   `AUTH_IDENTITY_MAIL_LOG_LINK=1` makes the log mailer write the link into the log line
-   — a local-development convenience, because a log anybody can read is a password reset
-   waiting to happen.
+Configure the same identity-mail key on API and worker/drain:
 
-5. **Restart both processes.** No rebuild.
-6. **Verify.** `/forgot-password` shows the form; send one recovery mail to an address you
-   control; the API logs `identity_mail` then `identity_mail_delivered`; `/account` offers
-   发送验证邮件.
+- **Recommended:** `AUTH_IDENTITY_MAIL_ENCRYPTION_KEY`, a dedicated secret of at least 32 bytes.
+- **Compatibility fallback:** if it is unset, the application derives a domain-separated AES key from `AUTH_JWT_SECRET`. In that case API and delivery processes must share the same JWT secret. Prefer the dedicated key so JWT rotation does not strand queued events.
 
-## Keeping the two readers in step
+Do not put either key in logs, the database, migration journal or client configuration. **Do not rotate the selected key while identity-mail events are pending.** Stop new requests or drain the queue, verify there is no pending identity mail, then rotate all roles together. An event that cannot be authenticated fails delivery, is retried under the outbox policy, and can eventually be dead-lettered; key material or plaintext links must never be added to a diagnostic to recover it.
 
-Both processes read the same file, so one value normally covers both. If they are edited out
-of step:
+`AUTH_IDENTITY_BASE_URL` is the public origin used by the API to build links before encrypting them. Set the scheme and host without a trailing slash. `AUTH_IDENTITY_MAIL_LOG_LINK` is removed; no configuration can opt into logging a recovery or verification link. Logs intentionally omit the recipient, ciphertext, plaintext link, bearer token and raw SMTP exception text.
 
-- **Web on, API off:** the page offers the form, the API answers 409, and the form says
-  `这个站点没有启用邮件功能，无法发送找回密码的链接。` in the visitor's language instead of
-  echoing the API's English message.
-- **API on, Web off:** the endpoints send mail, but no page links to them.
+## Configure delivery roles
 
-Keep them equal.
+Use the same persistence provider/database and `MAIL_ENABLED=true` on API, Web and the notification worker or scheduled drain. Configure SMTP on every process that can deliver (resident worker and any one-shot drain):
 
-## Turning it back off
+```dotenv
+MAIL_ENABLED=true
+AUTH_IDENTITY_BASE_URL=https://your-public-site.example
+AUTH_IDENTITY_MAIL_ENCRYPTION_KEY=<dedicated-secret-of-at-least-32-bytes>
 
-Set `MAIL_ENABLED=false` (or delete the line) and restart both processes. Credentials may
-stay in the file: they are simply not used. No code change, no rebuild, no migration.
+MAIL_SMTP_HOST=smtp-relay.example
+MAIL_SMTP_PORT=587
+MAIL_SMTP_SECURITY=starttls
+MAIL_SMTP_USER=<relay-user>
+MAIL_SMTP_PASSWORD=<relay-password>
+MAIL_FROM=no-reply@your-domain.example
+MAIL_FROM_NAME=No Wave
+```
 
-## Reading the logs
+`MAIL_SMTP_HOST` and `MAIL_FROM` are required for an SMTP relay; `MAIL_SMTP_TIMEOUT_MS` optionally bounds an SMTP exchange (capped at 60 seconds), while `MAIL_SMTP_DELIVERY_DEADLINE_MS` bounds the whole SMTP attempt including its one retry (default 2 seconds, capped at 10 seconds). The other relay settings are described in the [configuration inventory](configuration-inventory.md) and [.env.example](../../.env.example). `starttls` is the secure default; `implicit` is available for implicit TLS, and exact `none` is intended only for a local test relay. Never use a production relay without TLS. Verify the sender with the provider and publish the provider's SPF/DKIM/DMARC instructions before a real send.
 
-| You see | State |
-|---|---|
-| `identity_mail_skipped` with `code: MAIL_DISABLED` | off — somebody asked for mail this instance cannot send |
-| `identity_mail` followed by `identity_mail_delivered` | on, relay accepted it |
-| `identity_mail_failed` with an SMTP error code | on, but the relay refused or was unreachable |
-| `identity_mail` with no `delivered` and no `failed` | on, but no relay configured: the log mailer of ADR 0015 ran |
+A missing relay must not masquerade as successful delivery: when `MAIL_ENABLED=true` but either `MAIL_SMTP_HOST` or `MAIL_FROM` is missing, `resolveIdentityMailer` reports `MAIL_RELAY_NOT_CONFIGURED`. The outbox event is retried and eventually dead-lettered under its finite policy; it is never acknowledged as delivered, and the worker emits the normal failure observation/alert signal. `createLogMailer` is available only when explicitly injected for tests or local diagnostics, not as the production resolver fallback. Before enabling account mail, verify both SMTP settings are present on every delivery process.
 
-With `API_METRICS_ENABLED=true`, `api_identity_mail_deliveries_total{purpose,outcome}` counts
-the same three outcomes — `sent`, `failed`, `skipped` — and
-`api_identity_mail_delivery_duration_ms` times one attempt including its retry. See
-[API observability](api-observability.md).
+The API does not need SMTP credentials to answer the HTTP request. The Web needs `MAIL_ENABLED` for its UI. The worker/drain needs the database, `MAIL_ENABLED`, the shared encryption key (or fallback JWT secret), and SMTP configuration. `AUTH_IDENTITY_BASE_URL` is used when the API creates a link; the worker delivers the encrypted link already in the event.
 
-## Related
+## Start and verify
 
-- [ADR 0014 — password recovery and email verification](../architecture/decisions/0014-password-recovery-and-email-verification.md): why verification is a stamp and recovery is the only feature that genuinely needs a relay.
-- [ADR 0015 — transactional mail over a generic SMTP relay](../architecture/decisions/0015-transactional-mail-over-a-generic-smtp-relay.md): the transport, the retry budget and the log-mailer default.
-- `.env.example`: the mail block, commented and off by default.
-- [`apps/api/README.md`](../../apps/api/README.md): the API's view of the switch.
-- [Neon deployment and operations](neon-deployment.md): where the mail variables go in a hosted environment.
+1. Apply the supported SQLite and PostgreSQL migrations using the approved migration procedure. Do not start old writers/workers against an incompatible schema; see the release cautions in [notification-worker operations](notification-worker.md).
+2. Provision the shared encryption key and SMTP credentials using the platform's secret store. Confirm no values enter `.env.example`, Git, container image layers or browser bundles.
+3. Set the same database, `MAIL_ENABLED`, and encryption key on API and worker/drain. Ensure `MAIL_SMTP_HOST`, `MAIL_FROM` and other relay settings are present on each delivery process. Keep Web's switch aligned.
+4. Start/restart the API, Web, and either the supervised resident worker or the external scheduler for `pnpm --filter @no-wave/api drain:notifications`. The worker and drain use the same dispatcher and are safe against concurrent claims, but SMTP delivery remains at-least-once: a crash after relay acceptance and before database acknowledgement can cause a duplicate message.
+5. Verify with a controlled address. Confirm that the request returns `202` before the slow SMTP test relay acknowledges; inspect the event's purpose/digest/ciphertext only in restricted test tooling, and confirm no bearer token or plaintext link appears in the database/journal/logs. Then verify the real controlled inbox and the worker's success observation. Do not use a production account for test links.
+6. Check worker health/readiness, its `/metrics` scrape, pending/dead-letter gauges and `identity_mail_delivered` / `identity_mail_failed` logs. A `sent` observation means the configured SMTP client returned; it is not proof that a provider placed the message in an inbox. Missing relay configuration must appear as a failure and remain retryable, never as `sent`.
 
-## Still open
+The API `/ready` endpoint is not proof of end-to-end mail delivery. A stopped worker leaves requests responsive and events durable, but delivery pauses. Configure a supervisor or external scheduler and monitor its process health, freshness, pending backlog and dead letters.
 
-- No relay account exists yet, so **no real delivery has been observed** — the same gate
-  ADR 0015 records. Creating one is a deployment step, not a code step.
-- The React Router prototype has no site chrome, so it has no navigation entry point to
-  `/account`.
+## SMTP retry and delivery semantics
+
+The SMTP client has its own bounded attempt deadline (`MAIL_SMTP_DELIVERY_DEADLINE_MS`, default 2000 ms, capped at 10000 ms) and retries once only for failures known to occur before the relay could accept the message (for example, a refused connection). Failures after SMTP has begun can have an ambiguous outcome and are not retried inside that SMTP call. The outbox then applies its durable exponential retry budget (`OUTBOX_RETRY_DELAY_SECONDS`, `OUTBOX_MAX_RETRY_DELAY_SECONDS`, `OUTBOX_MAX_ATTEMPTS`). When the budget is exhausted, the event is dead-lettered; there is no automatic replay or public retry endpoint. Repair the underlying cause and explicitly approve an operational redrive, or ask the user to request a new link.
+
+## Monitoring and log privacy
+
+Actual identity-mail delivery runs in the worker/drain process. Enable its private metrics endpoint with `OUTBOX_METRICS_PORT` and scrape each process separately; it exposes `api_identity_mail_deliveries_total{purpose,outcome}` and `api_identity_mail_delivery_duration_ms` alongside outbox pending/dead-letter/health metrics. The API exporter only observes request-side outcomes such as `MAIL_DISABLED`; use the worker's exporter for SMTP success/failure. Metrics are in-memory and reset on process restart.
+
+Worker log events include `identity_mail_delivered`, `identity_mail_skipped` and `identity_mail_failed`. They include only bounded operational fields such as event ID, purpose, duration, error code and error name; they do not include addresses, tokens, links, payloads or exception text. Restrict `/metrics` to a private monitoring network; it has no authentication.
+
+Use the repository's [finite read-only operational monitor](operational-monitor.md) with a `notification-worker` target. The `mail_delivery_failures` rule evaluates failed-counter increments over a full five-minute window; combine it with `notification_backlog`, `notification_dead_letters`, worker readiness and telemetry freshness rules. A quiet `sent` counter does not prove a failure on a quiet site, and a successful SMTP acknowledgement does not prove inbox delivery. See [API observability](api-observability.md) and [worker operations](notification-worker.md).
+
+## Turning mail off
+
+Set `MAIL_ENABLED=false` (or unset it) in API, Web and worker/drain and restart those processes. This stops new requests and hides the Web entry points. **Any already queued identity-mail event processed by the worker while disabled will be skipped and acknowledged**, not held for later delivery; senders must request fresh links after mail is enabled again. If preserving pending events is required for a temporary pause, stop the worker/drain before it can claim them, then restart it with mail enabled when ready.
+
+## Related configuration
+
+- `.env.example` and the [configuration inventory](configuration-inventory.md)
+- [ADR 0059 — encrypted identity-mail outbox](../architecture/decisions/0059-identity-mail-through-a-private-outbox.md)
+- [ADR 0014 — recovery and verification semantics](../architecture/decisions/0014-password-recovery-and-email-verification.md)
+- [ADR 0015 — SMTP transport](../architecture/decisions/0015-transactional-mail-over-a-generic-smtp-relay.md)
+- [Notification worker and one-shot drain](notification-worker.md)
+- [Operational monitor](operational-monitor.md)
+
+## Deployment boundary
+
+No production relay account, DNS/domain policy, external monitor or deployed worker has been created or tested by this repository change. Verify provider terms, sender approval and production deployment configuration independently. Do not mark real-world delivery as complete from unit tests or a loopback relay test alone.

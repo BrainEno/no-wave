@@ -49,9 +49,13 @@ for (const provider of integrityProviders) {
     const observability = createHttpObservability({ logger() {} });
     const store = { ...f.store, health: () => databaseUnavailable ? false : f.store.health(),
       listPublishedArticles: (input: Parameters<typeof f.store.listPublishedArticles>[0]) => { if (productFailure) throw new Error("private-monitor-database-detail-canary"); return f.store.listPublishedArticles(input); } };
-    const env = { AUTH_JWT_SECRET: "isolated-monitor-drill-issuer-not-production-material", AUTH_JWT_ISSUER: "monitor-drill", AUTH_JWT_AUDIENCE: "monitor-drill",
+    const mailEncryptionKey = "isolated-monitor-mail-encryption-key-material-over-32-bytes";
+    const mailEnv = { MAIL_ENABLED: "true", MAIL_SMTP_HOST: "127.0.0.1", MAIL_SMTP_PORT: String(closedSmtpPort),
+      MAIL_SMTP_SECURITY: "none", MAIL_FROM: "monitor@example.test", MAIL_SMTP_DELIVERY_DEADLINE_MS: "500" };
+    const env = { AUTH_JWT_SECRET: "isolated-monitor-drill-issuer-not-production-material", AUTH_IDENTITY_MAIL_ENCRYPTION_KEY: mailEncryptionKey,
+      AUTH_JWT_ISSUER: "monitor-drill", AUTH_JWT_AUDIENCE: "monitor-drill",
       API_METRICS_ENABLED: "true", API_READINESS_CACHE_MS: "0", API_READINESS_TIMEOUT_MS: "500", API_OUTBOX_MAX_PENDING_AGE_MS: "1000",
-      MAIL_ENABLED: "true", MAIL_SMTP_HOST: "127.0.0.1", MAIL_SMTP_PORT: String(closedSmtpPort), MAIL_SMTP_SECURITY: "none", MAIL_FROM: "monitor@example.test", MAIL_SMTP_DELIVERY_DEADLINE_MS: "500" };
+      ...mailEnv };
     const api = createApiServer({ env, store, observability, logger() {} }); api.listen(0, "0.0.0.0"); await once(api, "listening");
     t.after(async () => { api.closeAllConnections(); await new Promise<void>(resolve => api.close(() => resolve())); });
     const address = api.address(); assert.ok(address && typeof address !== "string"); const origin = `http://127.0.0.1:${address.port}`;
@@ -61,7 +65,9 @@ for (const provider of integrityProviders) {
       databaseEnvironment = { DATABASE_PROVIDER: "postgres", DATABASE_URL: url.href };
     }
     const worker = spawn(process.execPath, [fileURLToPath(new URL("../service.ts", import.meta.url))], {
-      env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_NO_WARNINGS: "1", ...databaseEnvironment, SERVICE_ROLE: "notification-worker", OUTBOX_HEALTH_PORT: "0",
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_NO_WARNINGS: "1", ...databaseEnvironment,
+        AUTH_IDENTITY_MAIL_ENCRYPTION_KEY: mailEncryptionKey, ...mailEnv,
+        SERVICE_ROLE: "notification-worker", OUTBOX_HEALTH_PORT: "0",
         OUTBOX_METRICS_PORT: String(metricsPort), OUTBOX_METRICS_REFRESH_INTERVAL_MS: "1000", OUTBOX_POLL_INTERVAL_MS: "100", SHUTDOWN_GRACE_MS: "1000", SHUTDOWN_CLEANUP_MS: "300" },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -97,8 +103,10 @@ for (const provider of integrityProviders) {
     productFailure = true; assert.equal((await fetch(origin + "/api/v1/articles?locale=en")).status, 500); productFailure = false;
     await delay(1100);
     const second = await tick(); const apiRules = second.targets.find(target => target.id === "api-one").rules;
+    const workerRules = second.targets.find(target => target.id === "worker-one").rules;
     assert.equal(apiRules.find(rule => rule.id === "http_5xx").phase, "firing");
-    assert.equal(apiRules.find(rule => rule.id === "mail_delivery_failures").phase, "firing");
+    assert.equal(workerRules.find(rule => rule.id === "mail_delivery_failures").phase, "firing",
+      "SMTP failures are exported and alerted by the background delivery process");
     assert.equal(second.events[0].id, first.events[0].id, "a later check must redeliver the same unacknowledged receipt");
     assert.equal((await command(["ack", ...options, "--through", second.events.at(-1).id])).code, 0);
     await f.query("UPDATE outbox_events SET dead_lettered_at = NULL, delivered_at = ?", [new Date().toISOString()]);

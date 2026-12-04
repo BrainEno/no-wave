@@ -189,8 +189,7 @@ function targetState(value: unknown, config: MonitorConfig, index: number, maxim
   if ((row.instance === null) !== (lastSampleAt === null)) invalid();
   const historyLimit = Math.ceil(config.policy.windowMs / config.policy.minIntervalMs) + 2;
   if (!Array.isArray(row.history) || row.history.length > historyLimit) invalid();
-  if ((target.role !== "api" && row.history.length !== 0) || (row.history.length > 0 && lastSampleAt === null))
-    invalid();
+  if (row.history.length > 0 && lastSampleAt === null) invalid();
   let previous: MonitorCounterPoint | null = null;
   const history: MonitorCounterPoint[] = row.history.map((value) => {
     const point = monitorFields(value, ["at", "counters"], "state_invalid");
@@ -216,15 +215,37 @@ function targetState(value: unknown, config: MonitorConfig, index: number, maxim
   });
   if (history.length > 0 && history.at(-1)!.at !== lastSampleAt) invalid();
   const expectedRules = monitorRulesFor(target.role);
-  if (!Array.isArray(row.rules) || row.rules.length !== expectedRules.length) invalid();
-  const rules = row.rules.map((value, i) => ruleState(value, expectedRules[i]!, maximum));
+  let ruleValues: unknown = row.rules;
+  let lastObservationValue: unknown = row.lastObservation;
+  // Older v1 journals did not monitor mail on the worker. Add the new rule as
+  // inactive/unknown without treating old worker samples as SMTP observations.
+  const legacyWorkerRules = target.role === "notification-worker" &&
+    expectedRules.at(-1) === "mail_delivery_failures" && Array.isArray(row.rules) &&
+    row.rules.length === expectedRules.length - 1;
+  if (legacyWorkerRules) {
+    ruleValues = [...(row.rules as unknown[]), {
+      id: "mail_delivery_failures", phase: "inactive", pendingSince: null,
+      firingSince: null, recoverySince: null, lastEventAt: null,
+    }];
+    if (row.lastObservation !== null && row.lastObservation !== undefined) {
+      const observation = monitorFields(row.lastObservation, ["observedAt", "source", "rules"], "state_invalid");
+      if (!Array.isArray(observation.rules) || observation.rules.length !== expectedRules.length - 1) invalid();
+      const source = observation.source === "ok" ? "counter_warmup" : "source_unavailable";
+      lastObservationValue = {
+        ...observation,
+        rules: [...observation.rules, { id: "mail_delivery_failures", condition: "unknown", reason: source, value: null }],
+      };
+    }
+  }
+  if (!Array.isArray(ruleValues) || ruleValues.length !== expectedRules.length) invalid();
+  const rules = ruleValues.map((value, i) => ruleState(value, expectedRules[i]!, maximum));
   return {
     id: target.id,
     instance: row.instance as string | null,
     lastSampleAt,
     history,
     rules,
-    lastObservation: lastObservation(row.lastObservation, expectedRules, lastSampleAt, maximum, config),
+    lastObservation: lastObservation(lastObservationValue, expectedRules, lastSampleAt, maximum, config),
   };
 }
 

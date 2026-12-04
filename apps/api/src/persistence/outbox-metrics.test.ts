@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { randomUUID } from "node:crypto";
 import { createOutboxMetrics } from "./outbox-metrics.ts";
 
 test("outbox metrics count dispatch outcomes and export cumulative batch latency buckets", () => {
@@ -17,6 +18,20 @@ test("outbox metrics count dispatch outcomes and export cumulative batch latency
   assert.match(exposition, /api_outbox_batch_duration_ms_bucket\{le="5"\} 1/);
   assert.match(exposition, /api_outbox_batch_duration_ms_bucket\{le="25"\} 2/);
   assert.match(exposition, /api_outbox_batch_duration_ms_count 2/);
+});
+
+test("worker mail metrics retain asynchronous failure, success and skip outcomes without PII", () => {
+  const metrics = createOutboxMetrics();
+  const eventId = randomUUID();
+  metrics.recordIdentityMailDelivery({ eventId, purpose: "password_reset", outcome: "failed", durationMs: 240, code: "ECONNREFUSED", errorName: "Error" });
+  metrics.recordIdentityMailDelivery({ purpose: "password_reset", outcome: "sent", durationMs: 5 });
+  metrics.recordIdentityMailDelivery({ purpose: "email_verification", outcome: "skipped", durationMs: 0, code: "MAIL_DISABLED" });
+  const exposition = metrics.render();
+  assert.ok(exposition.includes('api_identity_mail_deliveries_total{purpose="password_reset",outcome="failed"} 1'));
+  assert.ok(exposition.includes('api_identity_mail_deliveries_total{purpose="password_reset",outcome="sent"} 1'));
+  assert.ok(exposition.includes('api_identity_mail_delivery_duration_ms_count{purpose="password_reset",outcome="failed"} 1'));
+  assert.equal(exposition.includes(eventId), false);
+  assert.doesNotMatch(exposition, /owner@example|bearer-token|ECONNREFUSED/);
 });
 
 test("outbox metrics expose backlog depth and age and preserve last successful sample on failures", () => {

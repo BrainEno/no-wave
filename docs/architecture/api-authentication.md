@@ -109,10 +109,16 @@ is the contract.
   session machinery: these actions carry no token, and the one cookie rule they
   have is that a **successful** reset clears the cookies, because every session of
   the account has just been revoked.
-- Outbound mail goes through the `IdentityMailer` port. The shipped implementation is a structured
-  log line, and it does not write the link unless `AUTH_IDENTITY_MAIL_LOG_LINK=1`. No provider
-  adapter exists, by ADR 0012, so **recovery is not production-usable until one is added**;
-  configure `AUTH_IDENTITY_BASE_URL` for the public origin the links point at.
+- Outbound mail goes through the `IdentityMailer` port after the request transaction commits an
+  encrypted outbox intent with the token. API requests do not wait for SMTP; the resident
+  notification worker and one-shot drain share delivery logic for both SQLite and PostgreSQL.
+  The event stores only purpose, token digest and authenticated ciphertext, never the recipient,
+  bearer token or plaintext link. Configure `AUTH_IDENTITY_BASE_URL` and the same
+  `AUTH_IDENTITY_MAIL_ENCRYPTION_KEY` on API/worker/drain (or the same `AUTH_JWT_SECRET` fallback),
+  then SMTP settings on delivery processes. `AUTH_IDENTITY_MAIL_LOG_LINK` was removed; links are
+  never logged. See [ADR 0059](decisions/0059-identity-mail-through-a-private-outbox.md) and the
+  [account-mail runbook](../operations/mail-setup.md). The production relay and deployed worker
+  remain operator verification, not an assumed consequence of this code.
 - Throttling reuses the keyed-digest limiter: 20 per socket peer and 5 per email per hour for
   recovery requests, 20 per peer and 5 per token per 15 minutes for resets, 30 per peer per 15
   minutes for verification redemptions, 5 per account per hour for re-sending a verification,
