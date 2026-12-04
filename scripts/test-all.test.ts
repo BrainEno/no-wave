@@ -60,6 +60,28 @@ test("the suite uses the package inventories without loading local env files or 
   }
 });
 
+test("the launcher does not let a local env file into the destructive suite", () => {
+  // The API's own script goes through the launcher; the suite must see the
+  // same command, without the env files the launcher would have loaded.
+  assert.deepEqual(
+    testArguments(
+      "node ../../scripts/run.ts --nw-env-file ../../.env --nw-env-file ../../.env.local ../../scripts/test.ts api-integration",
+    ),
+    testArguments("node ../../scripts/test.ts api-integration"),
+  );
+  assert.deepEqual(
+    testArguments(
+      "node scripts/run.ts --nw-env-file ../../.env --test one.test.ts",
+    ),
+    ["--test", "one.test.ts"],
+  );
+  assert.throws(
+    () =>
+      testArguments("node scripts/run.ts --nw-env-file ../../.env one.test.ts"),
+    /Unsupported/,
+  );
+});
+
 test("only the exact reviewed font-preparation prefix maps to the same closed root inventory", () => {
   assert.deepEqual(
     testArguments("pnpm fonts:prepare && node scripts/test.ts root"),

@@ -8,6 +8,13 @@ Status: active
 
 > **后续（同一分支，2026-12-04）。** 本报告提出的三个 P1 已在同一分支内实施：`§D.2.1` 的无 body 判定、`§A` 的 `DELETE` 契约漂移，以及 ADR 0026 的审核链（默认关闭、无 UI；ADR 0026 仍标为 `Partial`，`§9` 的 owner / 法律 / 隐私 / 运维门禁仍然开放）。正文保持审计当时的只读观察，不随后续实施改写；实施细节见同一 PR 的各个 commit 与 `docs/operations/moderation-review.md`。
 
+> **Bun 迁移的后续（同一分支，2026-12-04）。** 用户随后指示开始迁移到 Bun，于是按 [ADR 0060](../architecture/decisions/0060-runtime-neutral-launcher-and-staged-bun-migration.md) 分阶段实施。实施过程中**实测推翻了本报告的两条结论**，正文因此保持原样，修正记录在此：
+>
+> 1. **`§F.5`「Bun 安装依赖：可行，但 `patchedDependencies` 语义缺失」与 `§F.4` 的对应行不成立。** Bun 1.4.5 在仓库带着 `pnpm-lock.yaml` 时会迁移该锁文件，三个 pnpm patch（`playwright`、`prettier`、`vite`）**全部被应用**，补丁后的 `prettier` 可运行、`vite` 可构建。真正的限制是另一件事：Bun **不能独立解析**这个仓库的依赖——没有 `pnpm-lock.yaml` 时，pnpm 的 `overrides: picomatch: workspace:@no-wave/glob-match@*` 会让 `bun install` 失败。因此结论改为：**pnpm 保留锁文件发布权**，Bun 消费它。
+> 2. **`§F.2.1`/`§F.2.3`「Bun 跑测试不可行」不成立。** 报告当时用的是 `bun --test`（错误的形式），正确的形式是 `bun test`。在 Bun 1.4.5 上，`packages/web-http` 的 **564/564** 与 Node 完全一致，`apps/api` 的 `api-unit` 组为 **899/899**。Bun 与 Node 的**默认值**不同（进程隔离模型、5 秒默认超时），试点用 `--isolate` 与提高超时来对齐，**没有削弱任何断言**。
+>
+> 另有一条实测发现值得记下：**Node 会校验命令行中任何位置的 `--env-file`**（包括脚本路径之后），因此启动器自身的选项不能叫 `--env-file`，否则缺失文件会在启动器有机会跳过它之前就让 Node 以退出码 9 结束。启动器因此使用 `--nw-env-file`。
+
 ---
 
 ## A. Executive Summary

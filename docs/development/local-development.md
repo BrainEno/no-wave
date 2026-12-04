@@ -88,7 +88,9 @@ configuration differently. The contract is:
    dev-server start, through `apps/web-rr/vite.config.ts`.
 4. Defaults live in code (`apps/api` and `scripts/lib/local-dev-config.ts`).
 
-Shell exports win over env files. For repeated Node `--env-file-if-exists` flags, the later file wins, so package commands list `.env` before `.env.local`; `process.loadEnvFile` preserves existing environment values. The orchestrator loads `.env.local` once before spawning every dev role.
+Shell exports win over env files. Standalone API/worker/drain package commands read their env files through the workspace launcher (`scripts/run.ts`), which loads only the files that exist and hands them to the runtime in order, so the later file wins; package commands therefore list `.env` before `.env.local`. `process.loadEnvFile` preserves existing environment values. The orchestrator loads `.env.local` once before spawning every dev role.
+
+The launcher exists because the two runtimes disagree about env files: Bun accepts `--env-file-if-exists` and ignores it silently, while Node's plain `--env-file` refuses a file that is not there. The launcher's own option is `--nw-env-file`, a name no runtime claims, so the launcher decides which files exist before the runtime sees them (ADR 0060).
 
 ### 2.2 Only the database runs in a container
 
@@ -187,6 +189,23 @@ or deleting `apps/api/data/` (SQLite) is the documented reset.
 | `pnpm check:local --api-only` | Skip every Web layer, including the Web auth proxy (useful in CI or against a container). |
 | `pnpm check:local --read-only` | Skip the write probes. |
 | `pnpm check:local --api-url <url> --web-url <url>` | Probe another origin. |
+
+### 3.1 The Bun pilot
+
+The repository is migrating to Bun in stages ([ADR 0060](../architecture/decisions/0060-runtime-neutral-launcher-and-staged-bun-migration.md)). Node stays the gate: `pnpm test` is unchanged. The Bun pilot is an *observation*, not a replacement.
+
+| Command | Effect |
+| --- | --- |
+| `pnpm test:bun` | Run the `packages/web-http` suite with Bun's test runner (54 files, 564 cases). |
+| `bun scripts/test-bun.ts web-http` | The same run, started by Bun directly. |
+| `bun scripts/test-bun.ts api-unit` | The API unit group under Bun (121 files, 899 cases). |
+
+Two rules govern the pilot:
+
+1. **The assertions are not touched.** Bun's runner runs every file in one process, while Node's `--test` gives each file its own process; the pilot uses `--isolate` to restore Node's isolation. Bun also times a test out after 5 seconds where Node has no default timeout, so the pilot raises it to 120 seconds. Both are runner settings in `scripts/lib/bun-test.ts`, not changes to a test.
+2. **The file list is the Node file list.** The pilot uses the same discovery, so Bun cannot widen or narrow what runs.
+
+Bun is not yet the package manager: `bun install` can consume the pnpm lockfile (and applies the three repository patches), but it cannot resolve this repository's dependencies on its own, so pnpm keeps publishing the lockfile and CI still installs with pnpm.
 
 Environment knobs: `HOST`, `PORT`, `WEB_HOST`, `WEB_PORT`, `DATABASE_PROVIDER`,
 `DATABASE_URL`, `DATABASE_PATH`, `DATABASE_AUTO_MIGRATE`, `AUTH_JWT_*`,

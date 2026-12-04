@@ -274,6 +274,33 @@ jobs:
       - name: Build and behavior-test the Web application
         run: pnpm test:web
 
+  # The Bun pilot (ADR 0060). It runs the same `packages/web-http` test files
+  # with Bun's runner, so the migration is observed on every push instead of
+  # being a claim in a document. It is deliberately *not* part of
+  # `required-checks`: the Node suite is the gate, and a Bun upgrade must not
+  # be able to block a merge. The job fails loudly if the two runners ever
+  # disagree about the file list.
+  bun-pilot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: "10.20.0"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: pnpm
+      # pnpm still installs: pnpm keeps publishing the lockfile, because Bun
+      # does not apply the repository's three patches on its own. Bun is only
+      # the runtime here.
+      - run: pnpm install --frozen-lockfile
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      - name: Run the packages/web-http suite with Bun's test runner
+        run: pnpm test:bun
+
   # Phase 6, item 1: the whole stack has to come up on plain Node.js with only
   # the variables documented in `.env.example`. `pnpm stack:check` builds the
   # React Router app, migrates the database, starts the API and the Web server

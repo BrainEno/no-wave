@@ -1,0 +1,130 @@
+# ADR 0060: 运行时无关的启动器与分阶段的 Bun 迁移
+
+- Status: Accepted
+- Implementation: Partial — 启动器、API 脚本改造、Bun 工具链验证与 `packages/web-http` 的 Bun test runner 试点已完成；API runtime 双运行时并行观测尚未完成
+- Date: 2026-12-04
+- 关联：[ADR 0010](0010-sqlite-first-and-online-provider-cutover.md)、[ADR 0029](0029-one-deployment-path.md)、[ADR 0017](0017-nextjs-retired-one-web-application.md)
+
+## 背景
+
+审计（`docs/audit/full-audit-and-bun-migration-2026-12.md`）确认了 Bun 与 Node 在
+env 文件上的两处相反行为：
+
+1. Bun 接受 `--env-file-if-exists` 并**静默忽略**它——不加载、不报错、继续运行。
+   本仓库 API 的 9 个脚本此前都用这个旗标，因此每一次 Bun 运行都在没有本地配置的
+   情况下启动。这是最危险的一类缺陷：它不产生任何错误输出。
+2. Node 的普通 `--env-file` 拒绝不存在的文件并以退出码 9 结束，而 Bun 的会容忍。
+
+本仓库的 API 脚本此前写成：
+
+```
+node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/server.ts
+```
+
+这段命令在 Node 下工作，在 Bun 下静默失效。
+
+进一步的实测发现一个更隐蔽的约束：**Node 会校验命令行中任何位置的 `--env-file`**，
+包括脚本路径之后的位置。因此启动器本身不能使用 `--env-file` 这个拼写——否则在
+启动器有机会判断"文件是否存在"之前，Node 就已经因为缺失文件退出了。启动器必须使用
+一个没有任何运行时认领的名字。
+
+## 决定
+
+1. **引入仓库级启动器 `scripts/run.ts`。** 它的语法只有一条：每个前置选项都属于
+   启动器，第一个非选项 token 之后的全部内容属于被运行的脚本。env 文件由
+   `--nw-env-file`（或 `--nw-env-file=路径`）命名；其余前置旗标（如 `--watch`）
+   属于运行时。
+
+2. **启动器自己决定哪些 env 文件存在。** 它检查文件是否存在，只把存在的文件交给
+   运行时，并保持它们的顺序。因此：缺失的文件不是错误（CI 与容器构建的常态），
+   shell 环境仍然胜过文件，后面的文件仍然胜过前面的文件。
+
+3. **用 `process.execPath` 启动目标脚本。** 于是 `node scripts/run.ts …` 跑 Node，
+   `bun scripts/run.ts …` 跑 Bun。启动器不解释运行时差异，只负责 env 文件。
+
+4. **启动器的旗标名是 `--nw-env-file`，不是 `--env-file`。** 因为 Node 会在命令行
+   任何位置校验 `--env-file`，使用该拼写会让启动器在缺失文件时以退出码 9 结束，
+   恰好破坏它要保证的语义。
+
+5. **API 的 9 个包脚本改走启动器。** `start`、`dev`、`migrate`、`db:transfer`、
+   `worker:notifications`、`jobs:notion`、`drain:notifications`、`maintenance`、
+   `test:integration` 现在都以 `node ../../scripts/run.ts --nw-env-file …` 开头。
+
+6. **语法只有一份。** `scripts/lib/run-launcher.ts` 持有纯解析逻辑，读取包脚本的
+   工具（破坏性本地套件 `scripts/test-all.ts` 与测试库存 `scripts/lib/test-inventory.test.ts`）
+   解析的正是启动器解析的东西。破坏性套件丢弃 env 文件，因此开发者的
+   `.env.local` 仍然不可能把该套件指向真实数据库。
+
+7. **Node 回归验证保留，Bun 是并行观察对象。** 现有 Node 测试、门禁与 CI 不因本
+   ADR 改变；Bun 迁移按阶段推进，每个阶段都必须先在 Node 下保持全绿。
+
+8. **迁移分阶段、可回退。**
+
+   - **T1 工具链**：验证 `bun install` 与三个 pnpm patch（`playwright`、`prettier`、
+     `vite`）的兼容性。**pnpm 保留锁文件的发布权**——不是因为 Bun 不能安装，
+     而是因为 Bun 目前只能**从 pnpm 锁文件迁移**得到一个正确的依赖树，
+     自己独立解析时无法复现 `picomatch` 的 override。
+   - **T2 脚本**：本 ADR 已完成的部分——启动器与 API 脚本改造。
+   - **T3 test runner**：第一个试点是 `packages/web-http`（54 个文件、564 个用例）。
+     **不得**为了通过而削弱断言；断言的语义必须与 Node 下完全一致。
+   - **T4 API runtime**：`apps/api` 双运行时并行运行并比对日志、延迟与错误率。
+
+   每个阶段都必须可以在上一阶段失败时单独回退，不与其他阶段耦合。
+
+## 后果与运维边界
+
+- **Bun 能安装，但不能独立解析这个仓库的依赖。** 实测（Bun 1.4.5）：
+
+  - 仓库带着 `pnpm-lock.yaml` 时，`bun install` 会**迁移**该锁文件，三个 patch
+    （`playwright`、`prettier`、`vite`）全部被应用，`picomatch` 也被正确替换为
+    `@no-wave/glob-match`；补丁后的 `prettier` 与 `playwright` 都能正常加载，
+    补丁后的 `vite` 构建成功。
+  - 仓库**不带** `pnpm-lock.yaml` 时，`bun install` 失败：pnpm 的
+    `overrides: picomatch: workspace:@no-wave/glob-match@*` 写法无法被 Bun 解析，
+    Bun 把它当作名为 `picomatch` 的 workspace 依赖并报
+    `Workspace dependency "picomatch" not found`。
+
+  因此 T1 的结论是：**pnpm 继续发布锁文件**，Bun 可以消费它但不能取代它。
+  CI 的 Bun 试点因此仍然用 `pnpm install --frozen-lockfile` 安装依赖，Bun 只当运行时。
+  审计报告中「Bun 不支持 `patchedDependencies`」的结论**已被实测推翻**：补丁是被
+  应用的，只是依赖解析的来源是 pnpm 锁文件。
+
+- **Bun 的 test runner 与 Node 的默认值不同，两处都由工具修正，不动断言。**
+  Bun 默认把**所有文件跑在同一个进程**里，而 Node 的 `--test` 给每个文件一个独立
+  进程；文件之间泄漏的全局状态因此只在 Bun 下可见。试点用 `--isolate` 恢复 Node
+  的隔离。Bun 的单测超时是 5 秒，Node 没有默认超时；试点把超时提到 120 秒，
+  因为仓库里有超过 5 秒的慢路径。两者都在 `scripts/lib/bun-test.ts` 里，
+  **断言一个字都没有改**。
+
+- **启动器改变的是旗标拼写，不是语义。** `.env` 与 `.env.local` 的优先级顺序、
+  shell 优先、缺失文件不报错这三条契约在 Node 与 Bun 下现在逐条一致，并由
+  `scripts/run-launcher.integration.test.ts` 在两个真实运行时上验证（Node 恒定
+  运行；Bun 未安装时该部分跳过，而不是让整份测试变绿）。
+
+- **本地开发文档随之更新。** `.env.example` 与 `docs/development/local-development.md`
+  不再描述 `--env-file-if-exists`，改为描述启动器。
+
+- **本 ADR 不改变部署路径。** 仓库仍然不携带平台清单（ADR 0029），容器镜像与
+  健康检查契约不变。
+
+## 实施与验收证据
+
+- 启动器：`scripts/run.ts`（进程处理）与 `scripts/lib/run-launcher.ts`（纯语法）。
+- 测试：`scripts/run.test.ts`（7 个语法用例）、`scripts/run-launcher.integration.test.ts`
+  （Node 4 个 + Bun 4 个真实运行时用例）。
+- 脚本改造：`apps/api/package.json` 的 9 个脚本。
+- 解析器同步：`scripts/test-all.ts`、`scripts/lib/test-inventory.test.ts`、
+  `scripts/worker-env.test.ts`（后者用启动器语法读取被测脚本）。
+- 实测（Node 24.23.0 与 Bun 1.4.5，同一份夹具）：现有文件被加载；缺失文件被跳过；
+  shell 环境胜过文件；后一个文件胜过前一个；退出码由脚本自己给出。
+- T3 试点：`bun scripts/test-bun.ts web-http` → **564/564**（与
+  `node scripts/test.ts web-http` 的 564/564 相同，54 个文件相同）。
+  Bun 下的 `api-unit` 组为 **899/899**。
+- 工具链：`bun install`（带 pnpm 锁文件）成功，三个 patch 均被应用，
+  补丁后的 `prettier` 可运行、`vite` 可构建；`bun install --frozen-lockfile`
+  在 `bun.lock` 存在时通过。
+- Node 回归门禁全绿：3757 个用例、3278 通过、0 失败、479 跳过；
+  `lint` / `typecheck` / `format:check` / `knip:deps` / `audit` /
+  `openapi:check` / `contract:check` / `slices:check` / `build` /
+  `test:routes` / `fonts:check` 全部退出码 0。
+- 未完成：T4 的 API 双运行时并行观测（Windows 上 `node:sqlite` 的句柄缺陷仍未验证）。
