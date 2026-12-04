@@ -309,8 +309,11 @@ export async function validateLayout(root: string = ROOT): Promise<string[]> {
     // decision about ownership, not a side effect of moving a file. It went from
     // ten to eleven for provenance (ADR 0037), then twelve for encrypted,
     // database-local execution jobs. Jobs are not portable provenance/domain rows.
-    if (slices.length !== 12)
-      problems.push(`${provider}: expected 12 slices, found ${slices.length}`);
+    // It is thirteen for moderation (ADR 0026): the moderation tables have their
+    // own transitions — a decision commits with its hold and its audit entry —
+    // and they are not portable domain rows either.
+    if (slices.length !== 13)
+      problems.push(`${provider}: expected 13 slices, found ${slices.length}`);
     const owned = new Map<string, string[]>();
     const union = new Set<string>();
     for (const slice of slices) {

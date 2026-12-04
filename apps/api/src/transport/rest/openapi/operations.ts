@@ -7,6 +7,7 @@ import {
 } from "../../../domain/article.ts";
 import { AUTHOR_OFFSET_MAX, USER_ROLES } from "../../../domain/profile.ts";
 import { MAX_QUERY_LENGTH, MAX_TAXONOMY_OFFSET } from "../http.ts";
+import { MODERATION_QUEUE_OFFSET_MAX } from "../../../domain/moderation.ts";
 import { MEDIA_LIMIT_BOUNDS, type JsonSchema } from "./schemas.ts";
 
 /**
@@ -994,7 +995,91 @@ export const OPERATIONS: Readonly<Record<string, OperationMetadata>> = Object.fr
     errors: [404],
     response: { description: "True once the caller's read state is stored.", scalar: "boolean" },
   },
-});
+
+  /* ----- moderation (ADR 0026) ----------------------------------------- */
+
+  "POST reports": {
+    summary: "Report a piece of content",
+    description:
+      "Files a report against one target. The receipt names the case the report joined, but it does not name the reporter, the subject, or any other report on the same case: a report is private to the person who filed it and to the administrators working the case. Requires an `Idempotency-Key`.",
+    security: "session",
+    tags: ["moderation"],
+    requestBody: { schema: "ModerationReportRequest", description: "The target and the reason.", required: true },
+    idempotency: "required",
+    response: { status: 201, description: "The receipt for the filed report.", data: "ModerationReportReceipt" },
+  },
+
+  "GET me.reports.item": {
+    summary: "Read one of your own reports",
+    description:
+      "The reporter's own view of one report. A report filed by somebody else is not found here, whether or not it concerns content you can see.",
+    security: "session",
+    tags: ["moderation"],
+    response: { description: "The report.", data: "ModerationReportView" },
+  },
+
+  "GET me.moderation-decisions.item": {
+    summary: "Read a decision made about your content",
+    description:
+      "The subject's own view of one decision. It carries the appeal deadline while the appeal window is open.",
+    security: "session",
+    tags: ["moderation"],
+    response: { description: "The decision notice.", data: "ModerationDecisionNotice" },
+  },
+
+  "POST me.moderation-decisions.item.appeals": {
+    summary: "Appeal a decision made about your content",
+    description:
+      "Files an appeal against one decision. Only the subject may appeal, and only while the appeal window is open. Requires an `Idempotency-Key`.",
+    security: "session",
+    tags: ["moderation"],
+    requestBody: { schema: "ModerationAppealRequest", description: "An optional note for the administrators who resolve the appeal. The decision is named by the path.", required: false },
+    idempotency: "required",
+    response: { status: 201, description: "The receipt for the filed appeal.", data: "ModerationAppealReceipt" },
+  },
+
+  "GET admin.moderation.cases": {
+    summary: "The moderation queue",
+    description:
+      "The cases waiting for an administrator, newest first. Administrators only; a reader who is not one is not found.",
+    security: "session",
+    tags: ["moderation"],
+    query: [limitParameter(50, 100), offsetParameter(MODERATION_QUEUE_OFFSET_MAX)],
+    response: { description: "The queue.", data: "ModerationCaseSummary", array: true },
+  },
+
+  "GET admin.moderation.cases.item": {
+    summary: "Read one moderation case",
+    description:
+      "One case with its reports, its decision and its appeals. Reading a case is recorded in the audit trail.",
+    security: "session",
+    tags: ["moderation"],
+    response: { description: "The case.", data: "ModerationCaseDetail" },
+  },
+
+  "POST admin.moderation.cases.item.decisions": {
+    summary: "Decide a moderation case",
+    description:
+      "Records a decision. `expectedVersion` must be the version the case was read at, so two administrators working the same case cannot both succeed. Administrators only. Requires an `Idempotency-Key`.",
+    security: "session",
+    tags: ["moderation"],
+    requestBody: { schema: "ModerationDecisionRequest", description: "The decision and the version it was read at.", required: true },
+    idempotency: "required",
+    errors: [409],
+    response: { status: 201, description: "The decision, and the hold it created if it created one.", data: "ModerationDecisionReceipt" },
+  },
+
+  "POST admin.moderation.appeals.item.resolutions": {
+    summary: "Resolve an appeal",
+    description:
+      "Resolves one appeal. The administrator who decides an appeal must not be the reporter, the subject, or the administrator who made the original decision. Administrators only. Requires an `Idempotency-Key`.",
+    security: "session",
+    tags: ["moderation"],
+    requestBody: { schema: "ModerationAppealResolutionRequest", description: "Whether the original decision stands.", required: true },
+    idempotency: "required",
+    errors: [409],
+    response: { description: "The resolved appeal.", data: "ModerationAppealResolution" },
+  },});
 
 /* -------------------------------------------------------------------------- */
 /* Error responses                                                             */

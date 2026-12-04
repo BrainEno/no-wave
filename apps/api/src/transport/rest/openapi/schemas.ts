@@ -7,6 +7,13 @@ import {
 import { USER_ROLES } from "../../../domain/profile.ts";
 import { INTERCHANGE_ISSUE_CODES } from "../../../application/notion-interchange.ts";
 import { MAX_IMPORT_PAGES } from "../../../application/notion-import.ts";
+import {
+  MODERATION_CASE_STATUSES,
+  MODERATION_DECISION_ACTIONS,
+  MODERATION_REASON_CATEGORIES,
+  MODERATION_REASON_CODES,
+  MODERATION_TARGET_TYPES,
+} from "../../../domain/moderation.ts";
 
 /**
  * The component schemas of the published OpenAPI document.
@@ -107,6 +114,225 @@ const ARTICLE = {
 
 export const SCHEMAS: Readonly<Record<string, JsonSchema>> = Object.freeze({
   Error: ERROR_RESPONSE,
+
+  /* ----- moderation (ADR 0026) ----------------------------------------- */
+
+  ModerationTargetType: { type: "string", enum: MODERATION_TARGET_TYPES },
+
+  ModerationReasonCode: { type: "string", enum: MODERATION_REASON_CODES },
+
+  ModerationReasonCategory: { type: "string", enum: MODERATION_REASON_CATEGORIES },
+
+  ModerationDecisionAction: { type: "string", enum: MODERATION_DECISION_ACTIONS },
+
+  ModerationCaseStatus: { type: "string", enum: MODERATION_CASE_STATUSES },
+
+  ModerationReportRequest: {
+    type: "object",
+    required: ["targetType", "targetId", "reason"],
+    properties: {
+      targetType: { type: "string", enum: MODERATION_TARGET_TYPES },
+      targetId: TEXT,
+      reason: { type: "string", enum: MODERATION_REASON_CODES },
+      note: { type: "string", maxLength: 2000 },
+    },
+  },
+
+  /**
+   * The receipt for a report that was just filed.
+   *
+   * It names the case the report joined and nothing else: not the target the
+   * report was about, not the subject, and not any other report on the same
+   * case. The reporter learns that the report was taken, and nothing more.
+   */
+  ModerationReportReceipt: {
+    type: "object",
+    required: ["id", "caseId", "targetType", "reason", "reasonLabel", "status", "createdAt"],
+    properties: {
+      id: TEXT,
+      caseId: TEXT,
+      targetType: { type: "string", enum: MODERATION_TARGET_TYPES },
+      reason: { type: "string", enum: MODERATION_REASON_CODES },
+      reasonLabel: TEXT,
+      status: { type: "string", enum: MODERATION_CASE_STATUSES },
+      createdAt: TIMESTAMP,
+    },
+  },
+
+  ModerationReportView: {
+    type: "object",
+    required: ["id", "caseId", "targetType", "targetId", "reason", "createdAt"],
+    properties: {
+      id: TEXT,
+      caseId: TEXT,
+      targetType: { type: "string", enum: MODERATION_TARGET_TYPES },
+      targetId: TEXT,
+      reason: { type: "string", enum: MODERATION_REASON_CODES },
+      note: nullable(TEXT),
+      createdAt: TIMESTAMP,
+    },
+  },
+
+  ModerationDecisionNotice: {
+    type: "object",
+    required: ["id", "caseId", "action", "reasonCategory", "reasonLabel", "createdAt"],
+    properties: {
+      id: TEXT,
+      caseId: TEXT,
+      action: { type: "string", enum: MODERATION_DECISION_ACTIONS },
+      reasonCategory: { type: "string", enum: MODERATION_REASON_CATEGORIES },
+      reasonLabel: TEXT,
+      createdAt: TIMESTAMP,
+      noticeSentAt: nullable(TIMESTAMP),
+      appealDeadline: nullable(TIMESTAMP),
+      appealable: { type: "boolean" },
+    },
+  },
+
+  ModerationAppealRequest: {
+    type: "object",
+    properties: {
+      note: { type: "string", maxLength: 2000 },
+    },
+  },
+
+  ModerationAppealReceipt: {
+    type: "object",
+    required: ["id", "status", "createdAt"],
+    properties: {
+      id: TEXT,
+      status: TEXT,
+      createdAt: TIMESTAMP,
+    },
+  },
+
+  ModerationCaseSummary: {
+    type: "object",
+    required: ["id", "status", "version", "targetType", "targetId", "createdAt", "updatedAt"],
+    properties: {
+      id: TEXT,
+      status: { type: "string", enum: MODERATION_CASE_STATUSES },
+      version: { type: "integer", minimum: 1 },
+      targetType: { type: "string", enum: MODERATION_TARGET_TYPES },
+      targetId: TEXT,
+      createdAt: TIMESTAMP,
+      updatedAt: TIMESTAMP,
+      closedAt: nullable(TIMESTAMP),
+    },
+  },
+
+  ModerationCaseDetail: {
+    type: "object",
+    required: ["id", "status", "version", "targetType", "targetId", "createdAt", "reports", "appeals"],
+    properties: {
+      id: TEXT,
+      status: { type: "string", enum: MODERATION_CASE_STATUSES },
+      version: { type: "integer", minimum: 1 },
+      targetType: { type: "string", enum: MODERATION_TARGET_TYPES },
+      targetId: TEXT,
+      createdAt: TIMESTAMP,
+      updatedAt: TIMESTAMP,
+      closedAt: nullable(TIMESTAMP),
+      reports: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["id", "reason", "createdAt"],
+          properties: {
+            id: TEXT,
+            reason: { type: "string", enum: MODERATION_REASON_CODES },
+            note: nullable(TEXT),
+            evidence: nullable({ type: "array", items: TEXT }),
+            createdAt: TIMESTAMP,
+          },
+        },
+      },
+      decision: {
+        oneOf: [
+          {
+            type: "object",
+            required: ["id", "action", "reasonCategory", "createdAt"],
+            properties: {
+              id: TEXT,
+              action: { type: "string", enum: MODERATION_DECISION_ACTIONS },
+              reasonCategory: { type: "string", enum: MODERATION_REASON_CATEGORIES },
+              createdAt: TIMESTAMP,
+              noticeSentAt: nullable(TIMESTAMP),
+              appealDeadline: nullable(TIMESTAMP),
+            },
+          },
+          { type: "null" },
+        ],
+      },
+      appeals: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["id", "status", "createdAt"],
+          properties: {
+            id: TEXT,
+            status: TEXT,
+            createdAt: TIMESTAMP,
+            resolvedAt: nullable(TIMESTAMP),
+          },
+        },
+      },
+    },
+  },
+
+  ModerationDecisionRequest: {
+    type: "object",
+    required: ["action", "reasonCategory", "expectedVersion"],
+    properties: {
+      action: { type: "string", enum: MODERATION_DECISION_ACTIONS },
+      reasonCategory: { type: "string", enum: MODERATION_REASON_CATEGORIES },
+      expectedVersion: { type: "integer", minimum: 1 },
+    },
+  },
+
+  ModerationDecisionReceipt: {
+    type: "object",
+    required: ["id", "caseId", "action", "reasonCategory", "createdAt"],
+    properties: {
+      id: TEXT,
+      caseId: TEXT,
+      action: { type: "string", enum: MODERATION_DECISION_ACTIONS },
+      reasonCategory: { type: "string", enum: MODERATION_REASON_CATEGORIES },
+      createdAt: TIMESTAMP,
+      hold: {
+        oneOf: [
+          {
+            type: "object",
+            required: ["id", "targetType", "targetId"],
+            properties: {
+              id: TEXT,
+              targetType: { type: "string", enum: MODERATION_TARGET_TYPES },
+              targetId: TEXT,
+            },
+          },
+          { type: "null" },
+        ],
+      },
+    },
+  },
+
+  ModerationAppealResolutionRequest: {
+    type: "object",
+    required: ["outcome"],
+    properties: {
+      outcome: { type: "string", enum: ["upheld", "reversed"] },
+    },
+  },
+
+  ModerationAppealResolution: {
+    type: "object",
+    required: ["id", "status", "resolvedAt"],
+    properties: {
+      id: TEXT,
+      status: TEXT,
+      resolvedAt: nullable(TIMESTAMP),
+    },
+  },
 
   ArticleCatalogueEntry: {
     type: "object", required: ["id", "slug", "title", "summary", "locale", "status", "workType", "createdAt", "updatedAt", "deletedAt"],
@@ -349,7 +575,8 @@ export const SCHEMAS: Readonly<Record<string, JsonSchema>> = Object.freeze({
   DeletionReceipt: {
     type: "object",
     required: ["deleted"],
-    properties: { deleted: { type: "boolean", description: "False when the caller does not own the row; ownership failures are not distinguished from absence." } },
+    description: "The answer to a delete that succeeded. A row that does not exist is answered 404, and a row the caller may not delete is answered 404 as well where the row is private (a conversation) and 403 where it is already public (a comment, a tag, a category). `deleted` is therefore true whenever a receipt is returned.",
+    properties: { deleted: { type: "boolean", description: "True. The receipt is only returned for a row that was deleted; every other outcome is an error status." } },
   },
 
   MediaAsset: {

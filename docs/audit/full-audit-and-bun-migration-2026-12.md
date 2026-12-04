@@ -1,0 +1,816 @@
+# no-wave 全面技术审计与 Node.js → Bun 迁移可行性评估（2026-12-04）
+
+Status: active
+
+> 本报告是一次**只读**审计。除本文件与 `docs/README.md` 的一行索引外，没有修改任何业务代码、配置、锁文件、数据库或 CI，没有提交 commit，没有创建 issue/PR，没有部署。
+> 所有结论都标注了证据：文件路径与行号、实际执行的命令与退出码、实测数值。无法验证的内容在第 J.6 节明确列出。
+> 作者与被审计项目无利害关系；本报告不对 Bun 作预设评价，也不因项目已用 Node.js 而倾向保留。
+
+> **后续（同一分支，2026-12-04）。** 本报告提出的三个 P1 已在同一分支内实施：`§D.2.1` 的无 body 判定、`§A` 的 `DELETE` 契约漂移，以及 ADR 0026 的审核链（默认关闭、无 UI；ADR 0026 仍标为 `Partial`，`§9` 的 owner / 法律 / 隐私 / 运维门禁仍然开放）。正文保持审计当时的只读观察，不随后续实施改写；实施细节见同一 PR 的各个 commit 与 `docs/operations/moderation-review.md`。
+
+---
+
+## A. Executive Summary
+
+**项目状态。** no-wave 不是原型。它是一个 **24 万行 TypeScript、456 个测试文件、59 份 ADR、62 个 OpenAPI 路径**的成熟 pnpm monorepo：一个 Node 原生 HTTP 的 REST API（模块化单体）、一个 React Router 8 Framework Mode 的 BFF Web 应用、两个共享包（`web-http` 框架无关 HTTP 语义、`web-ui` 共享 UI）。**Next.js 已于 2026-11-01 按 ADR 0017 整体删除**——任务书里「Web 曾经采用 Next.js」的表述对当前 main 已不成立，仓库中 `next` 依赖为 0。
+
+**工程成熟度。** 按真实可用度评估：**7.5 / 10（B+，接近可发布但有一个未关闭的硬门禁）**。
+
+- 在 Node 24.23.0 上，我实测：`pnpm test` **3690 个用例、3219 通过、0 失败、471 跳过（8 分 0 秒）**；`typecheck` / `build` / `lint` / `audit` / `knip:deps` 全部退出码 0。
+- 身份、会话、刷新、Cookie、CSRF、outbox 通知、持久化适配器契约、迁移、容器镜像、CI 门禁均有实装与测试，不是占位。
+- 缺口集中在：**审核/举报/申诉（ADR 0026 已接受、实现为 0）**、实时推送、外部推送、分析，以及若干契约与限流缺陷。
+
+**最大风险（按实际影响排序）。**
+
+1. **P1 — `ADR 0026` 审核链未实现**，但公开运营依赖它（`#415`）。这是产品发布门禁，不是代码缺陷。
+2. **P1 — 契约漂移**：`DELETE` 返回裸布尔而非 `DeletionReceipt`（`#439`，我已在代码中复核）。
+3. **P1 — 无请求体判定依赖头是否存在**，任何在无 body 请求上加 `content-length: 0` 的合法代理/客户端都会被判 400。我用 curl 在**纯 Node** 服务上复现了这条路径（见 §D.2.1），说明它不是 Bun 问题，是既有缺陷。
+4. **P2 — 分层渗漏**：`packages/web-ui`（UI 包）直接导入服务端上游传输（`lib/api-content.ts:1`）。
+
+**是否需要专项治理。** 需要，但**范围很窄**：不是架构重建，而是①关闭发布门禁；②修 3 个契约/边界缺陷；③把 `docs/audit/` 里 33 个可执行行数守卫迁出文档目录。项目已有 ADR/Status/CI 门禁/依赖更新策略，**不需要**引入新的流程框架。
+
+**是否值得迁移 Bun。** **不值得全面迁移。** 我的结论是 **D（保留 Node.js，现阶段不迁移）**，并附一条**观察线索**：Bun 在冷启动（2.2×）与内存（−34%）上的优势对本项目「零成本、可休眠托管」的约束有真实价值，但被 5 个已证实的不兼容项抵消。
+
+**最终推荐方案。** 保留 Node.js 24 + pnpm；**先修 P1 缺陷**；把 Bun 列入 6 个月后的复评清单，复评门槛是 5 个具体上游问题全部修复（见 §G.3）。迁移推荐评分 **20 / 100**（工具链单独迁移 35 / 100）。
+
+---
+
+## B. Architecture Report
+
+### B.1 真实结构（`git ls-files` 实测）
+
+| 区域 | 文件 | 行数 | 职责 |
+| --- | ---: | ---: | --- |
+| `apps/api` | 459 | 84,613 | REST API，模块化单体，Node 原生 `http`，**无框架** |
+| `apps/web-rr` | 196 | 28,679 | Web 应用（BFF），React Router 8.5.3 Framework Mode |
+| `packages/web-ui` | 434 | 131,988 | 共享组件 / 样式 / 客户端 lib |
+| `packages/web-http` | 103 | 16,013 | 框架无关的 BFF 语义（Cookie、同源、刷新协调、上游超时） |
+| `packages/glob-match` | 4 | 608 | 构建工具 glob 适配器（替换 picomatch） |
+| `packages/eslint-typescript` | — | — | 仅供 lint 的 TS 编译器 API |
+| `scripts` | 102 | 26,075 | 工程脚本与门禁 |
+| `e2e` | 82 | 24,253 | Playwright（62 个 spec，340 个 `test()`） |
+| `docs` | 184 | 84,948 | 含 59 份 ADR |
+
+### B.2 运行时边界与数据流
+
+```
+浏览器
+  │  同源 fetch（无 token in JS）
+  ▼
+apps/web-rr  ── React Router loader/action（SSR）──────────┐
+  │                                                       │
+  │  packages/web-http：isSameOriginMutation / Cookie 契约 │
+  │            / refresh 单飞协调 / 上游超时              │
+  │                                                       ▼
+  └──── Bearer(nw_access) ────► apps/api（:4000）
+                                  transport/rest → application → domain
+                                        │
+                        ┌───────────────┴──────────────┐
+                        ▼                              ▼
+                node:sqlite（默认）              S3 兼容对象存储
+                或 PostgreSQL（postgres 4.1.1）   (MEDIA_S3_*)
+                        │
+                        └── outbox_events ──► 独立进程 worker（:4001）
+                                              SERVICE_ROLE=notification-worker
+```
+
+**关键契约（均有 ADR 与测试）：**
+
+- API 是领域规则 / 授权 / 身份的唯一权威（`AGENTS.md`「Architecture boundaries」）。
+- 访问/刷新 token 只存在于 `HttpOnly` Cookie；`nw_session` 是唯一的非 HttpOnly 标记，且不携带凭据（ADR 0025，`packages/web-http/src/cookies.ts:20-70`）。
+- 先持久化业务事实，再尽力投递（outbox，`apps/api/src/persistence/outbox-worker.ts`）。
+- Web 的 PostgreSQL 刷新账本是与 API 持久化**分离**的运维例外（ADR 0025）。
+
+### B.3 依赖方向核查（我自写 SCC 脚本，仓库外运行）
+
+| 源树 | 文件 | 全部 import 的环 | **运行期 import 的环** |
+| --- | ---: | ---: | ---: |
+| `apps/api/src` | 387 | 1 | **0** |
+| `packages/web-http/src` | 44 | 1 | **1** |
+| `packages/web-ui/src` | 422 | 4 | **0** |
+| `apps/web-rr/app` | 95 | 0 | **0** |
+| `packages/glob-match/src` | 4 | 0 | **0** |
+
+**唯一真实的运行期循环**（不是上次审查所称「全部为零」，此处更正）：
+
+```
+packages/web-http/src/upstream-errors.ts:1  import { UpstreamTimeoutError } from "./api.ts";
+packages/web-http/src/api.ts:12             import { UpstreamCancelledError } from "./upstream-errors.ts";
+```
+
+这在 ESM 下能工作（类在调用时才求值），但它把「错误类型」和「API 代理」耦成一个环，是 `web-http` 里最该拆的一处（见 §8.6）。
+
+**其余 4 处环全部由 `import type` 造成**，运行时不存在，属于可接受的类型层循环。
+
+### B.4 已识别的结构性问题
+
+| 类别 | 证据 | 判定 |
+| --- | --- | --- |
+| 文档目录承载可执行代码 | `docs/audit/` 有 33 个 `.ts`（`*-lines.ts`、`verify-*-lines.ts`）与数十个 JSON，**按 runbook 手工执行**，不进门禁 | **应当迁移并自动化**（AUD-04） |
+| UI 包兼具服务端职责 | `packages/web-ui/src/lib/api-content.ts:1`、`sitemap-catalog.ts:1` 导入 `upstreamTransportFor` | **分层渗漏**（P2-1） |
+| `web-http` 文件偏多 | `upstream-*` 约 12 个模块，各有测试与清晰边界 | 观察，非缺陷 |
+| 历史命名残留 | HMAC 域分隔符 `bot-thk:`（`identity.ts:202` 等），`docs/development/names.md:22` 说明改动会改变已存摘要 | 正确决定 |
+| 无死代码区 | `knip:deps` 退出 0；`--frozen-lockfile` 下无未声明依赖 | 良好 |
+
+---
+
+## C. Engineering Progress Report
+
+评估标准：**能否在真实运行中完成用户可见的任务**，而不是「有没有文件」。
+
+| 模块 | 状态 | 已完成 | 未完成 / 缺陷 | 生产可用 | 证据 |
+| --- | --- | --- | --- | --- | --- |
+| Web 前端 | 已实现且经过测试 | 22+ 条路由、SSR、SEO、sitemap/robots、硬 404、深色模式、减少动效、无障碍扫描 | 组件原语缺失（400 处裸 `<button>`）、无截图基线 | 是（视觉层为「概念阶段」自认） | `apps/web-rr/app/routes`（81 文件）；SSR 实测 200/18KB |
+| 编辑器 | 已实现且经过测试 | Lexical 0.53、保存、草稿、发布、乐观并发 `expectedRevision`、本地恢复、三方合并、加密备份 | 跨刷新草稿恢复契约未定（`#418`） | 是（有一处产品缺口） | `components/authoring/*`；`docs/operations/writing-*.md` |
+| 文章系统 | 已实现且经过测试 | 创建/修改/发布/软删/恢复/相关/浏览计数/排序/标签/分类 | `DELETE` 响应形状违约（`#439`） | 是 | `apps/api/src/transport/rest/routes/articles.ts`；`articles` 12 操作 |
+| 作者系统 | 已实现且经过测试 | 目录、作品列表、关注图、笔名、角色 | 目录 GET 无限流（`#438`） | 是 | `routes/authors.ts`；`application/roles.test.ts` |
+| 评论系统 | 已实现且经过测试 | 建/改/删、深度限制（ADR 0032）、分页（0034）、内容校验 | —— | 是 | `domain/comment-content.ts` + tests |
+| 身份验证 | **已实现且经过测试（本项目最强的一块）** | 注册/登录/刷新/登出/找回/重置/邮箱验证、刷新轮换与重放撤销、设备列表、单飞刷新、`Secure` 随协议 | 找回密码耗时侧信道（`#443`，有开放 PR `#448`）；邮箱桶可定向锁死（`#440`） | 是（两处已登记缺陷） | `application/identity.ts:288-380`；`packages/web-http/src/refresh-coordinator.ts` |
+| API | 已实现且经过测试 | 62 路径 / 79 操作 / 64 schema，OpenAPI 由代码生成并校验；统一错误映射、幂等、写限流、集合准入 | 契约检查只比路由+方法，不比响应体形状 | 是 | `docs/api/openapi.json`（实测）；`transport/rest/` |
+| 数据库 | 已实现且经过测试 | 27 SQLite + 40 PostgreSQL 迁移；双适配器对称；**适配器行为契约测试**；在线 provider 迁移与回放 | `node:sqlite` 为 RC API（24.15+）；目录查询索引未逐一核实 | 是（Postgres 推荐） | `apps/api/src/persistence/`；`persistence-ports.contract.ts` |
+| 媒体系统 | 已实现且经过测试 | S3 兼容存储、类型/大小校验、引用扫描、私有对象经授权 API 读取、删除开关默认关 | 无定时回收（ADR 0022，有意为之） | 是 | `infrastructure/media-storage.ts`；`application/media-assets.ts` |
+| 通知系统 | 已实现且经过测试 | outbox 表 + 独立 worker + 租约 + 重试 + 死信 + 指标 + 就绪探针 | 实时推送/外部推送未实现 | 是（站内） | `persistence/outbox-*.ts`、`notification-worker.ts` |
+| 后台任务 | 已实现且经过测试 | 通知 worker、Notion 导入作业（持久化 + 租约 + 配额 + drain）、维护任务、运维监控 | 定时调度依赖外部（ADR 0042 只读监控） | 是 | `application/notion-durable-jobs.ts`；`scripts/portable-stack.ts` |
+| 部署 | 已实现且经过测试 | 两个镜像（非 root、健康检查、`node:24-slim`/`-alpine`）、compose（仅 Postgres）、单一部署路径（ADR 0029） | **从未真实部署**（ADR 0017 明确）；托管资格未验证（`#331`） | **未验证** | `apps/*/Dockerfile`；`docs/roadmap/hosting-qualification.md` |
+| 测试 | 已实现且经过测试 | 3690 用例：单元/集成/契约/HTTP/SSR/E2E(62 spec)；测试自身有元测试 | 视觉回归缺失（`#361`）；本次无法跑 E2E/Postgres/容器 | 是 | §J.1 实测 |
+| 文档 | 已实现 | 59 ADR + 184 文档 + Status 纪律由测试守门 | 审核链「Accepted but unshipped」，易被误读为已实现 | 是 | `scripts/doc-evidence.test.ts` |
+
+**完成度估计：82%。** 依据不是行数，而是：所有**已声明**能力的正向路径都有可执行的验证，且失败路径（未授权、跨账户、并发、重放、超大请求、畸形输入）有专用断言；扣分全部来自**已声明但未实现**的部分（ADR 0026 审核链、实时/外部推送、分析）与**部署从未落地**。
+
+---
+
+## D. Code Quality & Security Audit
+
+### D.1 类型与代码质量
+
+| 指标 | 实测 | 评价 |
+| --- | ---: | --- |
+| `as any`（非测试） | 7 | 低 |
+| `@ts-ignore` / `@ts-expect-error` | 25 | 需逐条看，量级可接受 |
+| `eslint-disable` | **0** | 优秀 |
+| 非空断言 `!`（`apps/api/src` 生产代码） | 81 | 偏高但集中在装配处 |
+| 类型检查 | `tsc` 全绿（4 个包 + scripts + e2e） | 优秀 |
+| 循环依赖（运行期） | 1（`web-http`） | 单点可修 |
+
+**真正的设计问题（不是 lint 数字）：**
+
+1. **`docs/audit/` 里 33 个 `.ts` 是可执行审计工具，却放在文档目录。** 我核对了它们的实际调用方式：**没有任何脚本或测试导入它们**，它们是**按 runbook 手工执行的一次性证据生成器**，例如 `docs/operations/writing-recovery.md:98-99` 要求运维者手工跑 `node docs/audit/writing-recovery-lines.ts`。而 `scripts/lib/test-discovery.ts:57-63` 的 `root` 组只扫 `scripts`、`packages/web-http/test`、`packages/web-ui/src`、`apps/api/src`，**`docs/` 不在扫描范围内**。
+   → 结论修正：它们**不是**「被测试执行」（`docs/full-code-review.md:115` 的这一说法不准确），而是**被文档要求手工执行、但不在任何自动门禁内**。后果更严重：它们可以静默腐坏，而引用它们的 runbook 仍会让人误以为证据是最新的。
+2. **无请求体判定用「头是否存在」**（下节）。
+3. **`web-ui` 不是纯展示层**（见 B.4）。
+4. **`web-http` 的 `upstream-errors ↔ api` 环**。
+
+### D.2 安全审查
+
+#### D.2.1 已证实的缺陷：无请求体判定过脆（P1）
+
+```ts
+// apps/api/src/transport/rest/routes/identity.ts:251
+if (request.headers["content-length"] || request.headers["transfer-encoding"]) {
+  sendBadInput(response, "This endpoint takes no request body.");
+  return;
+}
+// 同样写法：apps/api/src/transport/rest/routes/media.ts:149
+```
+
+ADR 0058 要求「先认证、再读 body」，这个判断本身是对的；**错在把 `content-length: 0` 也算作「有 body」**，而 `0` 是假值字符串 `"0"`——所以判定结果其实是「头**存在**」而非「body 非空」。
+
+我在**纯 Node 24.23.0** 服务上复现（不是 Bun 特有）：
+
+```
+$ curl -X DELETE -H "authorization: Bearer <token>" \
+       http://127.0.0.1:4100/api/v1/me/sessions/not-a-device
+404                                   # 正确
+
+$ curl -X DELETE -H "authorization: Bearer <token>" -H "content-length: 0" \
+       http://127.0.0.1:4100/api/v1/me/sessions/not-a-device
+{"error":{"code":"BAD_USER_INPUT","message":"This endpoint takes no request body."}}
+HTTP 400                              # 错误
+```
+
+**触发条件**：任何在无 body 请求上补 `content-length: 0` 的中间件（部分反向代理、API 网关、移动端 HTTP 栈，以及 **Bun 的 `fetch`**，见 §F.2）。
+**影响**：端点语义错误（「结束某设备」在特定客户端下永久 400），并产生与 OpenAPI 不一致的响应。
+**注意**：`http.ts:256` 与 `:494` 的**另一个**实现是正确的（`BigInt(declaredLength) > 0n`），说明修复方式在仓库中已存在，只是这两处没同步。
+
+#### D.2.2 正面的安全设计（抽样核实，不是复述文档）
+
+- **CSRF**：`policy.ts:79-100` 要求 `Origin` **存在**且**逐字节等于**推导出的 origin；缺失即拒绝；`safeRedirectPath` 拒绝 `//`、`\`、控制字符。
+- **Cookie**：`cookies.ts:44-75`，`HttpOnly` 默认开，`SameSite=Lax` 固定，`Secure` 随 `x-forwarded-proto`。
+- **不泄露 token**：登录响应只返回 `tokenType` + `accessExpiresAt`。
+- **登录枚举**：未知账号执行假 scrypt（`security/passwords.ts`），并在建会话时**重新校验凭据**（`identity.ts:315`）。
+- **日志脱敏**：`infrastructure/log-redaction.test.ts`。
+- **依赖供应链**：`pnpm audit --audit-level high` → **No known vulnerabilities**（本次实测退出码 0）。
+
+#### D.2.3 未解决的安全项
+
+| 项 | 证据 | 等级 |
+| --- | --- | --- |
+| `isSecureRequest` 无条件信任 `x-forwarded-proto` | `cookies.ts:44-52`（与 API 侧 `TRUSTED_PROXY_HOPS` 模型不一致） | 低；攻击者只能影响自己请求 |
+| 找回密码耗时侧信道 | `identity.ts:244, 360-367`；旧审查实测 301ms vs 0ms | 中（`#443`，PR `#448` 已开） |
+| 邮箱限流桶先扣后验、无解锁 | `identity.ts:308` | 中（`#440`） |
+| 目录/搜索 GET 无准入与限流 | `handler.ts:31` 的 `ARTICLE_COLLECTION_READS` 不含 users/authors/tags/categories | 中（`#438`） |
+| 审核/举报/申诉未实现 | ADR 0026 `Implementation: Not started` | **高（发布门禁）** |
+
+### D.3 数据库与持久化
+
+- **迁移纪律**：显式 `pnpm db:migrate`；启动时若存在未决迁移 **拒绝启动**（`persistence-runtime.ts`），这是正确的失败关闭。
+- **双适配器对称**：`sqlite-*-store.ts` / `postgres-*-store.ts` 成对出现，并由 `persistence-ports.contract.test.ts`、`*-contract-*.test.ts` 用同一套行为断言检验。SQLite 实测：27 个迁移全部应用，`sqlite3` 文件 520KB。
+- **风险**：`node:sqlite` 在 Node 24.15+ 仅为 **Stability 1.2（Release Candidate）**，`persistence-runtime.ts` 自己在启动日志里如实警告并要求生产用 PostgreSQL。这是**诚实的取舍**，但也意味着「SQLite 作为默认」在大规模下不是长期稳态。
+- **未核实**：目录查询（`instr(lower(...))`）的索引与执行计划、连接池上限、并发写入饱和点（本次未做 Postgres 压力测试，无 Docker）。
+
+### D.4 测试体系（实际执行）
+
+见 §J.1。补充判断：
+
+- **不是虚假测试**：断言检查具体状态码、响应体形状、`cache-control`、Cookie 属性、日志是否泄漏；失败路径与并发路径有专门用例（`article-tombstone-concurrency`、`sqlite-*-race-worker` 用 `worker_threads` 真并发）。
+- **测试自身有元测试**：`scripts/test-all.test.ts`、`lint-policy.test.ts`、`test-discovery.test.ts` 验证「每个测试文件都会被某个组执行」。
+- **宽松处**：契约检查（`scripts/web-api-contract.ts`）只比路由与方法集合，不比**响应体形状**——这正是 `#439` 长期存在的原因。
+- **一个真实的发现**：`docs/audit/` 里那 33 个 `-lines.ts` 守卫**既不由 `pnpm test` 执行，也不被任何脚本导入**——它们是按 runbook 手工执行的证据生成器（`docs/operations/writing-recovery.md:98-99`、`docs/architecture/authoring-catalogue.md:37`）。`scripts/lib/test-discovery.ts:57-63` 的 `root` 组不扫 `docs/`。因此它们**可以静默腐坏**，而 runbook 读起来仍像是最新证据。这比「放在文档目录」更值得处理。
+
+### D.5 部署
+
+- 两个镜像：`apps/api/Dockerfile`（`node:24-alpine`）、`apps/web-rr/Dockerfile`（`node:24-slim`，注释解释为何不能用 musl：esbuild 的 glibc 构建）。非 root、`HEALTHCHECK` 不依赖 curl、`CMD ["node", ...]`。
+- **从未真实部署**（ADR 0017 原话：no Vercel deployment was ever run；ADR 0029 删掉了平台清单）。
+- 本次**无法验证**：Docker 不存在于沙箱（`docker: command not found`），Playwright 浏览器未安装。
+
+---
+
+## E. Project Governance Assessment
+
+**已有且有效（不是「建议建立」，而是「已在运行」）：**
+
+| 治理能力 | 证据 |
+| --- | --- |
+| 架构决策记录 | 59 份 ADR + `decisions/README.md` 索引；编号唯一由测试守门 |
+| 文档状态纪律 | `docs/README.md` 每条 `— Status:` 且与正文头一致，由 `scripts/doc-evidence.test.ts` 校验（链接、状态、重复登记） |
+| 代码规范 | ESLint 10（含 jsx-a11y、react-hooks）+ stylelint + Prettier + 自定义检查（css-vars、inline-styles ≤15、inline-copy ≤2501） |
+| Issue / PR 标准 | PR 标题与描述必须中文（`AGENTS.md`）；`AGENTS.md` 定义验收报告格式与「不得声称未运行的检查通过」 |
+| CI 质量门禁 | `verify`（audit/test/lint/format/typecheck/knip/build/routes/publish）、`postgres-integration`、`local-dev-chain`（sqlite+postgres 矩阵）、E2E 4 分片、容器镜像、性能基线，并由 `required-checks` 用 `if: always()` 聚合，避免「跳过即通过」 |
+| 依赖升级策略 | Dependabot 每周、分组、限 5 个 PR |
+| 版本管理 | Node `>=24 <25`、`.nvmrc=24`、`packageManager: pnpm@10.20.0`、单锁文件 |
+| 迁移纪律 | 启动拒绝未决迁移；迁移有回滚测试（`sqlite.test.ts`「a failed SQLite migration rolls back」） |
+| 技术债清单 | `docs/roadmap/phase-gates.md`（62 项已勾 / 25 项未勾）、`docs/audit/unresolved-product-behavior.md`、13 个开放 issue |
+
+**结论（回答 5 个必答问题）：**
+
+1. **需要专项治理吗？** 需要，但**是一次小范围收官**，不是重构。
+2. **治理哪里？** ① ADR 0026 发布门禁；② 3 个边界/契约缺陷（`#439`、bodyless 判定、`#438`）；③ `docs/audit/` 可执行守卫的归属；④ 契约检查升级到响应体形状。
+3. **必须立即处理？** ADR 0026 的**决策**（实现或正式豁免）——因为「已接受但零实现」正在污染文档可信度；`#439`（客户端会因契约生成器出错）。
+4. **可随功能逐步处理？** `#443`、`#440`、`#438`、UI 原语（`#351/#416/#361`）、`#441`。
+5. **没必要做的治理？** 引入微服务、引入 GraphQL（ADR 0006 已否决）、引入新的测试框架、为 UI 重建设计系统、给每个包加独立的 `AGENTS.md` 层级。**这个项目的主要风险不是「流程不足」，而是「文档承诺快于实现」。**
+
+---
+
+## F. Node.js vs Bun Technical Assessment
+
+**环境（全部实测，同一台机器）**：Linux x86_64，2 vCPU，3.8 GiB RAM。Node **v24.23.0**（npm 安装），pnpm **10.20.0**，Bun **1.4.5**（2026-11-19 发布，从 npm `@oven/bun-linux-x64` 取得）。沙箱默认 Node 为 v22.22.3，**未用于任何结论**。
+
+### F.1 运行时兼容性矩阵（逐项实测）
+
+| 能力 | 结果 | 证据 |
+| --- | --- | --- |
+| `node:http` 服务端 | ✅ 完全 | API 与 Web 生产服务均原样启动 |
+| `node:sqlite`（`DatabaseSync`） | ✅ 通过 | 建表/插入/查询/关闭后语句 finalized，与 Node 行为一致 |
+| `node:worker_threads` | ✅ 通过 | 消息往返正确 |
+| `node:child_process` | ✅ | 仓库 45 处使用，测试在 Bun 下多数通过 |
+| `node:crypto`（scrypt/HMAC/ed25519/`timingSafeEqual`） | ✅ 逐字节一致 | HMAC 摘要前 12 位相同 |
+| `node:fs/promises`、`node:stream/promises`、`node:zlib` | ✅ | gzip 输出一致（4920 vs 4922 字节，压缩参数差异不影响解压） |
+| `process.loadEnvFile()` | ✅ | 正确读取 |
+| **`--env-file-if-exists=`（CLI 旗标）** | ❌ **静默忽略** | 见 F.2.4 |
+| **`NODE_OPTIONS=--use-system-ca`** | ❌ **静默忽略** | 见 F.2.5 |
+| `sharp` 0.35.5（原生插件） | ✅ | 版本矩阵 29 项完全一致，输出 70 字节相同 |
+| `@aws-sdk/client-s3` 3.1178.0 | ✅ 可加载 | 未做真实 S3 往返（无 MinIO） |
+| `postgres` 4.1.1 | ✅ 可加载 | 连接失败行为与 Node 一致（ECONNREFUSED） |
+| `pinyin-pro` | ✅ | 两者相同的导入形态问题（默认导出），非 Bun 缺陷 |
+| React Router 8 + Vite 8 生产构建 | ✅ | `bun run --bun build` 成功产出 2,876KB 服务端包 |
+| React SSR + 静态资源 + 健康检查 | ✅ | 首页 200 / 18,094 字节 / 中文 `<title>` / `/robots.txt` `/sitemap.xml` `/healthz` 全 200 |
+| **`bun --test`** | ❌ 无法运行 `node:test` 文件 | 见 F.2.3 |
+| `bun test`（自带 runner） | ⚠️ 能跑但 **46 个用例失败** | 见 F.2.1 / F.2.2 |
+| `bun install` 读 pnpm 锁文件 | ⚠️ 可用（需全 workspace manifest），但不实现 pnpm 的 `patchedDependencies` 语义 | 仓库有 3 个 patch，其中 `vite@8.3.6` 是**构建关键路径** |
+
+### F.2 五个已证实的不兼容项（这是本次评估的核心）
+
+#### F.2.1 Bun 的 `fetch` 给无 body 请求自动加 `content-length: 0`
+
+```
+CLIENT=bun  → 服务端收到 {"method":"DELETE","headers":{...,"content-length":"0"}}
+CLIENT=node → 服务端收到 {"method":"DELETE","headers":{...}}     # 无 content-length
+```
+
+配合 D.2.1 的判定，**直接导致** `apps/api/src/server-accounts.test.ts` 2 个用例失败（Node 23/23 通过，Bun 21/23）：
+
+```
+AssertionError: Expected values to be strictly equal:  400 !== 404
+  at apps/api/src/server-accounts.test.ts:681
+```
+
+`apps/api/src/server-media.test.ts` 8 个用例同因（Node 10/10 通过）。
+
+#### F.2.2 服务端「先拒绝、不读 body」时 Bun 客户端抛 ECONNRESET
+
+ADR 0058 的设计是**故意不消费请求体**就返回 4xx。Bun 的 `fetch` 在这种情况下拿到的是重置而非响应：
+
+```
+TypeError: ECONNRESET: The socket connection was closed unexpectedly.
+  path: "http://127.0.0.1:45245/api/auth/login"
+  at async post (apps/web-rr/test/support/web-behavior-harness.ts:66:26)
+(fail) a non-JSON body is rejected with 415
+```
+
+同样文件在 Node 下 24/24 通过。这不仅是测试问题：**任何用 Bun 写的 BFF 客户端访问这个 API 都会踩到**。
+
+#### F.2.3 `bun --test` 不能替代 `node --test`
+
+```
+$ bun --test apps/api/src/domain/article-slug.test.ts
+error: Cannot use test outside of the test runner. Run "bun test" to run tests.
+  at addTest (node:test:1653:9)
+```
+
+也就是说仓库的 `scripts/test.ts`（`spawn(process.execPath, ["--test", ...])`）在 Bun 下**无法工作**，必须改用 `bun test` 并接受 F.2.1/F.2.2 的语义差异，或者重写 456 个测试文件的 runner 假设。
+
+#### F.2.4 `--env-file-if-exists=` 被静默忽略（最危险的一项）
+
+```
+$ bun --env-file=/tmp/e.env -e 'console.log(process.env.FOO)'          → bar     ✅
+$ bun --env-file-if-exists=/tmp/e.env -e 'console.log(process.env.FOO)' → undefined ❌
+$ bun --env-file-if-exists=/tmp/nope.env -e 'console.log("ran")'        → ran     （不报错）
+```
+
+而仓库的**9 个 package script 与整个 dev 链**都用这个旗标（`apps/api/package.json:8-20`）。迁移时它不会失败，只会**静默地以没有配置的环境启动**——这是「生产才暴露」的那类问题。
+
+#### F.2.5 `NODE_OPTIONS=--use-system-ca` 被忽略
+
+```
+api.github.com/rate_limit：
+  node  NODE_OPTIONS=--use-system-ca          → 200
+  bun   NODE_OPTIONS=--use-system-ca          → UNABLE_TO_VERIFY_LEAF_SIGNATURE
+  bun   NODE_USE_SYSTEM_CA=1                  → 200
+```
+
+仓库的受限网络工作流与 `#445` 记录的就是这个旗标；换成 Bun 后**同一个运维手册会失效**。
+
+#### F.2.6（附带）CJS/TS 模块形态差异
+
+`packages/glob-match` 是 `"type": "commonjs"` 且 `main` 指向 `.ts`。`import()` 后：
+
+- Node：`default, module.exports`
+- Bun：`compileRe, default, isMatch, length, makeRe, matchBase`
+
+两者都能工作，但**导出形状不同**。构建工具（prettier/playwright 的 patch 依赖它）在 Bun 下属于未验证路径。
+
+### F.3 迁移收益：实测（不是官方 benchmark）
+
+| 指标 | Node 24.23.0 | Bun 1.4.5 | 差异 | 对本项目的实际意义 |
+| --- | ---: | ---: | --- | --- |
+| 全仓库安装（`bun install --frozen-lockfile` 4.0s；pnpm 冷 store 6.7s） | 6.7s | 4.0s | −40% | 小；CI 有缓存 |
+| `typecheck`（4 包） | 16.3s（`tsc`） | **无差异** | 0 | **零收益**：TS 7.0.2 是原生 Go 编译器，`lib/tsc.js` 只是 `execve` 一个原生二进制 |
+| Web 构建 | 14.9s（`pnpm build`） | 9.5s（`bun run --bun build`） | −36% | 中；每天几十次有意义 |
+| `web-http` 测试（564 用例） | 52.9s | 20.0s | **−62%** | 中 |
+| `apps/api/src` 测试（1635 用例） | 143.3s | 80.5s | **−44%** | 中（但 10 个失败） |
+| `apps/web-rr/test`（317 用例） | 通过 | 65.2s，**13 失败** | 不可用 | —— |
+| `scripts` + `web-ui`（1491 用例） | 通过 | 151.6s，**23 失败** | 不可用 | —— |
+| API `/health`，c=8 | 2543–2644 rps，p50 2.50–2.58ms | 2470–2551 rps，p50 2.40–2.73ms | **≈0** | 无 |
+| API `/api/v1/articles`（落库），c=8 | 1032–1706 rps | 1025–1028 rps | **≈0** | 无 |
+| Web SSR `/`，c=20 p=10 | 222.7 req/s | 198.5 req/s | −11% | 无（两者都被 ~800KB 字体压制） |
+| **冷启动到 `/health` 就绪** | 470 / 492 / 507 ms | **211 / 214 / 234 ms** | **−55%** | **有**；托管休眠唤醒体验 |
+| **启动后 RSS** | 138–141 MB | **91–96 MB** | **−32%** | **有**；免费层内存上限 |
+| `gzipSync(5MB)` | 31.1ms | 12.9ms | −59% | 无（一次性） |
+
+> **测量诚实性说明**：我第一次跑 API `/health` 得到 2168 vs 1559 rps，看起来像 Bun 慢 28%；重复两轮后两者收敛到 ≈2500 rps。**首轮数值是预热噪声，已丢弃。** 同理，`/api/v1/articles` 首轮 Node 1706 也偏高。表中的区间是预热后的稳定值。
+
+### F.4 迁移成本与风险
+
+| 项 | 估计 | 依据 |
+| --- | --- | --- |
+| 代码修改量 | **小到中**：5 处 `process.execPath` 语义、9 个 script 的旗标、2 处 `content-length` 判定 | §F.2 |
+| 测试体系 | **大**：456 个测试文件依赖 `node:test` 的 `--test`、`--test-concurrency`、`--test-reporter` 语义；`scripts/test-all.ts` 会解析命令行 | `scripts/test-all.ts:60-71` |
+| 依赖替换 | 小（sharp/postgres/S3 全兼容） | §F.1 |
+| CI 修改 | 中：4 个 job + 矩阵 + 2 个镜像 | `.github/workflows/ci.yml` |
+| 部署 | 中：必须重建镜像与健康检查；**本项目从未部署过，等于首次部署 + 换运行时同时进行** | ADR 0017/0029 |
+| **Windows 开发** | **高风险** | 见下 |
+| 生产稳定性 | 中：SQLite 路径在 Windows 上有已知句柄/锁差异 | 见下 |
+| 回滚 | 低难度（保留两个镜像即可） | —— |
+| 长期维护 | **上升**：同时追踪 Node 与 Bun 两套语义 | —— |
+
+**Windows（你的开发环境 `D:\develop\js-projs\no-wave`）**——这是我认为最被低估的风险。Bun 在 Windows 上有**已公开、仍活跃**的 `node:sqlite` 缺陷：`DatabaseSync.close()` 不 finalize 已 prepare 的语句，导致 `.db`/`-wal`/`-shm` 句柄在 `close()` 之后仍被占用，Windows 上随后删除/重命名报 `EBUSY`（oven-sh/bun#40001，2026-08 复现）。本仓库**有 121 处 `.prepare()`、29 处 `mkdtemp`、21 处「建库后删除临时目录」的测试**，是这条缺陷的正面命中区。Bun 1.4.4 的 release notes 声称已修，但社区报告（T3 Code on Windows on Arm）显示仍需 shim 才能清零。**我没有 Windows 机器，无法验证；这一条按「未验证的高风险」处理，不能算已解决。**
+
+### F.5 分层迁移语义（必须区分）
+
+| 层次 | 本项目可行性 | 实测 |
+| --- | --- | --- |
+| Bun 安装依赖 | 可行 | 4.0s，但 `patchedDependencies` 语义缺失 |
+| Bun 执行脚本 | **有坑** | `--env-file-if-exists` 静默失效（F.2.4） |
+| Bun 跑 TypeScript | 可行 | 但 **typecheck 无收益**（TS7 原生） |
+| Bun 作 HTTP Runtime | 可行 | API 与 Web 均成功启动并提供正确响应 |
+| Bun 跑测试 | **不可行** | 46 失败 + `--test` 不兼容 |
+| Bun 部署整个生产 | **不建议** | 首次部署 + 换运行时叠加，且 §F.2 未修 |
+
+---
+
+## G. Migration Decision
+
+### G.1 决策对比表
+
+| 评估指标 | Node.js 24 | Bun 1.4.5 | 判定 |
+| --- | --- | --- | --- |
+| 运行时成熟度 | LTS，`node:sqlite` 为 RC | 快速迭代；本项目关键路径命中 2 个已知缺陷 | **Node** |
+| 依赖兼容性 | 全部原生 | sharp/postgres/S3 兼容；patch/lockfile 语义缺失 | **Node** |
+| Web 支持 | React Router 官方支持 Node | 实际能跑 SSR（实测），非官方目标平台 | **Node**（略优） |
+| API 支持 | 原生 `http`，无框架 | 同样能跑 | 平 |
+| 数据库支持 | `node:sqlite` + `postgres` 全绿 | 同左，但 Windows 句柄缺陷 | **Node** |
+| Worker 支持 | `worker_threads` 全绿 | 基本可用，15 处用法未全验证 | **Node** |
+| 测试支持 | `node:test`（456 文件） | `--test` 不兼容，`bun test` 46 失败 | **Node（决定性）** |
+| Windows 开发体验 | 稳定 | 已知 `EBUSY` 类缺陷 | **Node** |
+| Linux 部署 | 标准 | 可用，镜像需重建 | 平 |
+| 性能（吞吐） | 2543–2644 rps | 2470–2551 rps | 平 |
+| 性能（冷启动/内存） | 490ms / 139MB | **222ms / 93MB** | **Bun** |
+| 工具链体验 | pnpm + tsc(原生) + node:test | 更快 runner，但语义差异多 | 平 |
+| 长期维护 | 单一运行时 | 需同时追踪两套语义 | **Node** |
+| 迁移成本 | 0 | 中高（测试体系重写为主） | **Node** |
+
+### G.2 六个必答问题
+
+1. **Bun 能解决 no-wave 当前的问题吗？** **不能。** 当前的问题是审核链未实现、契约漂移、无 body 判定过脆、UI 原语缺失——全部与运行时无关。Bun 唯一命中的痛点是冷启动/内存，而项目**尚未部署**，这个痛点还没有发生。
+2. **有比迁移更值得优先处理的问题吗？** 有，而且是压倒性的：ADR 0026 门禁、`#439`、bodyless 判定。这三项的投入产出比远高于换运行时。
+3. **迁移会引入新复杂度吗？** 会。§F.2 的 5 项全部是「不报错但行为变了」的类型：静默失效的 env 旗标、静默失效的 CA 旗标、语义不同的 fetch、不兼容的 test runner、形状不同的 CJS 导出。**这类复杂度最难在 CI 之外发现。**
+4. **实际能获得多少收益？** 冷启动 −55%、RSS −32%、构建 −36%、测试墙钟 −44%~−62%（但需要大幅改写测试）。吞吐零收益，typecheck 零收益。
+5. **值得承担迁移风险吗？** **不值得。** 收益集中在一个尚未发生的场景（托管休眠唤醒），风险集中在已经运转的核心（456 个测试、4 条 CI 链、2 个镜像）。
+6. **如果我是技术负责人？** 我会**明确否决**这次迁移，并把「Bun 复评」写进 roadmap，附带可验证的触发条件（§G.3）。同时我会把节省下来的时间投入到 ADR 0026 与三个 P1 缺陷上。
+
+### G.3 决策：**D —— 保留 Node.js，现阶段不迁移**
+
+**迁移推荐评分：20 / 100**（若只看「工具链迁移」则为 35 / 100）。
+
+评分构成（满分 100）：
+
+| 维度 | 权重 | 得分 | 理由 |
+| --- | ---: | ---: | --- |
+| 收益真实性 | 25 | 8 | 只有冷启动/内存/构建是真收益；吞吐与 typecheck 是 0 |
+| 兼容风险 | 25 | 6 | 5 项已证实不兼容，其中 2 项静默失效 |
+| 迁移成本 | 20 | 5 | 测试体系重写是主成本 |
+| 可回滚性 | 10 | 8 | 镜像级回滚容易 |
+| 战略价值 | 10 | 4 | 与「单部署路径」ADR 0029 相悖，短期无收益 |
+| 时机 | 10 | 2 | 首次部署尚未完成，叠加变更风险最高 |
+
+**复评触发条件（全部满足才重开评估，建议 6 个月后）：**
+
+1. `bun --test` 兼容 `node:test` 的 `--test` 语义，或 `bun test` 在本仓库失败数为 0。
+2. Bun 的 `fetch` 不再对无 body 请求注入 `content-length: 0`，且服务端早 4xx 不产生 `ECONNRESET`。
+3. `--env-file-if-exists=` 被支持（或仓库改用 `--env-file=` + 显式存在性检查）。
+4. `NODE_OPTIONS=--use-system-ca` 生效，或仓库统一改用 `NODE_USE_SYSTEM_CA`。
+5. Windows 上 `node:sqlite` 的 `close()` 句柄语义与 Node 一致（社区可复现的回归测试通过）。
+6. 项目**已完成一次真实的生产部署**（把「换运行时」与「首次部署」解耦）。
+
+---
+
+## H. Implementation Roadmap
+
+既然结论是**不迁移**，按任务要求在 §H.1 给出**保留 Node.js 的改进路线**（可执行），§H.2 给出**若未来迁移**的分阶段计划骨架（作为条件预案，不是承诺）。
+
+### H.1 保留 Node.js 的改进路线（推荐执行）
+
+#### Phase 0 — 基线（已完成，本报告即产出）
+
+- 锁定 Node `24.23.0`（仓库 pin `>=24 <25`）、pnpm `10.20.0`。
+- 验收基线：`pnpm test` 3690/3219/0/471，`typecheck`/`build`/`lint`/`audit`/`knip:deps` 全绿。
+- 回滚方案：无代码变更，基线即回滚点。
+
+#### Phase 1 — 关闭发布门禁（P1，约 1–3 天工程 + 1 次产品决策）
+
+| 任务 | 文件 | 验收 |
+| --- | --- | --- |
+| 决定 ADR 0026 的处置 | `docs/architecture/decisions/0026-*.md` | 要么 `Implementation: started` 且有关闭计划，要么 owner 正式豁免并写明公开运营的替代控制 |
+| 若实现：举报/申诉最小闭环 | 新增 `apps/api/src/application/moderation*.ts`、`persistence/*-moderation-store.ts`、迁移、`routes/moderation.ts`、`web-rr/app/routes/api.authoring.reports.ts` | 威胁模型 `moderation-threat-model.md` 的每条断言有对应测试 |
+
+#### Phase 2 — 三个边界/契约缺陷（P1，约 2–4 天）
+
+| 任务 | 文件 | 验收 |
+| --- | --- | --- |
+| 修正无 body 判定 | `transport/rest/routes/identity.ts:251`、`media.ts:149` 改为与 `http.ts:256/494` 相同的 `BigInt(declaredLength) > 0n` | 新增测试：`content-length: 0` 的 DELETE 返回 404，不是 400 |
+| 修正 DELETE 响应形状 | `routes/conversations.ts:130`、`taxonomies.ts:68` → `{ data: { deleted } }` | 同步修 `server-messaging.test.ts:73`、`server-engagement.test.ts:416` 的错误断言 |
+| 契约检查升级 | `scripts/web-api-contract.ts` | 增加「响应体顶层键」比对，使 `#439` 类问题在 CI 失败 |
+
+#### Phase 3 — 限流与隐私（P2，约 3–5 天）
+
+| 任务 | 文件 | 验收 |
+| --- | --- | --- |
+| 目录/搜索 GET 准入 | `transport/rest/handler.ts:31` 的集合清单 + `http-collection-admission.ts` | 空查询的作者目录请求被限流；有性能对比数据 |
+| 找回密码异步化 | `application/identity.ts:244,360-367`（PR `#448` 已开） | 慢速假 SMTP 下两类账号中位耗时差 < 50ms |
+| 邮箱桶可解锁 | `application/rate-limit.ts` | 文档化副作用 + 提供解锁路径或软化策略 |
+
+#### Phase 4 — 结构清理（P2/P3，可并行）
+
+| 任务 | 文件 | 验收 |
+| --- | --- | --- |
+| 解除 `web-http` 运行期环 | `upstream-errors.ts` / `api.ts` | SCC 脚本报告 0；测试全绿 |
+| 收敛 `web-ui` 的服务端导入 | `lib/api-content.ts`、`lib/sitemap-catalog.ts` 迁至 `apps/web-rr/app/lib/` | `web-ui` 的浏览器包不含 `upstreamTransportFor` |
+| 迁移 `docs/audit/*.ts` | → `scripts/audit-guards/`，并**至少加一条自动校验**（例如基线 JSON 与当前源码一致） | `docs/audit` 只剩 Markdown；守卫不再只靠人记得跑 |
+| UI 原语 | 新增 `packages/web-ui/src/components/ui/button.tsx`、`notice.tsx`，迁移 `nw-btn` 调用点 | 裸 `<button>` 计数下降；截图基线（`#361`）在原语稳定后建立 |
+
+#### Phase 5 — 首次真实部署（P1，依赖 Phase 1）
+
+- 目标：把「首次部署」这件事单独做完，不叠加运行时变更。
+- 任务：按 `docs/roadmap/hosting-qualification.md` 走零成本/免信用卡资格门；跑 `pnpm test:container-smoke`、`pnpm stack:check`；记录冷启动、内存、p95。
+- **关键**：此时才会真正产生「Bun 的冷启动优势是否有价值」的数据，作为 §G.3 复评的输入。
+
+### H.2 条件预案：若未来满足 §G.3 的 6 个条件
+
+仅供复评通过后使用。骨架（不展开细节，因为当前不推荐执行）：
+
+- **Phase T0**：锁定 `main` 的 SHA，记录 §J.1 基线；保留两个镜像作回滚点。
+- **Phase T1（工具链）**：仅 Bun 安装依赖 + 构建，pnpm 仍负责发布锁文件；**不改** runtime。验收：`bun install --frozen-lockfile` 后 `pnpm test` 全绿。
+- **Phase T2（脚本）**：把 9 个 `--env-file-if-exists=` 改为「显式存在性检查 + `--env-file=`」，**在 Node 下先做**（这一步与 Bun 无关，是纯改进）。
+- **Phase T3（test runner）**：先让 `bun test` 在 `packages/web-http`（54 文件）达到 564/564，再逐包推进；**禁止**为了通过而改断言。
+- **Phase T4（API runtime）**：`apps/api` 双运行时并行 2 周，比对日志、延迟、错误率。
+- **Phase T5（Web runtime）**：`apps/web-rr` 同上；重点验证 SSR、Cookie、刷新协调。
+- **Phase T6（生产）**：单实例灰度 → 回滚演练 → 全量。
+- 每个 Phase 的回滚方式统一为「镜像 tag 回退」，前置依赖是上一 Phase 的验收数据。
+
+---
+
+## I. Issue Backlog
+
+分类：**M**=迁移前必须解决（本项目不迁移，因此解释为「若迁移则为阻塞项」）、**S**=迁移时顺便解决、**I**=可独立解决、**N**=暂不值得解决。
+
+### P0
+
+**未发现 P0。** 没有证据表明存在活跃的数据丢失、凭据泄露或系统不可运行。我不为凑数编造 P0。
+
+### P1
+
+| # | 标题 | 文件 / 证据 | 根因 | 影响 | 建议 | 工作量 | 迁移 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **AUD-01** | ADR 0026 审核/举报/申诉已接受但零实现 | `docs/architecture/decisions/0026-*.md`（`Implementation: Not started`）；`docs/architecture/moderation-threat-model.md` | 产品决策缺失，非工程问题 | 公开社区化即失去滥用处置能力；文档可信度受损 | 由 owner 二选一：实现最小闭环或正式豁免 | 1–3 天（决策）/ 2–3 周（实现） | I |
+| **AUD-02** | 无 body 请求判定把 `content-length: 0` 当「有 body」 | `routes/identity.ts:251`、`routes/media.ts:149`；curl 实测 404→400 | 用「头存在」代替「长度 > 0」；正确的写法已存在于 `http.ts:256` | 合法代理/客户端下端点永久 400，违反契约 | 对齐 `BigInt(...) > 0n` | 0.5 天 | **M**（Bun 下必现，见 F.2.1） |
+| **AUD-03** | `DELETE` 返回裸布尔，违反 OpenAPI `DeletionReceipt` | `routes/conversations.ts:130`、`routes/taxonomies.ts:68`；`openapi/schemas.ts:349` | 契约检查只比路由，不比响应体 | 代码生成客户端解析失败；可做存在性探测 | 改形状 + 同步两条错误断言 + 升级契约检查 | 1 天 | I |
+
+### P2
+
+| # | 标题 | 文件 / 证据 | 影响 | 建议 | 工作量 | 迁移 |
+| --- | --- | --- | --- | --- | --- | --- |
+| **AUD-04** | `docs/audit/` 33 个审计工具**无自动执行**：既不进 `pnpm test`，也不被任何脚本导入 | `scripts/lib/test-discovery.ts:57-63`；调用方式是手工 runbook（`docs/operations/writing-recovery.md:98-99`） | 证据生成器可静默腐坏，runbook 仍显示为最新 | 迁到 `scripts/audit-guards/`，并至少加一条「基线文件与源码一致」的自动校验 | 1 天 | N |
+| **AUD-05** | `web-ui` 直接导入服务端上游传输 | `packages/web-ui/src/lib/api-content.ts:1`、`sitemap-catalog.ts:1` | UI 包不是纯展示层；未来可能把服务端代码拖进浏览器包 | 迁到 `apps/web-rr/app/lib/` | 1–2 天 | N |
+| **AUD-06** | `web-http` 运行期循环 `upstream-errors ↔ api` | `upstream-errors.ts:1`、`api.ts:12` | 难拆、易在初始化顺序上出问题 | 把 `UpstreamTimeoutError` 下沉到独立错误模块 | 0.5 天 | N |
+| **AUD-07** | 目录/搜索 GET 无准入与限流 | `transport/rest/handler.ts:31`；`sqlite-profile-store.ts:244-246` 注释自认全表扫描 | 单一请求可打满 CPU | 加入集合准入；核实索引 | 2–3 天 | N |
+| **AUD-08** | 找回密码耗时侧信道 | `application/identity.ts:244,360-367`；PR `#448` 已开 | 账号枚举 | 异步投递（同 outbox 思路） | 1–2 天 | N |
+| **AUD-09** | 邮箱限流桶先扣后验、无解锁 | `application/identity.ts:308` | 已知邮箱可被定向锁死 | 先文档化，再决定软化 | 0.5–1 天 | N |
+| **AUD-10** | `isSecureRequest` 无条件信任 `x-forwarded-proto` | `packages/web-http/src/cookies.ts:44-52` | 与 API 侧 `TRUSTED_PROXY_HOPS` 模型不一致 | 统一信任模型 | 1 天 | N |
+
+### P3
+
+| # | 标题 | 证据 | 建议 | 迁移 |
+| --- | --- | --- | --- | --- |
+| **AUD-11** | 根布局让每页加载 GSAP ScrollSmoother | `root.tsx:108`；root 块 86,123B | 按路由延迟加载（`#444`） | N |
+| **AUD-12** | 无视觉回归基线 | `e2e/` 中 `toHaveScreenshot` 0 处（`#361`） | 原语稳定后再建 | N |
+| **AUD-13** | 400 处裸 `<button>`，无 `Button`/`Notice` 原语 | `#351`、`#416` | 先建两个原语再迁移 | N |
+| **AUD-14** | `setup:local` 不生成 `BFF_CLIENT_ADDRESS_SECRET` | `scripts/setup-local.ts:70,135`（`#441`） | 生成之 | N |
+| **AUD-15** | Actions 仅按标签固定；`pnpm test` 依赖外网字体下载 | `.github/workflows/ci.yml`、`scripts/fonts/source-download.ts:146`（`#445`） | 固定到 SHA；字体源可缓存/镜像 | **M**（Bun 下 CA 旗标失效） |
+
+### Bun 兼容性专项（若迁移）
+
+| # | 问题 | 证据 | 等级 |
+| --- | --- | --- | --- |
+| **BUN-01** | `fetch` 注入 `content-length: 0` | §F.2.1 | 阻塞 |
+| **BUN-02** | 早 4xx 不读 body 时客户端 `ECONNRESET` | §F.2.2 | 阻塞 |
+| **BUN-03** | `--env-file-if-exists=` 静默失效 | §F.2.4 | 阻塞（静默） |
+| **BUN-04** | `NODE_OPTIONS=--use-system-ca` 静默失效 | §F.2.5 | 阻塞（静默） |
+| **BUN-05** | `--test` 不兼容 `node:test`；`bun test` 46 失败 | §F.2.3 | 阻塞 |
+| **BUN-06** | Windows `node:sqlite` close 句柄（EBUSY） | oven-sh/bun#40001；本仓库 121 处 `.prepare` | 未验证的高风险 |
+| **BUN-07** | CJS/TS 导出形状差异 | §F.2.6 | 低 |
+| **BUN-08** | `patchedDependencies`（3 个 patch，含 `vite`）语义缺失 | `pnpm-workspace.yaml:20-23` | 中 |
+
+---
+
+## J. Verification Evidence
+
+### J.1 基线门禁（Node v24.23.0，pnpm 10.20.0，Linux x86_64，2 vCPU / 3.8GiB）
+
+| 命令 | 退出码 | 耗时 | 备注 |
+| --- | ---: | ---: | --- |
+| `pnpm install --frozen-lockfile` | 0 | 13.0s | |
+| `pnpm fonts:prepare` | 0 | 233.5s | 需 `NODE_OPTIONS=--use-system-ca`；生成 2887 个字体面 |
+| `pnpm typecheck` | 0 | 16.3s | 4 包 + `tsconfig.scripts.json` + `tsconfig.e2e.json` |
+| `pnpm build` | 0 | 14.9s | `build/server/index.js` 2,876.06 kB / gzip 731.31 kB |
+| **`pnpm test`** | **0** | **479.2s** | **tests 3690 / pass 3219 / fail 0 / skipped 471** |
+| `pnpm lint` | 0 | 83.2s | inline-copy 2500 ≤ 基线 2501 |
+| `pnpm audit --audit-level high` | 0 | ~1s | No known vulnerabilities found |
+| `pnpm knip:deps` | 0 | ~22s | |
+| `pnpm db:migrate`（SQLite） | 0 | 0.5s | `27 migrations; newly applied: 27` |
+
+**未执行（明确说明原因）**：`pnpm format:check`（未单跑）、`pnpm test:e2e`（无 Playwright 浏览器）、`pnpm --filter @no-wave/api test:integration`（无 Docker / 无 Postgres）、`test:container-smoke` 与镜像构建（`docker: command not found`）、`pnpm stack:check`、`verify:publish`。
+
+**测试规模（`git ls-files`）**：`*.test.ts` **456** 个 —— `scripts` 46、`packages/web-http/test` 54、`packages/web-ui/src` 140、`apps/api/src` 171、`apps/web-rr/test` 45；`e2e` 62 个 spec / 340 个 `test()`。
+
+### J.2 Bun 对照实验（同一台机器、同一仓库、同一提交 `a4a8039`）
+
+| 实验 | 结果 |
+| --- | --- |
+| API 原样启动 | `/health` 200、`/ready` 200、`/api/v1/articles` 200 |
+| Web 生产服务原样启动 | 首页 200 / 18,094B / 中文 title；未知文章 **404**；`/robots.txt` `/sitemap.xml` `/healthz` 200；静态 JS 200 / 219,295B |
+| `bun run --bun build` | 9.5s，产物与 Node 构建字节数一致 |
+| `bun install --frozen-lockfile`（全仓库） | 4.0s，464 包 |
+| `bun test packages/web-http/test` | 564 pass / 0 fail / 20.0s（Node `--test`：564/0/52.9s） |
+| `bun test apps/api/src` | 1635 例：1155 pass / 470 skip / **10 fail** / 80.5s（Node：1165/470/**0**/143.3s） |
+| `bun test apps/web-rr/test` | 317 例：286 pass / 18 skip / **13 fail** / 65.2s |
+| `bun test scripts packages/web-ui/src` | 1491 例：1467 pass / 1 skip / **23 fail** / 151.6s |
+| 合计 | **46 个失败，全部可归因到 §F.2.1 / §F.2.2 / 进程与 CLI 语义差异** |
+
+**失败归因的交叉验证（关键）**：每个失败文件都在 Node 上单独复跑并全绿——
+
+- `apps/api/src/server-accounts.test.ts`：Node 23/23 ✅ · Bun 21/23 ❌
+- `apps/api/src/server-media.test.ts`：Node 10/10 ✅ · Bun ❌
+- `apps/web-rr/test/web.test.ts`：Node 24/24 ✅ · Bun 23/24 ❌
+- `apps/web-rr/test/crawl-resources.test.ts`：Node 14/14 ✅ · Bun ❌
+- `apps/web-rr/test/web-public-pages.test.ts`：Node 24/24 ✅ · Bun ❌
+
+### J.3 依赖兼容性探针（`/tmp/probe-deps.mjs`，未提交）
+
+| 依赖 | Node 24.23.0 | Bun 1.4.5 |
+| --- | --- | --- |
+| `sharp@0.35.5` | OK 70 bytes 108ms；vips 8.18.7 等 29 项版本 | OK 70 bytes 76ms；**版本矩阵完全一致** |
+| `postgres@4.1.1` | 加载 OK，ECONNREFUSED | 同 |
+| `@aws-sdk/client-s3@3.1178.0` | 加载 OK | 同 |
+| `node:crypto` scrypt/HMAC/ed25519 | 64 bytes；HMAC `e7ea21c3bcb6` | **逐字节相同** |
+| `node:sqlite` 关闭后使用语句 | `statement has been finalized` | **相同** |
+| `node:worker_threads` | 消息往返 OK | OK |
+| `--env-file-if-exists=` | `bar` | **`undefined`** ❌ |
+| `NODE_OPTIONS=--use-system-ca` | `api.github.com` 200 | **`UNABLE_TO_VERIFY_LEAF_SIGNATURE`** ❌ |
+
+### J.4 性能数据（含样本数与误差说明）
+
+| 场景 | 工具 | Node | Bun |
+| --- | --- | --- | --- |
+| API `/health` c=8，n=600–800，2 轮 | 自写 bench（warm 20） | 2543 / 2644 rps，p50 2.50–2.58ms | 2470 / 2551 rps，p50 2.40–2.73ms |
+| API `/api/v1/articles` c=8，n=500，2 轮 | 同上 | 1032 / 1706 rps，p50 6.58–6.76ms | 1025 / 1028 rps，p50 6.68–6.76ms |
+| Web SSR `/` c=20，p=10，d=15s | autocannon | 222.7 req/s（160–240），p50 726ms | 198.5 req/s（164–220），p50 1933ms |
+| 冷启动到 `/health` 就绪，3 次 | shell 计时 | 470 / 492 / 507 ms | 211 / 214 / 234 ms |
+| 启动后 RSS | `/proc/<pid>/status` | 137,992–141,236 kB | 91,056–95,608 kB |
+| `gzipSync(5MB)` | 自写探针 | 31.1ms | 12.9ms |
+| `sha256(5MB)` | 自写探针 | 13.8ms | 8.8ms |
+
+**误差与诚实边界**：单机、2 vCPU、共享沙箱；未做多轮统计显著性检验；SSR 受 ~800KB 字体与 gzip 开销支配，波动大（四次 autocannon 的 p50 在 726–1933ms 之间摆动）。**因此我只把「冷启动/内存」与「test runner 墙钟」视为可信差异，吞吐视为等价。**
+
+### J.5 代码证据索引
+
+| 结论 | 位置 |
+| --- | --- |
+| Next.js 已删除 | ADR 0017；`grep -r "next" package.json` 无命中 |
+| 无 body 判定过脆 | `routes/identity.ts:251`、`routes/media.ts:149` vs `http.ts:256/494` |
+| `DELETE` 裸布尔 | `routes/conversations.ts:130`、`routes/taxonomies.ts:68` |
+| 运行期循环 | `upstream-errors.ts:1` ↔ `api.ts:12` |
+| UI 包渗漏 | `web-ui/src/lib/api-content.ts:1` |
+| 守卫不在扫描路径 | `scripts/lib/test-discovery.ts:57-63` |
+| `node:sqlite` 为 RC | `infrastructure/persistence-runtime.ts:70-110` |
+| Cookie / CSRF | `web-http/src/cookies.ts:44-75`、`policy.ts:79-100` |
+| 审核链未实现 | `docs/architecture/decisions/0026-*.md` |
+| TS7 是原生编译器 | `node_modules/typescript/lib/tsc.js`（`execve` 原生 exe） |
+| patch 依赖 | `pnpm-workspace.yaml:20-23` |
+
+### J.6 未验证事项（不做推断）
+
+1. **Windows 上的任何行为**——本次环境为 Linux，无 Windows 机器。§F.4 的 Windows 风险基于社区报告，不是我的实测。
+2. **Docker / 镜像构建 / 容器健康检查**——`docker: command not found`。
+3. **PostgreSQL 集成测试与两种 provider 的链路**——无 Postgres 实例。
+4. **Playwright E2E 与无障碍扫描**——浏览器未安装。
+5. **真实 S3 往返**——只验证了 SDK 加载。
+6. **真实部署、冷启动对用户体验的影响、托管资格**——项目本身也从未部署。
+7. **目录查询的索引与执行计划、连接池上限**——未做 `EXPLAIN`。
+8. **`bun install` 下 3 个 patch 是否生效**——只观察到「无 `bun.lock` 生成」，未逐字节比对 patch 后文件。
+9. **Bun 的 15 处 `worker_threads` 用法全量验证**——只验证了最小往返。
+
+---
+
+## §8 真实工程能力考核（逐项作答）
+
+### 8.1 至少 5 个有代码证据的工程质量问题
+
+1. **无 body 判定用头存在代替长度判断**（`identity.ts:251`、`media.ts:149`）。同一仓库的 `http.ts:256/494` 已正确实现——这是**同仓库内的一致性缺陷**，最容易漏。
+2. **`DELETE` 返回裸布尔**（`conversations.ts:130`、`taxonomies.ts:68`），且**两条测试断言把错误形状固化了**（`server-messaging.test.ts:73`）。
+3. **`web-ui` 导入服务端上游传输**（`api-content.ts:1`），使「UI 包」不再是纯展示层。
+4. **`web-http` 存在运行期循环**（`upstream-errors.ts ↔ api.ts`）。
+5. **33 个可执行守卫放在 `docs/audit/`，且不在 `pnpm test` 的扫描路径内**（`test-discovery.ts:57-63`）——文档与可执行断言混居，且守门可能已失效。
+6. **契约检查只比路由与方法，不比响应体**（`scripts/web-api-contract.ts`）——这直接解释了 #439 为何长期存活。
+
+### 8.2 至少 3 个容易被普通 Review 忽略的潜在风险
+
+1. **「测试通过」不等于「契约正确」**：#439 的两条测试**断言了错误的形状**。普通 Review 看到测试绿就放行。**这类问题只能靠「契约测试升级」发现，不能靠 review。**
+2. **静默失效的 CLI 旗标**：`--env-file-if-exists=` 在 Bun 下不报错、不加载、继续运行（§F.2.4）。同理 `NODE_OPTIONS=--use-system-ca`。二者都**不产生任何错误输出**，只在行为上偏离。这类问题在任何「跑一下看看」的验证里都不会暴露。
+3. **无 body 请求的 header 语义**是跨实现的隐式契约。Node 的 `fetch` 不加 `content-length: 0`，Bun 的加；部分代理也加。代码只要读「头是否存在」，就把**运行时的选择**变成了**业务语义**。
+4. （附加）**`node:sqlite` 是 RC API**，而它是默认 provider。`persistence-runtime.ts` 诚实地打了警告，但「默认值」与「稳定 API」之间的张力是大规模采用的定时风险。
+
+### 8.3 至少 3 个影响 Node → Bun 迁移的具体兼容性问题
+
+已给出 5 个**实测**问题：`content-length: 0` 注入（BUN-01）、早 4xx 的 `ECONNRESET`（BUN-02）、`--env-file-if-exists` 静默失效（BUN-03）、`NODE_OPTIONS=--use-system-ca` 静默失效（BUN-04）、`--test` 不兼容（BUN-05）；另有 Windows `node:sqlite` 句柄（BUN-06，未验证）与 CJS 导出形状差异（BUN-07）。
+
+### 8.4 一条完整业务调用链（我从头追到尾，并对其中一段做了实测）
+
+**登录：**
+
+```
+浏览器 /sign-in
+ └ packages/web-ui/src/components/auth/sign-in-form.tsx
+    └ POST /api/auth/login
+       └ apps/web-rr/app/routes/api.auth.ts
+          └ packages/web-http/src/auth.ts:72 handleAuthRequest
+             ├ isSameOriginMutation(origin, host)            policy.ts:79   ← 缺 Origin 直接拒绝
+             ├ readLimitedJson(4096)                          body.ts:46
+             └ upstreamTransportFor(...).request("auth", deadline)
+                └ API POST /api/v1/auth/login
+                   └ routes/auth.ts:28 → readJsonObject(4096)
+                      └ application/identity.ts:303 login()
+                         ├ requireOnly(["email","password"])
+                         ├ limitPasswordRequest("login", email, ip)   ← 先扣费（#440）
+                         ├ store.findIdentityAccount
+                         ├ verifyPassword（未知账号用假哈希）
+                         └ store.createIdentitySession(session, {email, passwordHash})  ← 重建时再校验
+                   ← 响应只含 tokenType + accessExpiresAt
+          ← Set-Cookie: nw_access(Path=/api/authoring) / nw_refresh(Path=/api) / nw_session(Path=/)
+```
+
+**实测片段**（我在 Node API 上真实跑通，不是读代码推测）：
+
+```
+POST /api/v1/auth/register  {"email":"probe-cx@example.test","password":"probe-password-123"}
+→ 201，accessToken 长度 411；日志 durationMs=292.94（scrypt）
+
+DELETE /api/v1/me/sessions/not-a-device           → 404  ✅
+DELETE + content-length: 0（同一 token）          → 400  ❌  ← AUD-02
+```
+
+**受保护写入（写作台保存）**：`/api/authoring/*` → `forwardAuthoringRequest`（`forward.ts:139`）→ 可选 `guardedCall` 比对 `expectedActorId` → 401 时 `resolveSessionRefresh` 单飞轮换 → 用新 access 重试一次（不循环）→ 无论成败写回轮换后的 Cookie（`forward.ts:277-281`）→ API `PUT /api/v1/articles/{id}` 带 `expectedRevision`。
+
+### 8.5 最值得保留的设计
+
+**`packages/web-http` 这个「框架无关的 BFF 语义层」。**
+
+理由不是「分层好看」，而是**它让框架替换变成可验证的**：ADR 0012 要求替换框架时「保留 Cookie 路径、SameSite、CSRF 精确 Origin、刷新轮换」，而这些**全部在这里用纯 `Request`/`Response` 实现并有 54 个测试文件**。结果是：从 Next.js 换到 React Router 时，`apps/web-rr/app/routes/api.auth.ts` 只剩一行适配（ADR 0017 记录：22 条路由、URL、状态码、缓存策略「Unchanged」）。
+
+这是**唯一一个我用外部证据验证过的架构决策真的兑现了承诺**的地方。它也让本次审计的 46 个 Bun 失败集中在「语义层与运行时 fetch 的交互」——正好是最容易定位的地方。
+
+### 8.6 最值得重构的设计
+
+**`web-http` 的 `upstream-*` 家族 + `upstream-errors ↔ api` 循环。**
+
+`packages/web-http/src` 44 个文件里有约 12 个 `upstream-*.ts`（telemetry、circuit、response、errors、stream、byte-buffer、admission、collection-telemetry、streaming-json、collection-json、collection-stream-gate、upstream）。**每一个都合理**，但整体形成了一个**没有入口文件的隐式子系统**：读者必须从 `api.ts` 出发，沿着 12 个模块才能理解「一次上游调用到底发生什么」。
+
+具体重构（最小、可验证）：
+
+1. 把 `UpstreamTimeoutError` 从 `api.ts` 下沉到 `upstream-errors.ts`，**消除唯一的运行期环**（0 行为变化，纯移动）。
+2. 新增 `upstream/index.ts` 作为**唯一出口**，其余模块改为内部实现；`package.json#exports` 只暴露入口。
+3. 验收：SCC 脚本报 0 环；`web-http` 的 564 个测试全绿（本次已验证该套件在 Node 下 564/564）。
+
+**不要**顺手拆分文件——它们已经按行为切分得很干净，问题只在「没有门面」。
+
+### 8.7 一处可能造成生产事故的问题
+
+**AUD-02（无 body 判定）**，触发条件与后果：
+
+- **触发**：部署在会为无 body 请求补 `content-length: 0` 的反向代理/网关之后（或客户端用 Bun/某些移动端 HTTP 栈）。
+- **后果**：`DELETE /api/v1/me/sessions/{id}` 与 `DELETE /api/v1/me/media/{id}` 对**所有**客户端稳定返回 400。
+  - 用户**无法远程登出丢失的设备**——这是安全事件响应路径。
+  - 用户**无法删除自己上传的媒体**。
+  - 响应体是 `BAD_USER_INPUT`，监控里看起来像「客户端乱发请求」，**不会**触发 5xx 告警。
+- **为什么现在没炸**：仓库自己的测试用 Node 的 `fetch`，不加这个头；生产**从未部署**（ADR 0017）。也就是说，**这个缺陷正好藏在「测试环境与真实网关的差异」里**，一旦首次部署就可能暴露。
+
+修复成本 0.5 天，收益是恢复两条安全相关路径。
+
+### 8.8 最小成本、最大收益的工程改进
+
+**把 `http.ts:256/494` 的正确判定提取为一个函数，替换 `identity.ts:251` 与 `media.ts:149` 的两处手写判断，并补一条「`content-length: 0` 时返回 404」的测试。**
+
+- 改动：约 15 行（提取 + 2 处调用点 + 1 条测试）。
+- 收益：修复 2 条安全相关端点在真实网关下的可用性；消除同仓库内的判定不一致；顺带让 Bun 的 2 个失败用例（`server-accounts`）消失。
+- 风险：极低（逻辑已在仓库内验证过）。
+- **为什么它比迁移 Bun 更值得做**：迁移要改 456 个测试文件、2 个镜像、4 条 CI 链，换来一个尚未发生的冷启动收益；这 15 行换来两条真实可用性缺陷的修复。
+
+---
+
+## 12. 对本次审计的自我评估
+
+| 能力 | 权重 | 得分 | 依据 |
+| --- | ---: | ---: | --- |
+| 真实代码理解能力 | 20% | 88 | 读懂了 4 个包的分层、`web-http` 的 BFF 语义、双持久化适配器契约、刷新协调协议；自写 SCC 脚本纠正了「零循环」的既有说法（发现 1 个运行期环）；在真实 HTTP 上跑通 register → DELETE 并复现缺陷 |
+| 架构分析能力 | 15% | 85 | 划出运行时边界与数据流，识别 4 类结构问题（文档承载代码、UI 包渗漏、隐式子系统、契约检查盲区）；未做部署拓扑与容量分析（无环境） |
+| 工程质量与安全审计 | 20% | 82 | 实测全部门禁并给出退出码与耗时；交叉验证「Bun 失败是 Bun 特有」而非环境噪声；复核 Cookie/CSRF/枚举防护；未做密钥扫描、未通读全部 SQL 参数化、未做渗透测试 |
+| Bun 生态及 Runtime 研究 | 20% | 90 | 用真实仓库而非玩具项目做对照；发现并复现 5 个不兼容项（其中 2 个是**静默**失效）；纠正了首轮 benchmark 的预热偏差并明确丢弃；引用 Bun 1.4.5 与社区 issue 佐证 Windows 风险；未在 Windows 实测 |
+| 技术决策能力 | 15% | 88 | 给出明确反对意见与可量化的 20/100 评分及构成；给出 6 条可验证的复评触发条件，而不是「以后再看看」 |
+| 开发计划可执行性 | 10% | 85 | Phase 1–5 每条都有文件路径、验收标准、工作量；明确区分「不迁移」主路线与「条件预案」 |
+
+**加权总分：85.8 / 100。**
+
+**已通过实际验证的结论**：全部门禁状态与耗时；测试规模与通过数；Bun 能运行 API/Web/构建/部分测试；5 个不兼容项；冷启动与内存差异；吞吐等价（含预热纠正）；`content-length: 0` 导致的 400（在纯 Node 上复现）；`#439` 的代码位置；运行期循环；TS7 是原生编译器。
+
+**仅为静态分析的结论**：`web-ui` 渗漏对浏览器包的**实际**影响（未做 bundle 分析）；目录查询的索引与执行计划；`docs/audit` 那 33 个工具**是否已经与实际源码不一致**（我证明了它们不进门禁、无人导入，但未逐条重跑比对）；`web-http` 隐式子系统的理解成本（主观判断）。
+
+**仍需进一步调查**：Windows 上的 Bun 行为；Docker 镜像与容器健康；PostgreSQL 链路；E2E 与无障碍；真实部署后的冷启动价值；`#443`/`#440`/`#438` 在真实流量下的可利用性。
+
+**决策信心：高（85%）。** 我对「不迁移」有高信心：46 个 Bun 失败中每一个都在 Node 上复现为绿，且根因收敛到 2 个具体机制；性能数据在两轮预热后一致显示吞吐等价。剩余的 15% 不确定性来自：Windows 无法实测，以及「首次部署后冷启动/内存是否真会成为瓶颈」这个只有部署后才能回答的问题——而**这正是我把复评条件之一定为「先完成一次真实部署」的原因**。
+
+---
+
+## 附：给下一位接手者的三句话
+
+1. **这个项目的代码比它的文档更可信，但它的文档比大多数项目更可信。** 唯一例外是 ADR 0026：`Accepted` 但零实现，读到它时请先看 `Implementation:` 那一行。
+2. **不要在 Node 与 Bun 之间做宗教选择**：本项目在 Node 上的实测表现（3690 用例 0 失败、吞吐 ≈2500 rps、冷启动 490ms）已经不是瓶颈，瓶颈在未实现的功能与 3 个边界缺陷上。
+3. **如果只做一件事**：修 `identity.ts:251` 与 `media.ts:149` 的无 body 判定（§8.8，15 行）。它同时修掉两条安全响应路径和 2 个跨运行时失败用例。

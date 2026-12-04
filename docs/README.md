@@ -63,6 +63,7 @@ Architecture decision records and their Accepted/Superseded status live in the [
 - [Host qualification: does the deployment survive the host?](operations/host-qualification.md) — Status: active
 - [Account mail: off until you switch it on](operations/mail-setup.md) — Status: active
 - [Neon deployment and operations](operations/neon-deployment.md) — Status: active
+- [Moderation：人工审核与申诉处置手册](operations/moderation-review.md) — Status: active
 - [Notification worker — standalone operation contract](operations/notification-worker.md) — Status: active
 - [Notion durable import jobs：默认关闭的操作切片](operations/notion-import-jobs.md) — Status: active
 - [有限只读运维监测：规则、事件确认与恢复演练](operations/operational-monitor.md) — Status: active
@@ -101,6 +102,7 @@ Architecture decision records and their Accepted/Superseded status live in the [
 
 ## docs/audit
 
+- [全面技术审计与 Node.js → Bun 迁移可行性评估（2026-12-04）](audit/full-audit-and-bun-migration-2026-12.md) — Status: active
 - [Roadmap evidence review](audit/2026-11-roadmap-evidence.md) — Status: archived
 - [UI polish decisions: reading, writing and error pages](audit/2026-11-ui-polish-decisions.md) — Status: archived
 - [#331 公钥-only 历史证据审阅：审阅与验收记录](audit/alert-evidence-review.md) — Status: archived

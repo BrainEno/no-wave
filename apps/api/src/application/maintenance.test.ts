@@ -68,6 +68,7 @@ test("a backlog is drained over bounded passes, and the run stops when a pass re
   assert.deepEqual(report.failures, []);
   assert.deepEqual(report.removed, {
     sessions: 5, rateLimits: 5, revokedSessions: 5, identityTokens: 5, articles: 5,
+    moderationReports: 0, moderationAuditEntries: 0, moderationHolds: 0, moderationCases: 0,
   });
   assert.equal(calls.identity, 3);
   assert.equal(calls.articles.length, 3);
@@ -247,4 +248,74 @@ test("an error is reduced to a class name, or to a fixed placeholder when it has
     assert.deepEqual(report.failures, [{ task: "identity-prune", errorName: expected }], String(thrown));
     assert.equal(report.ok, false);
   }
+});
+
+/**
+ * The moderation retention sweep (ADR 0026).
+ *
+ * The evidence goes 90 days after the case closed and the minimal audit record
+ * a year after that. The sweep only runs where moderation is switched on: an
+ * instance that has not closed its moderation gates must not touch the tables
+ * at all, and a sweep that ran anyway would delete rows an operator still
+ * needs.
+ */
+test("the moderation sweep runs only where moderation is switched on", async () => {
+  const calls: string[] = [];
+  const store = {
+    async pruneExpiredIdentityState() {
+      calls.push("identity");
+      return { sessions: 0, rateLimits: 0, revokedSessions: 0, identityTokens: 0 };
+    },
+    async purgeExpiredArticles() {
+      calls.push("articles");
+      return { purged: 0 };
+    },
+    async purgeExpiredModerationRecords(input: { now: string }) {
+      calls.push(`moderation:${input.now}`);
+      // A real sweep finds nothing the second time: what it removed the first
+      // time is gone. Without that, the run would never converge.
+      const first = calls.filter((call) => call.startsWith("moderation:")).length === 1;
+      return first
+        ? { reports: 2, auditEntries: 1, holds: 3, cases: 4 }
+        : { reports: 0, auditEntries: 0, holds: 0, cases: 0 };
+    },
+  };
+
+  const off = await runMaintenance({ store, env: {} });
+  assert.equal(calls.includes("moderation:2026-01-01T00:00:00.000Z"), false);
+  assert.equal(off.removed.moderationReports, 0);
+
+  const now = new Date("2026-01-01T00:00:00.000Z");
+  const on = await runMaintenance({ store, env: { MODERATION_ENABLED: "true" }, now });
+  assert.equal(calls.includes(`moderation:${now.toISOString()}`), true, "the sweep ran");
+  assert.equal(on.removed.moderationReports, 2);
+  assert.equal(on.removed.moderationAuditEntries, 1);
+  assert.equal(on.removed.moderationHolds, 3);
+  assert.equal(on.removed.moderationCases, 4);
+  assert.equal(on.ok, true);
+});
+
+/**
+ * A failing moderation sweep is reported, not swallowed.
+ *
+ * The three sweeps are independent: one broken query must not hide the rest of
+ * the batch, and a run that cannot complete a sweep cannot claim convergence.
+ */
+test("a failing moderation sweep is reported and stops the run", async () => {
+  const store = {
+    async pruneExpiredIdentityState() {
+      return { sessions: 0, rateLimits: 0, revokedSessions: 0, identityTokens: 0 };
+    },
+    async purgeExpiredArticles() {
+      return { purged: 0 };
+    },
+    async purgeExpiredModerationRecords() {
+      throw new Error("the moderation tables are not there");
+    },
+  };
+  const report = await runMaintenance({ store, env: { MODERATION_ENABLED: "true" } });
+  assert.equal(report.ok, false);
+  assert.equal(report.failures.length, 1);
+  assert.equal(report.failures[0]?.task, "moderation-purge");
+  assert.equal(report.converged, false);
 });

@@ -12,6 +12,7 @@ import { handleAuthorRoutes } from "./authors.ts";
 import { handleTaxonomyRoutes } from "./taxonomies.ts";
 import { handleImportRoutes } from "./imports.ts";
 import { handleNotionJobRoutes } from "./notion-jobs.ts";
+import { handleModerationRoutes } from "./moderation.ts";
 import { enforceWriteRateLimit } from "./write-rate-limit.ts";
 
 /**
@@ -39,4 +40,5 @@ export const REST_ROUTE_GROUPS: readonly RestRouteGroup[] = Object.freeze([
   handleTaxonomyRoutes,
   handleImportRoutes,
   handleNotionJobRoutes,
+  handleModerationRoutes,
 ]);

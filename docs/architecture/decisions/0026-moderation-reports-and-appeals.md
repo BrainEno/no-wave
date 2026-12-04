@@ -1,8 +1,9 @@
 # ADR 0026: Reports, scoped moderation and independent appeals
 
-- Status: **Accepted — design accepted 2026-11-07; nothing implemented, and P1/P5–P10 are release gates**
-- Implementation: Not started — no moderation schema, migration, service, REST route, audit log or UI exists; §9 gates still block implementation.
+- Status: **Accepted — design accepted 2026-11-07; the engineering half is implemented since 2026-12-04, and P1/P5–P10 remain release gates**
+- Implementation: Partial — the schema, migrations, service, REST routes, hold enforcement and the retention sweep exist since 2026-12-04; see [the moderation runbook](../../operations/moderation-review.md). The feature is **off by default** (`MODERATION_ENABLED` unset means off), no UI exists, and §9's gates are **not** closed by the implementation: they are decisions about the data, the law and the operation, and none of them can be closed in code review.
 - Date: 2026-11-05
+- Amended: 2026-12-04 — the moderation chain is implemented, and this record says what that does and does not change
 - Relates to: [issue #72](https://github.com/BrainEno/no-wave/issues/72),
   [ADR 0016](0016-editorial-taxonomy-and-editor-role.md),
   [ADR 0010](0010-sqlite-first-and-online-provider-cutover.md),
@@ -18,6 +19,27 @@ uphold (P9), reviewer independence after roster deletion (P10), and the reason t
 rubric that turn a report count into a verdict (P1). Until each is resolved — or explicitly gated
 with a documented operational procedure — the answer to "can we ship this?" is no, and no paths in
 §7 exist.
+
+**Amended 2026-12-04: the engineering half now exists, and the gates are still open.**
+The schema, the migrations, the service, the REST routes, the hold enforcement on the public
+reads, the audit trail and the retention sweep are implemented, and they are covered by tests. That
+changes the *state* of the decision — the feature is no longer "accepted but absent" — and it
+changes nothing else:
+
+- the feature is **off by default** and stays off until §9 is closed; `MODERATION_ENABLED` unset
+  means off, and the moderation routes answer `503 MODERATION_UNAVAILABLE` while it is off;
+- no UI exists, and the reviewer workflow is the [runbook](../../operations/moderation-review.md);
+- §9's gates are unchanged. A working queue does not supply a legal basis (P8), a key lifecycle
+  (P5), a cache-invalidation plan (P6), a ratified taxonomy (P1), a hold-duration policy (P9) or a
+  reviewer-independence rule that survives a deleted roster (P10);
+- the constants this implementation ships — the 30-day appeal window, the 90-day evidence clock and
+  the one-year audit clock — are the values §1 recorded, and they are **provisional**: they are the
+  platform's defaults, not an approval. The 180-day escalation of P3 is recorded in §1 and §9 but
+  **has no implementation**: nothing escalates an unresolved case, and nothing ends an upheld hold
+  (P9).
+
+So the answer to "can we ship this?" is still no. What changed is that when the owner does decide,
+there is something to decide *about*.
 
 What acceptance does establish: the scope (one-message reports, administrator-only first release,
 independent appeals), the retention clocks after final closure (§6), and the three decisions recorded

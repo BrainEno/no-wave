@@ -30,8 +30,8 @@ from a code change.
 
 ## Slice ownership
 
-The port table declares 105 methods; each provider's slices own
-104 of them (all but `health`) plus the 6 media
+The port table declares 120 methods; each provider's slices own
+119 of them (all but `health`) plus the 6 media
 methods. `health` and PostgreSQL's optional `transaction` are composed by the entry point.
 
 | Provider | Slice | Factory | Methods |
@@ -42,6 +42,7 @@ methods. `health` and PostgreSQL's optional `transaction` are composed by the en
 | postgres | `postgres-identity-store.ts` | `createPostgresIdentityStore` | 20 |
 | postgres | `postgres-import-store.ts` | `createPostgresImportStore` | 5 |
 | postgres | `postgres-media-store.ts` | `createPostgresMediaStore` | 6 |
+| postgres | `postgres-moderation-store.ts` | `createPostgresModerationStore` | 15 |
 | postgres | `postgres-notification-store.ts` | `createPostgresNotificationStore` | 7 |
 | postgres | `postgres-notion-jobs-store.ts` | `createPostgresNotionJobsStore` | 11 |
 | postgres | `postgres-outbox-store.ts` | `createPostgresOutboxStore` | 4 |
@@ -54,6 +55,7 @@ methods. `health` and PostgreSQL's optional `transaction` are composed by the en
 | sqlite | `sqlite-identity-store.ts` | `createSqliteIdentityStore` | 20 |
 | sqlite | `sqlite-import-store.ts` | `createSqliteImportStore` | 5 |
 | sqlite | `sqlite-media-store.ts` | `createSqliteMediaStore` | 6 |
+| sqlite | `sqlite-moderation-store.ts` | `createSqliteModerationStore` | 15 |
 | sqlite | `sqlite-notification-store.ts` | `createSqliteNotificationStore` | 7 |
 | sqlite | `sqlite-notion-jobs-store.ts` | `createSqliteNotionJobsStore` | 11 |
 | sqlite | `sqlite-outbox-store.ts` | `createSqliteOutboxStore` | 4 |
@@ -71,6 +73,7 @@ methods. `health` and PostgreSQL's optional `transaction` are composed by the en
 - `sqlite-identity-store.ts`: `createIdentityAccount`, `findIdentityAccount`, `createIdentitySession`, `findIdentityRefreshSession`, `rotateIdentityRefresh`, `revokeIdentityRefresh`, `revokeSession`, `issueIdentityToken`, `findIdentityMailDelivery`, `consumeIdentityToken`, `replaceIdentityPassword`, `listIdentitySessions`, `revokeIdentitySession`, `revokeIdentitySessions`, `markIdentityEmailVerified`, `findIdentityAccountByUserId`, `setIdentityEmail`, `findIdentityCredentials`, `pruneExpiredIdentityState`, `consumeRateLimit`
 - `sqlite-import-store.ts`: `getExternalContentLink`, `listExternalContentLinks`, `upsertExternalContentLink`, `getImportPlanGeneration`, `commitNotionImportWork`
 - `sqlite-media-store.ts`: `createMediaAsset`, `getMediaAsset`, `listMediaAssets`, `listMediaScanRows`, `listReferencesForAssets`, `deleteUnusedMediaAsset`
+- `sqlite-moderation-store.ts`: `createModerationReport`, `getModerationReport`, `listModerationCases`, `getModerationCase`, `createModerationDecision`, `markModerationDecisionNoticed`, `getModerationDecision`, `getModerationDecisionForCase`, `createModerationAppeal`, `getModerationAppeal`, `resolveModerationAppeal`, `listActiveModerationHolds`, `recordModerationAudit`, `listModerationAudit`, `purgeExpiredModerationRecords`
 - `sqlite-notification-store.ts`: `deliverMessageNotifications`, `listNotifications`, `getUnreadNotificationCount`, `markAllNotificationsRead`, `markNotificationRead`, `createNotification`, `createNotifications`
 - `sqlite-notion-jobs-store.ts`: `findMyNotionImportJobRequest`, `readNextNotionImportJobInput`, `enqueueNotionImportJob`, `getMyNotionImportJob`, `listMyNotionImportJobs`, `cancelNotionImportJob`, `claimNotionImportJob`, `heartbeatNotionImportJob`, `finishNotionImportJob`, `sweepNotionImportJobs`, `notionImportJobBacklog`
 - `sqlite-outbox-store.ts`: `claimOutboxEvents`, `markOutboxDelivered`, `rescheduleOutboxEvent`, `outboxBacklog`
@@ -86,6 +89,7 @@ methods. `health` and PostgreSQL's optional `transaction` are composed by the en
 - `postgres-identity-store.ts`: `createIdentityAccount`, `findIdentityAccount`, `createIdentitySession`, `findIdentityRefreshSession`, `rotateIdentityRefresh`, `revokeIdentityRefresh`, `revokeSession`, `issueIdentityToken`, `findIdentityMailDelivery`, `consumeIdentityToken`, `replaceIdentityPassword`, `listIdentitySessions`, `revokeIdentitySession`, `revokeIdentitySessions`, `markIdentityEmailVerified`, `findIdentityAccountByUserId`, `setIdentityEmail`, `findIdentityCredentials`, `pruneExpiredIdentityState`, `consumeRateLimit`
 - `postgres-import-store.ts`: `getExternalContentLink`, `listExternalContentLinks`, `upsertExternalContentLink`, `getImportPlanGeneration`, `commitNotionImportWork`
 - `postgres-media-store.ts`: `createMediaAsset`, `getMediaAsset`, `listMediaScanRows`, `listReferencesForAssets`, `listMediaAssets`, `deleteUnusedMediaAsset`
+- `postgres-moderation-store.ts`: `createModerationReport`, `getModerationReport`, `listModerationCases`, `getModerationCase`, `createModerationDecision`, `markModerationDecisionNoticed`, `getModerationDecision`, `getModerationDecisionForCase`, `createModerationAppeal`, `getModerationAppeal`, `resolveModerationAppeal`, `listActiveModerationHolds`, `recordModerationAudit`, `listModerationAudit`, `purgeExpiredModerationRecords`
 - `postgres-notification-store.ts`: `listNotifications`, `getUnreadNotificationCount`, `markAllNotificationsRead`, `markNotificationRead`, `createNotification`, `createNotifications`, `deliverMessageNotifications`
 - `postgres-notion-jobs-store.ts`: `findMyNotionImportJobRequest`, `readNextNotionImportJobInput`, `enqueueNotionImportJob`, `getMyNotionImportJob`, `listMyNotionImportJobs`, `cancelNotionImportJob`, `claimNotionImportJob`, `heartbeatNotionImportJob`, `finishNotionImportJob`, `sweepNotionImportJobs`, `notionImportJobBacklog`
 - `postgres-outbox-store.ts`: `claimOutboxEvents`, `markOutboxDelivered`, `rescheduleOutboxEvent`, `outboxBacklog`

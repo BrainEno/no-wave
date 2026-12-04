@@ -90,6 +90,18 @@ export const REST_ROUTES: readonly RestRoute[] = Object.freeze([
     segments: [literal("me"), literal("notifications"), param("id"), literal("read")],
   },
 
+  // ADR 0026: reports, the subject's own decisions and appeals, and the
+  // administrator's queue. The administrator paths are namespaced under
+  // `admin` so they cannot collide with a user id segment.
+  { id: "reports", methods: ["POST"], segments: [literal("reports")] },
+  { id: "me.reports.item", methods: ["GET"], segments: [literal("me"), literal("reports"), param("reportId")] },
+  { id: "me.moderation-decisions.item", methods: ["GET"], segments: [literal("me"), literal("moderation-decisions"), param("decisionId")] },
+  { id: "me.moderation-decisions.item.appeals", methods: ["POST"], segments: [literal("me"), literal("moderation-decisions"), param("decisionId"), literal("appeals")] },
+  { id: "admin.moderation.cases", methods: ["GET"], segments: [literal("admin"), literal("moderation"), literal("cases")] },
+  { id: "admin.moderation.cases.item", methods: ["GET"], segments: [literal("admin"), literal("moderation"), literal("cases"), param("caseId")] },
+  { id: "admin.moderation.cases.item.decisions", methods: ["POST"], segments: [literal("admin"), literal("moderation"), literal("cases"), param("caseId"), literal("decisions")] },
+  { id: "admin.moderation.appeals.item.resolutions", methods: ["POST"], segments: [literal("admin"), literal("moderation"), literal("appeals"), param("appealId"), literal("resolutions")] },
+
   { id: "users", methods: ["GET"], segments: [literal("users")] },
   { id: "users.follow", methods: ["POST", "DELETE"], segments: [literal("users"), param("userId"), literal("follow")] },
   { id: "users.role", methods: ["PUT"], segments: [literal("users"), param("userId"), literal("role")] },

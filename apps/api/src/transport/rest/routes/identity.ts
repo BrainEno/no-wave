@@ -1,6 +1,7 @@
 import type { RestRouteContext, RestRouteHandler } from "./context.ts";
-import { MAX_QUERY_LENGTH, authenticatedActorId, authenticatedUser, authenticatedWriteActor, authenticatedWriteUser, decodeUserId, optionalViewerId, parseInteger, parseLocale, readJsonObject, sendBadInput, sendJson, sendJsonBodyError, sendServiceError, sendUnauthenticated, sendUnavailable } from "../http.ts";
+import { MAX_QUERY_LENGTH, authenticatedActorId, authenticatedUser, authenticatedWriteActor, authenticatedWriteUser, decodeUserId, optionalViewerId, parseInteger, parseLocale, readJsonObject, requestHasBody, sendBadInput, sendBodyNotAllowed, sendJson, sendJsonBodyError, sendServiceError, sendUnauthenticated, sendUnavailable } from "../http.ts";
 import { normalizeProfileWriteBody, normalizeRoleWriteBody } from "../bodies.ts";
+import { heldTargetIds, maskHeldProfile } from "../moderation-holds.ts";
 
 /** Current-user, profile, session and follow-graph endpoints
  * (`me`, `me.profile`, `me.session`, `users*`). */
@@ -124,7 +125,11 @@ const IDENTITY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
         if (!profile) {
           sendJson(response, 404, { error: { code: "NOT_FOUND", message: "The author profile was not found." } });
         } else {
-          sendJson(response, 200, { data: profile });
+          // The signed-in profile is an authenticated projection, and a hold
+          // masks it too: the account keeps its identity, the content goes
+          // (ADR 0026 §4, Profile row).
+          const held = await heldTargetIds(services, "profile");
+          sendJson(response, 200, { data: maskHeldProfile(profile, held) });
         }
       } catch (error: unknown) {
         sendServiceError(response, error);
@@ -248,8 +253,8 @@ const IDENTITY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
     if (!user) {
       return;
     }
-    if (request.headers["content-length"] || request.headers["transfer-encoding"]) {
-      sendBadInput(response, "This endpoint takes no request body.");
+    if (requestHasBody(request)) {
+      sendBodyNotAllowed(response, request);
       return;
     }
     try {
@@ -343,7 +348,10 @@ const IDENTITY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
     try {
       const viewerId = await optionalViewerId(request, services, env);
       const users = await services.searchUsers({ query, locale, limit, viewerId });
-      sendJson(response, 200, { data: users });
+      // The identity search is a profile projection: a held profile is masked
+      // here as well (ADR 0026 §4, Profile row).
+      const held = await heldTargetIds(services, "profile");
+      sendJson(response, 200, { data: users.map((entry) => maskHeldProfile(entry, held)) });
     } catch (error: unknown) {
       sendServiceError(response, error);
     }
@@ -367,7 +375,9 @@ const IDENTITY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
       const users = relation === "followers"
         ? await services.listFollowers({ userId, locale, limit, viewerId })
         : await services.listFollowing({ userId, locale, limit, viewerId });
-      sendJson(response, 200, { data: users });
+      // A follow list is a profile projection too.
+      const held = await heldTargetIds(services, "profile");
+      sendJson(response, 200, { data: users.map((entry) => maskHeldProfile(entry, held)) });
     } catch (error: unknown) {
       sendServiceError(response, error);
     }

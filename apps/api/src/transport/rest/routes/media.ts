@@ -5,7 +5,9 @@ import {
   decodeUserId,
   parseInteger,
   readRawImageBody,
+  requestHasBody,
   sendBadInput,
+  sendBodyNotAllowed,
   sendJson,
   sendRawImageBodyError,
   sendServiceError,
@@ -146,8 +148,8 @@ const MEDIA_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object.
     const actorId = await authenticatedWriteActor(request, response, services, env);
     if (!actorId) return;
     if (!mediaAssets) { sendMediaUnconfigured(response); return; }
-    if (request.headers["content-length"] || request.headers["transfer-encoding"]) {
-      sendBadInput(response, "This endpoint takes no request body.");
+    if (requestHasBody(request)) {
+      sendBodyNotAllowed(response, request);
       return;
     }
     const id = decodeUserId(routeParams.id);

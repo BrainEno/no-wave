@@ -155,6 +155,8 @@ process reads has to be in it, commented or not.
 | `MAINTENANCE_ARTICLE_LIMIT` | runtime | `100` | no | `apps/api/src/persistence/maintenance.ts` | How many articles one maintenance pass handles. |
 | `ARTICLE_TOMBSTONE_RETENTION_DAYS` | runtime | `30` | no | `apps/api/src/application/services.ts` | How many days a deleted work stays recoverable. An out-of-range value falls back to the default rather than being clamped. |
 | `EDITOR_USER_IDS` | runtime | unset | no | `apps/api/src/application/services.ts` | Comma-separated user ids that are editors whatever the `role` column says. This is the way into an empty database and the way back if the last editor is lost. |
+| `MODERATION_ENABLED` | runtime | unset (off) | no | `apps/api/src/application/moderation.ts` | The switch for the whole moderation surface (ADR 0026). Off by default: the routes answer `503 MODERATION_UNAVAILABLE` and the public reads never ask the database about holds. Unset, empty and unrecognised values all mean off. |
+| `ADMIN_USER_IDS` | runtime | unset | no | `apps/api/src/application/moderation.ts` | Comma-separated user ids that may moderate. The whole authority — there is no role to look up and no grant to revoke — and deliberately separate from `EDITOR_USER_IDS`. Only read while `MODERATION_ENABLED` is on. |
 
 ## Web server and upstream
 

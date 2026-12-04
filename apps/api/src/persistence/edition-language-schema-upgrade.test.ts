@@ -76,8 +76,13 @@ for (const provider of integrityProviders) {
     await f.query("INSERT INTO article_media_refs (asset_id, article_id, locale) VALUES (?, ?, 'zh-CN')", [ASSET, imageId]);
     const works = await f.query("SELECT id, slug, status, published_at FROM articles ORDER BY id");
 
-    if (f.db) assert.deepEqual(await runSqliteMigrations(f.db), [version]);
-    else assert.deepEqual((await runMigrations(f.sql!)).applied, [version]);
+    // The relabel and everything after it apply in this pass; the later
+    // migration does not touch the editions.
+    const applied = provider === "sqlite"
+      ? [version, "0028_moderation"]
+      : [version, "0041_moderation"];
+    if (f.db) assert.deepEqual(await runSqliteMigrations(f.db), applied);
+    else assert.deepEqual((await runMigrations(f.sql!)).applied, applied);
 
     for (const item of CASES) {
       const id = ids.get(item.name)!;

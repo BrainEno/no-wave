@@ -7,6 +7,7 @@ import { serializeRestArticle, serializeRestComment, serializeRestComments } fro
 import { MAX_FEATURED_ARTICLES } from "../../../domain/article.ts";
 import { createArticleWithSlug } from "../../../application/article-create.ts";
 import { articleReadOptions, parseArticleListView, sendRestArticleCollection } from "../article-collection.ts";
+import { heldTargetIds, isTargetHeld, maskHeldComments } from "../moderation-holds.ts";
 import { collectionReadBudgetFor } from "../collection-read-budget.ts";
 import { settledReads } from "../../../application/settled-reads.ts";
 
@@ -99,7 +100,12 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
       const articles = locales.length === 1 ? pages[0] : newestFirst(pages.flat(), (article) => article.updatedAt);
       // A previous API silently ignored unknown query parameters. The marker
       // lets the desk distinguish that old, partial answer from a complete one.
-      await sendRestArticleCollection(response, services, articles, actorId, { meta: locales.length === 1 ? undefined : { locales } });
+      // This is the author's own list of their own works, so a hold on one of
+      // them does not hide it from them (ADR 0026 §4, Article row).
+      await sendRestArticleCollection(response, services, articles, actorId, {
+        meta: locales.length === 1 ? undefined : { locales },
+        holds: false,
+      });
     } catch (error: unknown) {
       sendServiceError(response, error);
     }
@@ -400,7 +406,11 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
         const comments = await services.listArticleComments(
           cursor === null ? { slug, locale, limit } : { slug, locale, limit, cursor },
         );
-        sendJson(response, 200, { data: await serializeRestComments(services, comments, viewerId) });
+        // A held comment loses its body and keeps its place: the replies under
+        // it still have a parent to reply to (ADR 0026 §4, Comment row).
+        const held = await heldTargetIds(services, "comment");
+        const masked = maskHeldComments(comments, held);
+        sendJson(response, 200, { data: await serializeRestComments(services, masked, viewerId) });
       } catch (error: unknown) {
         sendServiceError(response, error);
       }
@@ -501,6 +511,11 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
         return;
       }
       const deleted = await services.deleteArticleComment({ commentId, actorId });
+      if (!deleted) {
+        // The same answer the edit path gives for a comment that is not there.
+        sendJson(response, 404, { error: { code: "NOT_FOUND", message: "The comment was not found." } });
+        return;
+      }
       sendJson(response, 200, { data: { deleted } });
     } catch (error: unknown) {
       sendServiceError(response, error);
@@ -589,7 +604,9 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
     try {
       const viewerId = await optionalViewerId(request, services, env);
       const article = await services.getPublishedArticle({ slug, locale });
-      if (!article) {
+      // A held work is not found for a reader: the same answer it would give
+      // for a slug that never existed (ADR 0026 T08).
+      if (!article || await isTargetHeld(services, "article", article.id)) {
         sendJson(response, 404, { error: { code: "NOT_FOUND", message: "The article was not found." } });
       } else {
         sendJson(response, 200, { data: await serializeRestArticle(services, article, viewerId) });
@@ -620,7 +637,10 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
       collectionReadBudgetFor(response)?.checkpoint();
       const pages = await settledReads(locales.map((locale) => () => services.listMyDeletedArticles({ actorId, locale, limit })));
       const articles = locales.length === 1 ? pages[0] : newestFirst(pages.flat(), (article) => article.deletedAt);
-      await sendRestArticleCollection(response, services, articles, actorId, { meta: locales.length === 1 ? undefined : { locales } });
+      await sendRestArticleCollection(response, services, articles, actorId, {
+        meta: locales.length === 1 ? undefined : { locales },
+        holds: false,
+      });
     } catch (error: unknown) {
       sendServiceError(response, error);
     }

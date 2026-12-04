@@ -30,6 +30,21 @@ import {
   articleViewsAvailable,
 } from "./article-views.ts";
 import { runReportedTask, safeErrorClass, type BackgroundFailure, type BackgroundFailureReporter } from "./background-tasks.ts";
+import {
+  createModerationServices,
+  type ModerationDecisionNotice,
+  type ModerationReportReceipt,
+} from "./moderation.ts";
+import type { ModerationCaseStatus, ModerationTargetType } from "../domain/moderation.ts";
+import type {
+  CreatedModerationDecision,
+  ModerationCaseDetail,
+  ModerationPurgeResult,
+  StoredModerationAppeal,
+  StoredModerationAuditEntry,
+  StoredModerationCase,
+  StoredModerationReport,
+} from "./persistence-ports.ts";
 
 type UnionToIntersection<U> = (U extends unknown ? (k: U) => void : never) extends (k: infer I) => void ? I : never;
 
@@ -87,7 +102,15 @@ export type ArticleViewResult = { counted: boolean; viewCount: number };
 type ServiceOverrideName =
   | "createArticle" | "updateArticle" | "deleteArticle" | "listMyDeletedArticles"
   | "restoreArticle" | "purgeExpiredArticles" | "listFeaturedArticles" | "setFeaturedArticles"
-  | "createTaxonomy" | "deleteTaxonomy";
+  | "createTaxonomy" | "deleteTaxonomy"
+  // The moderation ports are replaced wholesale by the moderation service.
+  // The raw port methods take a trusted actor id and skip the authority
+  // checks, so they must not be reachable from the transport.
+  | "createModerationReport" | "getModerationReport" | "listModerationCases" | "getModerationCase"
+  | "createModerationDecision" | "markModerationDecisionNoticed" | "getModerationDecision"
+  | "getModerationDecisionForCase" | "createModerationAppeal" | "getModerationAppeal"
+  | "resolveModerationAppeal" | "listActiveModerationHolds" | "recordModerationAudit"
+  | "listModerationAudit" | "purgeExpiredModerationRecords";
 
 /**
  * The application-facing service facade.
@@ -133,6 +156,41 @@ export type ApplicationServices<A extends PersistenceAdapterMethods = Persistenc
     /** ADR 0016: may this account curate? Consulted before every editorial write. */
     isEditor(input: { actorId: string }): Promise<boolean>;
     assignUserRole(input: { actorId: string; userId: string; role: string }): Promise<string>;
+    /**
+     * ADR 0026: the moderation surface.
+     *
+     * Every method here answers for a *verified actor*. The authority, the
+     * conflict checks and the appeal window are decided on the server, and the
+     * raw persistence ports are not part of the facade.
+     */
+    submitModerationReport(input: {
+      actorId: string; targetType: unknown; targetId: unknown; reason: unknown;
+      note?: unknown; idempotencyKey: string;
+    }): Promise<ModerationReportReceipt>;
+    readOwnModerationReport(input: { actorId: string; reportId: string }): Promise<StoredModerationReport | null>;
+    listModerationQueue(input: {
+      actorId: string; limit: number; offset: number; status?: ModerationCaseStatus | null;
+    }): Promise<StoredModerationCase[]>;
+    readModerationCase(input: { actorId: string; caseId: string }): Promise<ModerationCaseDetail | null>;
+    decideModerationCase(input: {
+      actorId: string; caseId: string; action: unknown; reasonCategory: unknown;
+      expectedVersion: number; idempotencyKey: string;
+    }): Promise<CreatedModerationDecision>;
+    readOwnModerationDecision(input: { actorId: string; decisionId: string }): Promise<ModerationDecisionNotice | null>;
+    appealModerationDecision(input: {
+      actorId: string; decisionId: string; note?: unknown; idempotencyKey: string;
+    }): Promise<StoredModerationAppeal>;
+    resolveModerationAppeal(input: {
+      actorId: string; appealId: string; outcome: unknown; idempotencyKey: string;
+    }): Promise<StoredModerationAppeal>;
+    /** The targets under an active hold — the predicate every public read intersects with. */
+    listHeldModerationTargets(input: { targetType: ModerationTargetType }): Promise<string[]>;
+    /** Refuses a publish of a work that is under an active hold (ADR 0026 §4). */
+    assertArticlePublishable(input: { articleId: string }): Promise<void>;
+    /** The moderation audit trail for one case. */
+    readModerationAudit(input: { actorId: string; caseId: string }): Promise<StoredModerationAuditEntry[]>;
+    /** The retention sweep. */
+    purgeModerationRecords(input: { now: string }): Promise<ModerationPurgeResult>;
   };
 
 /**
@@ -219,6 +277,13 @@ export function createApplicationServices({
   // the declared port inputs and outputs. No `as unknown as` is needed to keep
   // the facade and the adapter in agreement.
   const ports = createPersistencePorts(persistence, { onOperation: onPersistenceOperation ?? undefined });
+  // ADR 0026: the moderation service is the only door to the moderation
+  // ports. The authority check, the conflict checks and the appeal window
+  // live there, not in the transport.
+  const moderation = createModerationServices(
+    { moderation: ports.moderation, notifications: ports.notifications },
+    { env },
+  );
 
   // One sink for every background failure, so a task cannot be added below and
   // quietly skip the report. A sink that throws is not allowed to fail a request
@@ -295,8 +360,13 @@ export function createApplicationServices({
 
   const createArticleBase = async ({ authorId, ...input }: ArticleCreateServiceInput): Promise<StoredArticle> =>
     ports.content.createArticle({ ...input, authorId, contentBlocks: parseContentBlocks(input.contentBlocks) });
-  const updateArticleBase = async ({ actorId, ...input }: ArticleUpdateServiceInput): Promise<StoredArticle> =>
-    ports.content.updateArticle({ ...input, actorId, contentBlocks: parseContentBlocks(input.contentBlocks) });
+  const updateArticleBase = async ({ actorId, ...input }: ArticleUpdateServiceInput): Promise<StoredArticle> => {
+    // A held work may be edited and read by its author, but not published:
+    // publishing it would put it back in front of readers, which is what the
+    // hold is for (ADR 0026 §4, Article row).
+    if (input.publish === true) await moderation.assertArticlePublishable({ articleId: input.articleId });
+    return await ports.content.updateArticle({ ...input, actorId, contentBlocks: parseContentBlocks(input.contentBlocks) });
+  };
 
   /**
    * Tell the readers who commented on a work what deleting it means for them.
@@ -507,6 +577,18 @@ export function createApplicationServices({
     ...ports.imports,
     ...ports.notionJobs,
     ...ports.operations,
+    submitModerationReport: moderation.submitModerationReport,
+    readOwnModerationReport: moderation.readOwnModerationReport,
+    listModerationQueue: moderation.listModerationQueue,
+    readModerationCase: moderation.readModerationCase,
+    decideModerationCase: moderation.decideModerationCase,
+    readOwnModerationDecision: moderation.readOwnModerationDecision,
+    appealModerationDecision: moderation.appealModerationDecision,
+    resolveModerationAppeal: moderation.resolveModerationAppeal,
+    listHeldModerationTargets: moderation.listHeldModerationTargets,
+    assertArticlePublishable: moderation.assertArticlePublishable,
+    readModerationAudit: moderation.readModerationAudit,
+    purgeModerationRecords: moderation.purgeModerationRecords,
     isEditor,
     assignUserRole,
     listFeaturedArticles,
