@@ -317,6 +317,18 @@ jobs:
           bun-version: "1.4.5"
       - name: Run the packages/web-http suite with Bun's test runner
         run: pnpm test:bun
+      # The whole root group under Bun: the same 424 files the Node gate runs.
+      # It is the whole suite because the interesting incompatibilities are
+      # not in one package — they are in the tests that assert Node's own
+      # behaviour, in the dev chain, and in the shared discovery.
+      - name: Run the whole test suite with Bun's test runner
+        run: pnpm test:bun:full
+      # The PostgreSQL group under Bun, against a real PostgreSQL. The Node
+      # gate runs the same group in the `postgres-integration` job.
+      - name: Run the PostgreSQL integration group with Bun's test runner
+        run: bun scripts/test-bun.ts api-integration
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/no_wave_test
       # The API under both runtimes, side by side: the same requests into two
       # processes, comparing status codes, response bodies, the headers that
       # matter and the structured log events (ADR 0060, phase T4).

@@ -36,6 +36,7 @@
     "typecheck": "pnpm --filter @no-wave/glob-match typecheck && pnpm --filter @no-wave/web-http typecheck && pnpm --filter @no-wave/web-ui typecheck && pnpm --filter @no-wave/web-rr typecheck && pnpm --filter @no-wave/api typecheck && tsc --noEmit -p tsconfig.scripts.json && tsc --noEmit -p tsconfig.e2e.json",
     "test": "pnpm fonts:prepare && node scripts/test.ts root",
     "test:bun": "bun scripts/test-bun.ts web-http",
+    "test:bun:full": "bun scripts/test-bun.ts root",
     "runtime:parity": "node scripts/runtime-parity.ts",
     "test:routes": "node scripts/route-smoke.ts",
     "openapi:check": "node scripts/generate-openapi.ts",

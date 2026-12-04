@@ -65,7 +65,8 @@ node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/s
      而是因为 Bun 目前只能**从 pnpm 锁文件迁移**得到一个正确的依赖树，
      自己独立解析时无法复现 `picomatch` 的 override。
    - **T2 脚本**：本 ADR 已完成的部分——启动器与 API 脚本改造。
-   - **T3 test runner**：第一个试点是 `packages/web-http`（54 个文件、564 个用例）。
+   - **T3 test runner**：第一个试点是 `packages/web-http`（54 个文件、564 个用例），
+     随后扩展到**整个 root 组**（424 个文件、3780 个用例）。
      **不得**为了通过而削弱断言；断言的语义必须与 Node 下完全一致。
    - **T4 API runtime**：`apps/api` 双运行时并行运行并比对日志、延迟与错误率。
      由 `pnpm runtime:parity` 承担：起两个真的 API 进程，打同一串请求，比对
@@ -93,12 +94,41 @@ node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/s
   审计报告中「Bun 不支持 `patchedDependencies`」的结论**已被实测推翻**：补丁是被
   应用的，只是依赖解析的来源是 pnpm 锁文件。
 
+- **发现一个 Bun 自身的缺陷：`String.raw` 会把非 ASCII 字符转义成字面
+  `\uXXXX` 文本。** Bun 1.4.5（当前最新稳定版）里
+  `String.raw`“isn’t”` 得到的是 12 个字符的 `\u201Cisn\u201Dt\u201D`，
+  而不是 3 个字符的引号；普通模板字符串不受影响，只有 raw 模板受影响。
+  上游 issue [oven-sh/bun#8745](https://github.com/oven-sh/bun/issues/8745)
+  已于 2026-11-22 关闭，但修复只进了 `1.4.6-canary`，**还没进稳定版**。
+
+  本仓库的暴露面：**生产代码为零**——没有一个生产文件在 `String.raw` 里放非
+  ASCII 字符。只有一处测试夹具受影响（`packages/web-ui` 的书写节奏测试，
+  夹具里有弯引号）。那处夹具改成把反斜杠直接写出来，得到的字符串与 Node 下
+  `String.raw` 的结果**逐字节相同**，断言一个字没动。
+
+  **在 Bun 升到含此修复的版本之前，`String.raw` 里不要放非 ASCII 字符。**
+
 - **Bun 的 test runner 与 Node 的默认值不同，两处都由工具修正，不动断言。**
   Bun 默认把**所有文件跑在同一个进程**里，而 Node 的 `--test` 给每个文件一个独立
   进程；文件之间泄漏的全局状态因此只在 Bun 下可见。试点用 `--isolate` 恢复 Node
   的隔离。Bun 的单测超时是 5 秒，Node 没有默认超时；试点把超时提到 120 秒，
   因为仓库里有超过 5 秒的慢路径。两者都在 `scripts/lib/bun-test.ts` 里，
   **断言一个字都没有改**。
+
+- **「关于 Node 的测试」要显式地要 Node。** 仓库里有一批测试断言的是 **Node
+  自己的行为**：`node --test` 的发现规则与 reporter 输出、`node --watch` 在被
+  监视的程序崩溃后的行为、`preflight.cjs` 对 Node 版本的要求。它们原本用
+  `process.execPath` 起子进程——在 Bun 下那是 **Bun**，于是测试变成了「用 Bun 的
+  行为去断言 Node 的契约」。现在它们通过 `scripts/lib/node-binary.ts` 明确地要
+  Node：不在 Bun 上就是 `process.execPath`，在别处就找 PATH 上的 `node`
+  （或 `NW_NODE_BINARY`）。**找不到 Node 时大声失败**，不静默跳过。
+
+  这不是「把测试改软」，而是**让它问对问题**：这些测试要检验 Node，于是它们用
+  Node；仓库其余的行为由 API 的双运行时并排观测来检验（见下）。
+
+- **`pnpm dev` 目前仍是 Node 工具。** 它用 Node 的 `--watch` 监督三个角色，
+  启动前也检查 Node 版本。Bun 的 watch 语义与 `--watch-preserve-output` 不同，
+  所以在 Bun 下跑 `pnpm dev` 之前需要另做决定。
 
 - **启动器改变的是旗标拼写，不是语义。** `.env` 与 `.env.local` 的优先级顺序、
   shell 优先、缺失文件不报错这三条契约在 Node 与 Bun 下现在逐条一致，并由
@@ -124,6 +154,13 @@ node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/s
 - T3 试点：`bun scripts/test-bun.ts web-http` → **564/564**（与
   `node scripts/test.ts web-http` 的 564/564 相同，54 个文件相同）。
   Bun 下的 `api-unit` 组为 **899/899**。
+- T3 扩展：`bun scripts/test-bun.ts root` → **3780 个用例、3304 通过、0 失败、
+  476 跳过**（424 个文件），与 Node 下的 3780/3301/0/479 同一份文件集合。
+  第一次跑这个组时是 **10 个失败**，逐个查清之后分成两类：
+  **9 个**是「用 `process.execPath` 起子进程、而 `process.execPath` 在 Bun 下
+  是 Bun」——那些测试断言的是 Node 的行为（`node --test` 的发现规则、
+  `node --watch` 的崩溃处理、`preflight` 的版本要求），现已改为显式要 Node；
+  **1 个**是上面那个 Bun 的 `String.raw` 缺陷。**没有一条断言被削弱。**
 - 工具链：`bun install`（带 pnpm 锁文件）成功，三个 patch 均被应用，
   补丁后的 `prettier` 可运行、`vite` 可构建；`bun install --frozen-lockfile`
   在 `bun.lock` 存在时通过。

@@ -183,15 +183,37 @@ function databaseUrl(raw: string): string {
  * 多一个依赖就多一份要审计的东西，而这个仓库的依赖策略很严。
  */
 async function runPostgres(url: string, schema: string): Promise<void> {
-  const { default: postgres } = await import(
-    join(apiDirectory, "node_modules", "postgres", "src", "index.js")
-  );
-  const sql = postgres(url, { max: 1 });
+  const sql = await postgresClient(url);
   try {
+    // The shared extensions go into `public`, not into the per-runtime schema.
+    //
+    // Migration 0009 runs `CREATE EXTENSION IF NOT EXISTS pg_trgm;` — without a
+    // schema, so PostgreSQL installs it into the *current* schema. The first
+    // runtime to migrate would therefore own pg_trgm, and the second one
+    // could not resolve `gin_trgm_ops` (its schema is not on its
+    // search_path), failing its migration outright.
+    //
+    // `public` is on both search paths, and the repository's own isolated
+    // test schema does exactly this for the same reason
+    // (`apps/api/src/persistence/test-support/isolated-postgres-schema.ts`).
+    await sql.unsafe(
+      "CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public",
+    );
+    await sql.unsafe(
+      "CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA public",
+    );
     await sql.unsafe(`CREATE SCHEMA IF NOT EXISTS ${schema}`);
   } finally {
     await sql.end({ timeout: 5 });
   }
+}
+
+/** 一个连到给定 URL 的 postgres 客户端（仓库自己的驱动）。 */
+async function postgresClient(url: string) {
+  const { default: postgres } = await import(
+    join(apiDirectory, "node_modules", "postgres", "src", "index.js")
+  );
+  return postgres(url, { max: 1 });
 }
 
 type RunningApi = {

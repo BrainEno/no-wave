@@ -12,6 +12,7 @@ import {
   testArguments,
 } from "./test-all.ts";
 import type { Command, CommandResult, SuiteOptions } from "./test-all.ts";
+import { nodeBinary } from "./lib/node-binary.ts";
 
 const require = createRequire(import.meta.url);
 const { checkNodeVersion } = require("./preflight.cjs") as {
@@ -30,7 +31,8 @@ test("preflight runs without dependencies and provides actionable Node instructi
     assert.equal(checkNodeVersion(version).ok, true, version);
   }
   const cli = spawnSync(
-    process.execPath,
+    // The preflight checks the *Node* version, so it runs under Node.
+    nodeBinary(),
     [new URL("./preflight.cjs", import.meta.url).pathname],
     { encoding: "utf8" },
   );
