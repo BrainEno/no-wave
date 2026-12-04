@@ -188,9 +188,11 @@ export function monitorFields(
 }
 
 export function monitorRulesFor(role: MonitorRole): MonitorRuleId[] {
-  return MONITOR_RULES.filter(
-    (id) => role === "api" || !["database_unavailable", "http_5xx", "mail_delivery_failures"].includes(id),
-  );
+  // SMTP is submitted by the outbox worker, not the request-serving API. Only
+  // the worker's counter can therefore prove mail delivery or recovery.
+  return MONITOR_RULES.filter((id) => role === "api"
+    ? id !== "mail_delivery_failures"
+    : !["database_unavailable", "http_5xx"].includes(id));
 }
 
 export function monitorSeverity(rule: MonitorRuleId): MonitorEvent["severity"] {

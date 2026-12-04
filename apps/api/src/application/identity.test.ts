@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
 import { createIdentityService } from "./identity.ts";
 import { runMaintenance } from "./maintenance.ts";
-import { createLogMailer, resolveIdentityMailer } from "./identity-mailer.ts";
-import { SmtpError } from "../infrastructure/smtp-client.ts";
+import { createLogMailer, resolveIdentityMailer, type IdentityMailMessage, type IdentityMailer } from "./identity-mailer.ts";
+import { IDENTITY_MAIL_EVENT_TYPE, identityMailEventKey, type IdentityMailDeliveryObservation } from "./identity-mail-contract.ts";
+import { openIdentityMailLink } from "../security/identity-mail-link.ts";
+import { createIdentityMailDelivery } from "../persistence/identity-mail-delivery.ts";
+import type { StoredOutboxEvent } from "./persistence-ports.ts";
 import {
   IdentityAuthenticationError, IdentityConflictError, IdentityInputError,
   IdentitySessionNotFoundError, MailDisabledError,
@@ -105,8 +108,9 @@ test("the registration throttle keeps its default, and only the operator can wid
  * Mail is **on** for this fixture.
  *
  * These tests are about what the recovery and verification flows do, so the
- * switch is enabled and the log mailer carries the message. The switch's own
- * behaviour — off by default, and what it refuses — has tests of its own below.
+ * switch is enabled and explicitly injected test mailers carry the messages.
+ * The switch's own behaviour — off by default, and what it refuses — has tests
+ * of its own below.
  */
 const identityEnv = {
   AUTH_JWT_SECRET: "fixture-secret-not-a-real-key-32-bytes",
@@ -134,14 +138,14 @@ function fakeIdentityStore({ accounts = [] as Array<{ userId: string; email: str
   let refuseReplacement = false;
   const ended: string[] = [];
   const used = new Map<string, string>();
-  const sent: Array<{ to: string; purpose: string; subject: string; link: string }> = [];
+  const outboxEvents: StoredOutboxEvent[] = [];
   for (const account of accounts) {
     passwords.set(account.userId, account.passwordHash);
     sessions.set(account.userId, ["session-1", "session-2"]);
   }
   const store = {
     accounts,
-    sent,
+    outboxEvents,
     tokens,
     revoked,
     revocations,
@@ -162,11 +166,28 @@ function fakeIdentityStore({ accounts = [] as Array<{ userId: string; email: str
       const account = accounts.find((entry) => entry.userId === userId);
       return account ? { userId, email: account.email, emailVerifiedAt: verifiedAt.get(userId) ?? null } : null;
     },
-    async issueIdentityToken({ userId, purpose, email, tokenHash, expiresAt }) {
+    async issueIdentityToken({ userId, purpose, email, tokenHash, expiresAt, mailDelivery }) {
       if (!accounts.some((entry) => entry.userId === userId && entry.email === email)) return false;
       for (const [hash, token] of tokens) if (token.userId === userId && token.purpose === purpose) tokens.delete(hash);
       tokens.set(tokenHash, { userId, purpose, email, expiresAt, consumedAt: null });
+      if (mailDelivery) outboxEvents.push({
+        id: mailDelivery.outboxId,
+        event_key: identityMailEventKey(purpose as "password_reset" | "email_verification", tokenHash),
+        event_type: IDENTITY_MAIL_EVENT_TYPE,
+        aggregate_id: userId,
+        payload: { purpose, tokenHash, encryptedLink: mailDelivery.encryptedLink },
+        attempts: 1,
+        available_at: new Date(Date.now() + 60_000).toISOString(),
+        lease_token: randomUUID(),
+      });
       return true;
+    },
+    async findIdentityMailDelivery({ tokenHash, purpose }) {
+      const token = tokens.get(tokenHash);
+      const account = accounts.find(entry => entry.userId === token?.userId);
+      if (!token || token.purpose !== purpose || token.consumedAt || Date.parse(token.expiresAt) <= Date.now() ||
+          !account || account.email !== token.email || (purpose === "email_verification" && verifiedAt.has(token.userId))) return null;
+      return { userId: token.userId, email: token.email };
     },
     async consumeIdentityToken({ tokenHash, purpose }) {
       const token = tokens.get(tokenHash);
@@ -272,8 +293,19 @@ function fakeIdentityStore({ accounts = [] as Array<{ userId: string; email: str
 }
 
 function capturingMailer() {
-  const sent: Array<{ to: string; purpose: string; subject: string; text: string; link: string }> = [];
-  return { sent, mailer: { async send(message) { sent.push(message); } } };
+  const sent: IdentityMailMessage[] = [];
+  const mailer: IdentityMailer = { async send(message) { sent.push(message); } };
+  return { sent, mailer };
+}
+
+async function deliverQueuedIdentityMail(
+  store: ReturnType<typeof fakeIdentityStore>,
+  mailer: IdentityMailer,
+  event = store.outboxEvents.at(-1),
+  onDelivery?: (observation: IdentityMailDeliveryObservation) => void,
+): Promise<void> {
+  assert.ok(event, "the identity transition must have committed a mail outbox event");
+  await createIdentityMailDelivery({ store, env: identityEnv, mailer, onDelivery })(event);
 }
 
 const resetToken = (store: ReturnType<typeof fakeIdentityStore>, index = 0) => Array.from(store.tokens.keys())[index];
@@ -281,27 +313,30 @@ const resetToken = (store: ReturnType<typeof fakeIdentityStore>, index = 0) => A
 test("a recovery request answers identically whether or not the address has an account", async () => {
   const known = fakeIdentityStore({ accounts: [{ userId: "user-1", email: "owner@example.test", passwordHash: "hash-1" }] });
   const knownMail = capturingMailer();
-  const service = createIdentityService({ env: identityEnv, store: known, mailer: knownMail.mailer });
+  const service = createIdentityService({ env: identityEnv, store: known });
   const answer = await service.requestPasswordReset({ email: "Owner@Example.test" }, "192.0.2.10");
   assert.deepEqual(answer, { ok: true });
+  assert.equal(knownMail.sent.length, 0, "the HTTP/service path only commits a durable event");
+  assert.equal(known.outboxEvents.length, 1);
+  await deliverQueuedIdentityMail(known, knownMail.mailer);
   assert.equal(knownMail.sent.length, 1);
-  assert.equal(knownMail.sent[0].to, "owner@example.test");
+  assert.equal(knownMail.sent[0]?.to, "owner@example.test");
 
   const unknown = fakeIdentityStore();
-  const unknownMail = capturingMailer();
-  const other = createIdentityService({ env: identityEnv, store: unknown, mailer: unknownMail.mailer });
+  const other = createIdentityService({ env: identityEnv, store: unknown });
   assert.deepEqual(await other.requestPasswordReset({ email: "nobody@example.test" }, "192.0.2.10"), { ok: true });
-  assert.equal(unknownMail.sent.length, 0, "no account means no mail, and the response says nothing about it");
+  assert.equal(unknown.outboxEvents.length, 0, "no account means no event, and the response says nothing about it");
   assert.equal(unknown.tokens.size, 0);
 });
 
 test("a recovery token is stored only as a digest, works once, and signs every device out", async () => {
   const store = fakeIdentityStore({ accounts: [{ userId: "user-1", email: "owner@example.test", passwordHash: "hash-1" }] });
   const mail = capturingMailer();
-  const service = createIdentityService({ env: identityEnv, store, mailer: mail.mailer });
+  const service = createIdentityService({ env: identityEnv, store });
   await service.requestPasswordReset({ email: "owner@example.test" }, "192.0.2.10");
+  await deliverQueuedIdentityMail(store, mail.mailer);
 
-  const link = mail.sent[0].link;
+  const link = mail.sent[0]!.link;
   const token = decodeURIComponent(new URL(link).searchParams.get("token") ?? "");
   assert.match(token, /^[A-Za-z0-9_-]{43}$/);
   assert.ok(!Array.from(store.tokens.keys()).includes(token), "the raw token must never reach the database");
@@ -316,7 +351,7 @@ test("a recovery token is stored only as a digest, works once, and signs every d
 
 test("an expired or wrong-purpose recovery token is not a password change", async () => {
   const store = fakeIdentityStore({ accounts: [{ userId: "user-1", email: "owner@example.test", passwordHash: "hash-1" }] });
-  const service = createIdentityService({ env: identityEnv, store, mailer: capturingMailer().mailer });
+  const service = createIdentityService({ env: identityEnv, store });
   await service.requestPasswordReset({ email: "owner@example.test" }, "192.0.2.10");
   const [hash] = Array.from(store.tokens.keys());
   store.tokens.get(hash).expiresAt = new Date(Date.now() - 1000).toISOString();
@@ -341,7 +376,7 @@ async function changePasswordFixture() {
   const currentPassword = "the-current-password";
   const passwordHash = await hashPassword(currentPassword);
   const store = fakeIdentityStore({ accounts: [{ userId: "user-1", email: "owner@example.test", passwordHash }] });
-  const service = createIdentityService({ env: identityEnv, store, mailer: capturingMailer().mailer });
+  const service = createIdentityService({ env: identityEnv, store });
   return { store, service, currentPassword, passwordHash };
 }
 
@@ -373,7 +408,7 @@ test("a signed-in password change needs the old password and spares the session 
  */
 test("the device list marks the session that asked, and only that one", async () => {
   const store = fakeIdentityStore({ accounts: [{ userId: "user-1", email: "owner@example.test", passwordHash: "hash-1" }] });
-  const service = createIdentityService({ env: identityEnv, store, mailer: capturingMailer().mailer });
+  const service = createIdentityService({ env: identityEnv, store });
   const listed = await service.listSessions({ userId: "user-1", sessionId: "session-2", ip: "192.0.2.10" });
   assert.deepEqual(listed.sessions.map((session) => session.sessionId), ["session-1", "session-2"]);
   assert.deepEqual(listed.sessions.map((session) => session.current), [false, true]);
@@ -386,7 +421,7 @@ test("the device list marks the session that asked, and only that one", async ()
 
 test("ending a device that is not this account's is not found, and no device is ended", async () => {
   const store = fakeIdentityStore({ accounts: [{ userId: "user-1", email: "owner@example.test", passwordHash: "hash-1" }] });
-  const service = createIdentityService({ env: identityEnv, store, mailer: capturingMailer().mailer });
+  const service = createIdentityService({ env: identityEnv, store });
   await assert.rejects(service.endSession({ userId: "user-1", sessionId: "session-9", ip: "192.0.2.10" }),
     IdentitySessionNotFoundError);
   assert.deepEqual(store.ended, [], "a session that is not this account's ends nothing");
@@ -399,7 +434,7 @@ test("ending a device that is not this account's is not found, and no device is 
 
 test("ending every other device spares the one that asked", async () => {
   const store = fakeIdentityStore({ accounts: [{ userId: "user-1", email: "owner@example.test", passwordHash: "hash-1" }] });
-  const service = createIdentityService({ env: identityEnv, store, mailer: capturingMailer().mailer });
+  const service = createIdentityService({ env: identityEnv, store });
   assert.deepEqual(await service.endOtherSessions({ userId: "user-1", sessionId: "session-1", ip: "192.0.2.10" }),
     { ok: true, revokedSessions: 1 });
   assert.deepEqual(store.ended, ["session-2"]);
@@ -413,7 +448,7 @@ test("ending every other device spares the one that asked", async () => {
 test("looking at devices is throttled per account, then per address", async () => {
   const limits: number[] = [];
   const store = fakeIdentityStore({ accounts: [{ userId: "user-1", email: "owner@example.test", passwordHash: "hash-1" }], limits });
-  const service = createIdentityService({ env: identityEnv, store, mailer: capturingMailer().mailer });
+  const service = createIdentityService({ env: identityEnv, store });
   await service.listSessions({ userId: "user-1", sessionId: "session-1", ip: "192.0.2.10" });
   assert.deepEqual(limits, [30, 120], "thirty per quarter hour for one account, a hundred and twenty for one address");
 });
@@ -506,7 +541,7 @@ test("a signed-in password change is throttled per account, then per address", a
     accounts: [{ userId: "user-1", email: "owner@example.test", passwordHash: await hashPassword(currentPassword) }],
     limits,
   });
-  const service = createIdentityService({ env: identityEnv, store, mailer: capturingMailer().mailer });
+  const service = createIdentityService({ env: identityEnv, store });
   await service.changePassword({
     userId: "user-1",
     sessionId: "session-1",
@@ -534,7 +569,7 @@ async function changeEmailFixture(secondEmail = "second-owner@example.test") {
       ...(secondEmail ? [{ userId: "user-2", email: secondEmail, passwordHash: "hash-2" }] : []),
     ],
   });
-  const service = createIdentityService({ env: identityEnv, store, mailer: capturingMailer().mailer });
+  const service = createIdentityService({ env: identityEnv, store });
   return { store, service, currentPassword, secondEmail };
 }
 
@@ -643,7 +678,7 @@ test("changing the address is throttled per account, then per address", async ()
     accounts: [{ userId: "user-1", email: "owner@example.test", passwordHash: await hashPassword(currentPassword) }],
     limits,
   });
-  const service = createIdentityService({ env: identityEnv, store, mailer: capturingMailer().mailer });
+  const service = createIdentityService({ env: identityEnv, store });
   await service.changeEmail({
     userId: "user-1",
     body: { password: currentPassword, email: "moved@example.test" },
@@ -655,14 +690,16 @@ test("changing the address is throttled per account, then per address", async ()
 test("verification is sent to the signed-in account's own address and stamped once", async () => {
   const store = fakeIdentityStore({ accounts: [{ userId: "user-1", email: "owner@example.test", passwordHash: "hash-1" }] });
   const mail = capturingMailer();
-  const service = createIdentityService({ env: identityEnv, store, mailer: mail.mailer });
+  const service = createIdentityService({ env: identityEnv, store });
 
   const requested = await service.requestEmailVerification("user-1", "192.0.2.10");
   assert.deepEqual(requested, { ok: true, alreadyVerified: false });
-  assert.equal(mail.sent[0].to, "owner@example.test");
-  assert.equal(mail.sent[0].purpose, "email_verification");
+  assert.equal(mail.sent.length, 0, "verification requests also leave SMTP work to the outbox consumer");
+  await deliverQueuedIdentityMail(store, mail.mailer);
+  assert.equal(mail.sent[0]?.to, "owner@example.test");
+  assert.equal(mail.sent[0]?.purpose, "email_verification");
 
-  const token = decodeURIComponent(new URL(mail.sent[0].link).searchParams.get("token") ?? "");
+  const token = decodeURIComponent(new URL(mail.sent[0]!.link).searchParams.get("token") ?? "");
   assert.deepEqual(await service.verifyEmail({ token }, "192.0.2.10"), { ok: true });
   assert.ok((await service.describeAccount("user-1")).emailVerifiedAt);
 
@@ -677,62 +714,67 @@ test("verification is sent to the signed-in account's own address and stamped on
 
 test("the account holder can read their own address and verification state", async () => {
   const store = fakeIdentityStore({ accounts: [{ userId: "user-1", email: "owner@example.test", passwordHash: "hash-1" }] });
-  const service = createIdentityService({ env: identityEnv, store, mailer: capturingMailer().mailer });
+  const service = createIdentityService({ env: identityEnv, store });
   assert.deepEqual(await service.describeAccount("user-1"), { id: "user-1", email: "owner@example.test", emailVerifiedAt: null });
   assert.deepEqual(await service.describeAccount("external-user"), { id: "external-user", email: null, emailVerifiedAt: null });
 });
 
-test("the recovery link is not written to the log unless an operator opts in", async () => {
-  for (const [env, expectLink] of [[{}, false], [{ AUTH_IDENTITY_MAIL_LOG_LINK: "1" }, true]] as const) {
+test("the recovery link and recipient are never written to the log, even with the legacy opt-in", async () => {
+  for (const extra of [{}, { AUTH_IDENTITY_MAIL_LOG_LINK: "1" }]) {
+    const env = { ...identityEnv, ...extra };
     const lines: string[] = [];
     const store = fakeIdentityStore({ accounts: [{ userId: "user-1", email: "owner@example.test", passwordHash: "hash-1" }] });
-    const service = createIdentityService({
-      env: { ...identityEnv, ...env },
-      store,
-      mailer: createLogMailer({ env: { ...identityEnv, ...env }, log: (line) => lines.push(line) }),
-    });
+    const service = createIdentityService({ env, store });
     await service.requestPasswordReset({ email: "owner@example.test" }, "192.0.2.10");
+    assert.equal(lines.length, 0, "the request path must not attempt log-mail delivery");
+    await deliverQueuedIdentityMail(store, createLogMailer({ env, log: line => lines.push(line) }));
     assert.equal(lines.length, 1);
-    const entry = JSON.parse(lines[0]);
+    const entry: Record<string, unknown> = JSON.parse(lines[0]!);
     assert.equal(entry.event, "identity_mail");
-    assert.equal(entry.link === null, !expectLink, `link in the log with ${JSON.stringify(env)}`);
+    assert.equal(Object.hasOwn(entry, "link"), false);
+    assert.equal(Object.hasOwn(entry, "to"), false);
+    const payload = store.outboxEvents[0]?.payload as { purpose: "password_reset"; tokenHash: string; encryptedLink: string };
+    const link = openIdentityMailLink({ encryptedLink: payload.encryptedLink, purpose: payload.purpose, tokenHash: payload.tokenHash, env });
+    const token = new URL(link).searchParams.get("token");
+    assert.ok(token);
+    assert.equal(JSON.stringify(entry).includes(token), false, "a bearer credential never enters structured logs");
   }
 });
-test("an undeliverable mail is recorded, and the caller is told nothing about it", async () => {
+test("an SMTP failure is observed by the outbox consumer, while the caller gets the generic queued response", async () => {
   const store = fakeIdentityStore({ accounts: [{ userId: "user-1", email: "owner@example.test", passwordHash: "hash-1" }] });
-  const observations: Array<{ purpose: string; outcome: string; code?: string; message?: string }> = [];
+  const requestObservations: Array<{ purpose: string; outcome: string }> = [];
   const service = createIdentityService({
     env: identityEnv,
     store,
-    mailer: { async send() { throw new SmtpError("CONNECT", "connect ECONNREFUSED relay.test:587"); } },
-    onMailDelivery: (sample) => { observations.push(sample); },
+    onMailDelivery: sample => { requestObservations.push({ purpose: sample.purpose, outcome: sample.outcome }); },
   });
+  const answer = await service.requestPasswordReset({ email: "owner@example.test" }, "192.0.2.10");
+  assert.deepEqual(answer, { ok: true }, "a broken relay cannot change the public recovery response");
+  assert.deepEqual(requestObservations, [], "SMTP outcomes belong to the worker, not the HTTP request");
+  assert.ok(store.tokens.size > 0, "the token is stored either way, so the user can ask for a new link");
 
-  assert.deepEqual(
-    await service.requestPasswordReset({ email: "owner@example.test" }, "192.0.2.10"),
-    { ok: true },
-    "a broken relay must not look like a failed recovery request",
-  );
+  const observations: IdentityMailDeliveryObservation[] = [];
+  const failingMailer: IdentityMailer = {
+    async send() { throw Object.assign(new Error("private recipient and token diagnostic"), { code: "CONNECT" }); },
+  };
+  await assert.rejects(deliverQueuedIdentityMail(store, failingMailer, undefined, observation => observations.push(observation)));
   assert.equal(observations.length, 1);
   assert.equal(observations[0]?.purpose, "password_reset");
   assert.equal(observations[0]?.outcome, "failed");
   assert.equal(observations[0]?.code, "CONNECT");
-  assert.equal(String(observations[0]?.message).includes("owner@example.test"), false, "the observation carries no address");
-  assert.ok(store.tokens.size > 0, "the token is stored either way, so the user can ask for a new link");
+  assert.equal(Object.hasOwn(observations[0]!, "message"), false);
+  assert.equal(JSON.stringify(observations).includes("private recipient"), false, "delivery observations never retain SMTP text");
 });
 
-test("a delivered mail is recorded as sent", async () => {
+test("a delivered mail is observed as sent by its background consumer", async () => {
   const store = fakeIdentityStore({ accounts: [{ userId: "user-1", email: "owner@example.test", passwordHash: "hash-1" }] });
-  const observations: Array<{ purpose: string; outcome: string }> = [];
-  const service = createIdentityService({
-    env: identityEnv,
-    store,
-    mailer: capturingMailer().mailer,
-    onMailDelivery: (sample) => { observations.push(sample); },
-  });
-
+  const observations: IdentityMailDeliveryObservation[] = [];
+  const service = createIdentityService({ env: identityEnv, store });
   await service.requestEmailVerification("user-1", "192.0.2.10");
-  assert.deepEqual(observations, [{ purpose: "email_verification", outcome: "sent", durationMs: observations[0]?.durationMs }]);
+  assert.deepEqual(observations, [], "the API has only enqueued the delivery");
+  await deliverQueuedIdentityMail(store, capturingMailer().mailer, undefined, observation => observations.push(observation));
+  assert.equal(observations[0]?.purpose, "email_verification");
+  assert.equal(observations[0]?.outcome, "sent");
   assert.ok(typeof observations[0]?.durationMs === "number");
 });
 
@@ -750,7 +792,6 @@ test("a recovery request while mail is off is refused, and no token is issued", 
   const service = createIdentityService({
     env: { ...identityEnv, MAIL_ENABLED: "false" },
     store,
-    mailer: capturingMailer().mailer,
     onMailDelivery: (sample) => { observations.push(sample); },
   });
 
@@ -768,7 +809,6 @@ test("a verification request while mail is off is refused the same way", async (
   const service = createIdentityService({
     env: { ...identityEnv, MAIL_ENABLED: "false" },
     store,
-    mailer: capturingMailer().mailer,
   });
   await assert.rejects(service.requestEmailVerification("user-1", "192.0.2.10"), MailDisabledError);
   assert.equal(store.tokens.size, 0);
@@ -780,7 +820,7 @@ test("mail stays off unless the operator says otherwise", async () => {
   for (const value of [undefined, "", "  ", "false", "0", "no", "off", "TRUEish", "yes please"]) {
     const env = { ...identityEnv };
     if (value === undefined) delete env.MAIL_ENABLED; else env.MAIL_ENABLED = value;
-    const service = createIdentityService({ env, store, mailer: capturingMailer().mailer });
+    const service = createIdentityService({ env, store });
     await assert.rejects(
       service.requestEmailVerification("user-1", "192.0.2.10"),
       MailDisabledError,
@@ -791,8 +831,7 @@ test("mail stays off unless the operator says otherwise", async () => {
     const service = createIdentityService({
       env: { ...identityEnv, MAIL_ENABLED: value },
       store,
-      mailer: capturingMailer().mailer,
-    });
+      });
     const answer = await service.requestEmailVerification("user-1", "192.0.2.10");
     assert.equal(answer.ok, true, `MAIL_ENABLED=${JSON.stringify(value)} must switch mail on`);
   }
@@ -820,11 +859,10 @@ test("a configured relay does not switch mail on by itself", async () => {
 test("a stale-address token issuance does not send an invalid link", async () => {
   const store = fakeIdentityStore({ accounts: [{ userId: "user-1", email: "owner@example.test", passwordHash: "fixture-hash" }] });
   store.issueIdentityToken = async () => false;
-  const mail = capturingMailer();
-  const service = createIdentityService({ store, env: identityEnv, mailer: mail.mailer });
+  const service = createIdentityService({ store, env: identityEnv });
   assert.deepEqual(await service.requestPasswordReset({ email: "owner@example.test" }, "192.0.2.10"), { ok: true });
   assert.deepEqual(await service.requestEmailVerification("user-1", "192.0.2.10"), { ok: true, alreadyVerified: false });
-  assert.equal(mail.sent.length, 0);
+  assert.equal(store.outboxEvents.length, 0, "a stale account state creates no durable delivery event");
 });
 
 

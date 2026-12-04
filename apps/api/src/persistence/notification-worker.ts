@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import { createPersistenceRuntime } from "../infrastructure/persistence-runtime.ts";
 import { dispatchOutboxBatch } from "./outbox-worker.ts";
 import { resolveOutboxRetryPolicy } from "./outbox-retry-policy.ts";
-import { createMessageNotificationDelivery } from "./message-notification-delivery.ts";
+import { createOutboxDelivery } from "./outbox-delivery.ts";
 import { createOutboxMetrics } from "./outbox-metrics.ts";
 
 import { setImmediate as yieldToEventLoop, setTimeout as delay } from "node:timers/promises";
@@ -198,7 +198,24 @@ export async function runNotificationWorkerProcess(env: NodeJS.ProcessEnv = proc
       backlogSampler.start();
     }
     if (controller.signal.aborted) return;
-    const deliver = createMessageNotificationDelivery({ store });
+    const deliver = createOutboxDelivery({
+      store,
+      env,
+      onIdentityMailDelivery: observation => {
+        metrics.recordIdentityMailDelivery(observation);
+        const skipped = observation.outcome === "skipped";
+        const failed = observation.outcome === "failed";
+        writeWorkerLog(failed ? "error" : skipped ? "info" : "info",
+          failed ? "identity_mail_failed" : skipped ? "identity_mail_skipped" : "identity_mail_delivered",
+          {
+            ...(observation.eventId ? { eventId: observation.eventId } : {}),
+            purpose: observation.purpose,
+            durationMs: Math.round(observation.durationMs),
+            ...(observation.code ? { code: observation.code } : {}),
+            ...(observation.errorName ? { errorName: observation.errorName } : {}),
+          });
+      },
+    });
     writeWorkerLog("info", "worker_started", { provider: acquired.provider, pollIntervalMs, batchLimit, leaseSeconds,
       ...retryPolicy, metricsEnabled: metricsPort > 0, healthEnabled: healthPort !== null });
     startupSucceeded = true;

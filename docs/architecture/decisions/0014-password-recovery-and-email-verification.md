@@ -56,11 +56,13 @@ transport one.
 browsers. The mail links to a page (`/reset-password?token=…`, `/verify-email?token=…`), and the
 page posts the token back.
 
-**7. Outbound mail is a port, and the only implementation is a logging one.** `identity-mailer.ts`
-defines `IdentityMailer`; `createLogMailer` writes a structured log line and, by default, **not the
-link** — a log line that can reset somebody's password is a password reset waiting to be read by
-whoever reads the logs. `AUTH_IDENTITY_MAIL_LOG_LINK=1` opts in for local development. No SMTP or
-provider driver exists yet, by ADR 0012.
+**7. Outbound mail is a port, not part of the request handler.** `identity-mailer.ts` defines
+`IdentityMailer`; an explicitly injected diagnostic logger never writes the recipient or bearer
+link, and no configuration opts into logging the credential. The production resolver requires a
+complete generic SMTP relay whenever mail is enabled; missing relay settings fail delivery rather
+than acknowledging a log-only message. The transport is accepted by
+[ADR 0015](0015-transactional-mail-over-a-generic-smtp-relay.md); its durable asynchronous handoff,
+private encrypted payload and worker boundary are specified by [ADR 0059](0059-identity-mail-through-a-private-outbox.md).
 
 **8. Throttling reuses the identity service's existing keyed-digest limiter.** No new mechanism:
 20/hour per address for recovery requests (5/hour per email), 20/15min per address for resets
@@ -68,32 +70,27 @@ provider driver exists yet, by ADR 0012.
 
 ## Consequences and remaining gates
 
-- **Mail is a switch, and it is off by default.** `MAIL_ENABLED` gates every
-  feature that would put a link in an inbox. Off, the API answers `503
-  MAIL_DISABLED` for `POST /api/v1/auth/forgot-password` and `POST
-  /api/v1/me/email-verification` — no token issued, no rate limit spent, and the
-  same answer for every address, so a switched-off recovery cannot become an
-  enumeration oracle — and the Web tier stops rendering the pages and buttons
-  that lead to them. Both processes read the same variable, at request time, so
-  they cannot disagree and switching it needs no rebuild. The reason it exists
-  is that the rest of this decision deliberately gates nothing: an unverified
-  account already signs in, writes and publishes, so "mail is off" must mean
-  "these two buttons are gone", not "this account is broken". A configured relay
-  is not consent — `MAIL_SMTP_HOST` alone never switches mail on.
-- **Recovery was shipped without the last mile and now has one.** Until ADR 0015 the mails were log
-  lines: deliberate, because ADR 0012 forbids provider code before the zero-cost/no-card gate, and
-  the gate had not been asked of a mail provider. It has now ([hosting qualification
-  §6](../../roadmap/hosting-qualification.md)), and [ADR 0015](0015-transactional-mail-over-a-generic-smtp-relay.md)
-  wires a generic SMTP submission client behind the port. What remains is an operator's step, not a
-  developer's: configure a relay, verify a sender, and send a real mail.
+- **Mail is a switch, and it is off by default.** `MAIL_ENABLED` gates every feature that would
+  put a link in an inbox. Off, the API answers `409 MAIL_DISABLED` for `POST
+  /api/v1/auth/forgot-password` and `POST /api/v1/me/email-verification` — no token issued, no
+  rate limit spent, and the same answer for every address — while the Web tier hides pages and
+  buttons that lead to those routes. API, Web and the notification worker read the switch at
+  runtime; changing it needs no rebuild. Verification gates nothing else: an unverified account
+  still signs in, writes and publishes. A configured relay is not consent — `MAIL_SMTP_HOST` alone
+  never switches mail on.
+- **The last mile is implemented, and the request now hands it off durably.** ADR 0015 wires a
+  generic SMTP submission client behind the port. ADR 0059 puts signed token + encrypted mail intent
+  in one transaction, then lets the shared worker or one-shot drain send it. A real relay account,
+  verified sender and end-to-end deployed delivery remain operator steps; they are not implied by
+  the code or by the public hosting gate ([hosting qualification §6](../../roadmap/hosting-qualification.md)).
 - **Every device signs out on a password change.** This is intended and must be explained to users:
   the page that confirms the change should say so.
 - **A reset link is live for thirty minutes and works once**; verification links last a day and work
   once. Issuing a new link supersedes the outstanding one for that purpose, so there is never more
   than one live link per purpose per account.
 - **Account enumeration at registration is unchanged**, and remains open (ADR 0008).
-- Still open, unchanged by this decision: MFA, account disablement, signing-key rotation, audit and
-  alerting, and the provider adapter itself.
+- Still open, unchanged by this decision: MFA, account disablement, and signing-key rotation.
+  Identity-mail delivery privacy, outbox retries and worker alerting are extended by ADR 0059.
 
 ## Web surface
 
@@ -142,12 +139,12 @@ use. Three pages close the loop, at the paths `identityLink()` already emits.
   covered by the proxy contract tests, the route smoke checks (each page renders,
   with and without a token) and the manual loop below.
 
-**How to walk the whole loop locally** without a mail provider: start the API
-with `AUTH_IDENTITY_MAIL_LOG_LINK=1` and `AUTH_IDENTITY_BASE_URL` pointing at the
-web app; the log mailer then writes the link itself as a structured `identity_mail`
-line. Copy the token out of the log, open the page, and the rest is the real
-journey — including the parts that only exist once mail is real (single use,
-expiry, superseded links, session revocation).
+**How to walk the whole loop locally:** enable `MAIL_ENABLED`, configure a local SMTP relay
+(or inject a test `IdentityMailer` in an application test), and run the notification worker or
+one-shot drain with the same database and identity-mail encryption key as the API. Never enable
+logging of recovery/verification links: the `AUTH_IDENTITY_MAIL_LOG_LINK` switch was removed and
+logs intentionally cannot serve as a bearer-link transport. The focused outbox and integration
+tests exercise single use, expiry, superseded links and session revocation without exposing tokens.
 
 ## Implementation status
 
@@ -179,7 +176,10 @@ expiry, superseded links, session revocation).
   `HttpOnly` (page scripts read it), `SameSite=Lax`, value = the refresh expiry in unix
   seconds, set and cleared with the token cookies — which *are* `HttpOnly`. Covered by
   `packages/web-http/test/cookies.test.ts` and `packages/web-ui/src/lib/chrome.test.ts`.
-- Delivery: `apps/api/src/infrastructure/smtp-client.ts` (submission client) and
-  `createSmtpMailer`/`resolveSmtpMailerConfig` in `application/identity-mailer.ts`, covered by unit
-  tests over a scripted peer and by an end-to-end test against a loopback relay that decodes the
-  delivered message. The default is still the log mailer.
+- Delivery: SMTP submission client in `apps/api/src/infrastructure/smtp-client.ts`, resolved by
+  `createSmtpMailer`/`resolveIdentityMailer`; token issuance and encrypted outbox persistence are
+  transactional, and both resident worker and one-shot drain use the shared delivery dispatcher.
+  SMTP unit tests use a scripted peer; the real relay/deployment remains an operator verification.
+  The default relay is disabled unless `MAIL_ENABLED` and SMTP settings are configured.
+  See [ADR 0059](0059-identity-mail-through-a-private-outbox.md) for the privacy, key rotation,
+  retry and monitoring contract.

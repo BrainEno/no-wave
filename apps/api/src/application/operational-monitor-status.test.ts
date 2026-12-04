@@ -9,12 +9,14 @@ import type { MonitorConfig, MonitorState } from "./operational-monitor.ts";
 
 const at = 1_800_000_000_000;
 const target = { id: "worker-one", role: "notification-worker", metricsUrl: "http://127.0.0.1:9100/metrics" };
-const config = parseMonitorConfig({ version: 1, targets: [target], rules: { notification_dead_letters: { forMs: 0, resolveMs: 0 } } });
+const config = parseMonitorConfig({ version: 1, targets: [target], policy: { windowMs: 1000 }, rules: { notification_dead_letters: { forMs: 0, resolveMs: 0 } } });
 function check(c: MonitorConfig, previous: MonitorState | null, time: number, deadLetters = 0) {
-  return evaluateMonitor(c, previous, [{ targetId: target.id, reason: "ok", observedAt: time, snapshot: {
+  const observe = (observedAt: number) => [{ targetId: target.id, reason: "ok" as const, observedAt, snapshot: {
     instance: "f1a0b35c-307f-4fc7-81f2-5539ca56264b", ready: true, databaseAvailable: null,
-    backlog: { pending: 0, oldestAgeSeconds: 0, deadLetters }, http: null, mailFailures: null,
-  } }], time).state;
+    backlog: { pending: 0, oldestAgeSeconds: 0, deadLetters }, http: null, mailFailures: 0,
+  } }];
+  const primed = previous ?? evaluateMonitor(c, null, observe(time - 1000), time - 1000).state;
+  return evaluateMonitor(c, primed, observe(time), time).state;
 }
 
 test("offline status labels a recent observed verdict and cannot present an expired green result as healthy", () => {
@@ -91,11 +93,28 @@ test("cached numeric facts must still agree with the configured thresholds befor
       backlog: { pending: 0, oldestAgeSeconds: 0, deadLetters: 0 }, http: { requests: 10 + i * 10, errors: 0 }, mailFailures: 0,
     } }], time).state;
   }
-  for (const [id, value] of [["http_5xx", 1], ["mail_delivery_failures", 1], ["notification_backlog", 120]] as const) {
+  for (const [id, value] of [["http_5xx", 1], ["notification_backlog", 120]] as const) {
     const corrupt = structuredClone(previous!);
     corrupt.targets[0].lastObservation!.rules.find(rule => rule.id === id)!.value = value;
     assert.throws(() => monitorStatus(c, corrupt, at + 1000), { code: "state_invalid" });
   }
+
+  const worker = parseMonitorConfig({
+    version: 1,
+    targets: [{ ...target, role: "notification-worker" }],
+    policy: { windowMs: 1000, mailFailures: 1 },
+  });
+  let workerState: MonitorState | null = null;
+  for (let i = 0; i < 2; i++) {
+    const time = at + i * 1000;
+    workerState = evaluateMonitor(worker, workerState, [{ targetId: target.id, observedAt: time, reason: "ok", snapshot: {
+      instance: "f1a0b35c-307f-4fc7-81f2-5539ca56264b", ready: true, databaseAvailable: null,
+      backlog: { pending: 0, oldestAgeSeconds: 0, deadLetters: 0 }, http: null, mailFailures: i,
+    } }], time).state;
+  }
+  const corruptMail = structuredClone(workerState!);
+  corruptMail.targets[0].lastObservation!.rules.find(rule => rule.id === "mail_delivery_failures")!.value = 0;
+  assert.throws(() => monitorStatus(worker, corruptMail, at + 2000), { code: "state_invalid" });
 });
 
 test("a configuration transaction cannot retain a pre-change verdict even at an equal wall-clock timestamp", () => {

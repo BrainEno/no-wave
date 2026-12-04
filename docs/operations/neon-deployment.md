@@ -147,11 +147,12 @@ return a sanitized `503`.
 
 ## Deployment environment
 
-This repository ships no platform manifest (ADR 0029): a deployment runs the two
-container images or the portable stack, and the environment below is what it has
-to be given. Neon provisioning does not copy local credentials anywhere, so these
-are the **server-only** variables to set on the API and Web containers for the
-environments that should connect to this Neon branch:
+This repository ships no platform manifest (ADR 0029): a deployment runs the
+container images or portable stack, and the environment below is what it has to
+be given. Neon provisioning does not copy local credentials anywhere. Set the
+persistence/auth/media variables on API and Web as needed; account-mail variables
+also belong on the notification-worker or scheduled-drain process when that
+feature is enabled. All values remain server-only:
 
 - `DATABASE_PROVIDER=postgres`
 - `DATABASE_URL` (Neon's pooled URL)
@@ -159,23 +160,28 @@ environments that should connect to this Neon branch:
 - `AUTH_JWT_SECRET`, `AUTH_JWT_ISSUER`, `AUTH_JWT_AUDIENCE`
 - `MEDIA_S3_BUCKET=media`
 - `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION`
-- `MAIL_ENABLED` — set it to `true` on **both** the API and the Web containers to switch account mail
-  on. Everything below does nothing until you do: while it is off, recovery and verification answer
-  `409 MAIL_DISABLED` and the Web app hides the pages that lead to them. Off by default, and the
-  full procedure lives in [Account mail: off until you switch it on](mail-setup.md).
+- `MAIL_ENABLED` — off by default; when enabled it must match on API, Web, worker and drain. The API
+  writes encrypted mail intent to the outbox and returns without waiting for SMTP. While off, API
+  requests answer `409 MAIL_DISABLED` and the Web app hides the pages that lead to them. The worker
+  skips/acks any identity-mail event it processes while disabled; align roles before switching. See
+  [Account mail operations](mail-setup.md).
+- `AUTH_IDENTITY_BASE_URL` — public site origin used by the API to build recovery/verification links.
+- `AUTH_IDENTITY_MAIL_ENCRYPTION_KEY` — recommended dedicated 32+ byte secret shared by API and
+  worker/drain. If unset, the worker needs the same `AUTH_JWT_SECRET` as the API to derive the key.
+  Do not rotate while identity-mail outbox events are pending.
 - `MAIL_SMTP_HOST`, `MAIL_SMTP_PORT`, `MAIL_SMTP_SECURITY`, `MAIL_SMTP_USER`, `MAIL_SMTP_PASSWORD`,
-  `MAIL_FROM`, `MAIL_FROM_NAME` — optional, but until `MAIL_ENABLED` is on **and** `MAIL_SMTP_HOST`
-  and `MAIL_FROM` are set, the API logs account mail instead of delivering it, so password recovery
-  stays a dead letter. Generic SMTP submission, so any relay works; TLS is required by default
-  (ADR 0015).
+  `MAIL_FROM`, `MAIL_FROM_NAME` — set on the worker/drain when real SMTP delivery is enabled. Without
+  `MAIL_SMTP_HOST` or `MAIL_FROM`, delivery fails with `MAIL_RELAY_NOT_CONFIGURED` and remains
+  retryable; no outbox event is acknowledged as delivered. Generic SMTP submission works with any
+  relay; TLS is `starttls` by default (ADR 0015).
 
 Use values from the linked Neon branch, not from a preview branch. Never put secrets in
 a tracked file, in GitHub Actions YAML, or in the browser bundle — set them in the
-platform's own secret store, which is outside this repository. After changing them,
-redeploy the API and Web containers and verify `/health` and `/ready` on the running
-application. Run database migrations as a separate reviewed release step with a
-backup/cutover plan; do not run production migrations automatically on every server
-start.
+platform's own secret store, which is outside this repository. After changing mail
+configuration, restart/redeploy API, Web, and every worker/drain environment together;
+verify API/worker readiness, private metrics, outbox depth and a controlled mail delivery.
+Run database migrations as a separate reviewed release step with a backup/cutover plan;
+do not run production migrations automatically on every server start.
 
 ## Current boundary
 
