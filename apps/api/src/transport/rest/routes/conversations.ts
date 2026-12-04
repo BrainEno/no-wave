@@ -2,6 +2,7 @@ import type { RestRouteContext, RestRouteHandler } from "./context.ts";
 import { authenticatedActorId, authenticatedWriteActor, decodeUserId, parseInteger, readJsonObject, sendBadInput, sendJson, sendJsonBodyError, sendServiceError, sendUnauthenticated, sendUnavailable } from "../http.ts";
 import { normalizeConversationCreateBody, normalizeConversationParticipantsBody, normalizeMessageWriteBody } from "../bodies.ts";
 import { ConversationAccessError } from "../../../domain/errors.ts";
+import { heldTargetIds, maskHeldMessages } from "../moderation-holds.ts";
 
 /** Direct-message conversations and their messages. */
 const CONVERSATION_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object.freeze({
@@ -56,7 +57,11 @@ const CONVERSATION_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = 
         const actorId = await authenticatedActorId(request, services, env);
         if (!actorId) { sendUnauthenticated(response); return; }
         const messages = await services.listConversationMessages({ conversationId, actorId, limit, before });
-        sendJson(response, 200, { data: messages });
+        // A held message loses its body and nothing else. The rest of the
+        // conversation is untouched: a hold covers one message, not the
+        // thread (ADR 0026 §4, Message row).
+        const held = await heldTargetIds(services, "message");
+        sendJson(response, 200, { data: maskHeldMessages(messages, held) });
       } catch (error: unknown) { sendServiceError(response, error); }
       return;
     }

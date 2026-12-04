@@ -29,10 +29,14 @@ const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 /** A plausible value for every path parameter the route table declares. */
 const PARAMETER_VALUES: Record<string, string> = {
   action: "login",
+  appealId: "11111111-1111-4111-8111-111111111111",
   article: "11111111-1111-4111-8111-111111111111",
+  caseId: "11111111-1111-4111-8111-111111111111",
+  decisionId: "11111111-1111-4111-8111-111111111111",
   id: "11111111-1111-4111-8111-111111111111",
   jobId: "11111111-1111-4111-8111-111111111111",
   relation: "followers",
+  reportId: "11111111-1111-4111-8111-111111111111",
   sessionId: "11111111-1111-4111-8111-111111111111",
   slug: "a-work",
   userId: "a-reader",

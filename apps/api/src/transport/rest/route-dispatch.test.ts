@@ -15,6 +15,7 @@ import { NOTIFICATION_ROUTE_IDS } from "./routes/notifications.ts";
 import { TAXONOMY_ROUTE_IDS } from "./routes/taxonomies.ts";
 import { IMPORT_ROUTE_IDS } from "./routes/imports.ts";
 import { NOTION_JOB_ROUTE_IDS } from "./routes/notion-jobs.ts";
+import { MODERATION_ROUTE_IDS } from "./routes/moderation.ts";
 
 /**
  * Dispatch coverage.
@@ -40,6 +41,7 @@ const GROUPS: readonly { name: string; ids: readonly string[] }[] = [
   { name: "taxonomies", ids: TAXONOMY_ROUTE_IDS },
   { name: "imports", ids: IMPORT_ROUTE_IDS },
   { name: "notion-jobs", ids: NOTION_JOB_ROUTE_IDS },
+  { name: "moderation", ids: MODERATION_ROUTE_IDS },
 ];
 
 test("every declared route is claimed by exactly one group", () => {

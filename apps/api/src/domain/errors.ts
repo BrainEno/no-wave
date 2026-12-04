@@ -178,3 +178,67 @@ export class TaxonomyConflictError extends DomainError {
   }
 }
 
+/**
+ * ADR 0026: the moderation input is not one the contract allows.
+ *
+ * A bad reason code, a target that does not exist for this caller, or a note
+ * that is too long all land here, and they all answer 400 with the same shape.
+ */
+export class ModerationInputError extends DomainError {
+  constructor(message = "The moderation input is invalid.") {
+    super("ModerationInputError", "BAD_USER_INPUT", message);
+  }
+}
+
+/**
+ * ADR 0026: the case, report, decision or appeal is not there — or must not be
+ * visible to this caller.
+ *
+ * A case that exists but that the caller may not see answers with this error
+ * and not with 403: a reviewer who is not eligible for a case must not be able
+ * to learn that the case exists.
+ */
+export class ModerationNotFoundError extends DomainError {
+  constructor(message = "The requested moderation record was not found.") {
+    super("ModerationNotFoundError", "NOT_FOUND", message);
+  }
+}
+
+/**
+ * ADR 0026: the caller is authenticated but holds no moderation authority.
+ *
+ * The capability comes from an environment allowlist, so it cannot be granted
+ * by any endpoint; this is the refusal for a caller who is simply not on it.
+ */
+export class ModerationForbiddenError extends DomainError {
+  constructor(message = "You are not allowed to moderate on this instance.") {
+    super("ModerationForbiddenError", "FORBIDDEN", message);
+  }
+}
+
+/**
+ * ADR 0026: the record is in a state that does not allow this transition.
+ *
+ * A second decision on a decided case, a decision against a stale version, or
+ * an appeal after the window closed all answer with this error rather than
+ * quietly overwriting what happened before.
+ */
+export class ModerationConflictError extends DomainError {
+  constructor(message = "The moderation record is not in a state that allows this action.") {
+    super("ModerationConflictError", "CONFLICT", message);
+  }
+}
+
+/**
+ * ADR 0026: moderation is switched off on this instance.
+ *
+ * The feature is off by default. A route that belongs to it answers with this
+ * error rather than pretending the record does not exist, so an operator can
+ * tell a disabled feature from a missing case.
+ */
+export class ModerationUnavailableError extends DomainError {
+  constructor(message = "Moderation is not enabled on this instance.") {
+    super("ModerationUnavailableError", "MODERATION_UNAVAILABLE", message);
+  }
+}
+

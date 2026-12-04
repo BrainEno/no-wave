@@ -63,6 +63,7 @@ Architecture decision records and their Accepted/Superseded status live in the [
 - [Host qualification: does the deployment survive the host?](operations/host-qualification.md) — Status: active
 - [Account mail: off until you switch it on](operations/mail-setup.md) — Status: active
 - [Neon deployment and operations](operations/neon-deployment.md) — Status: active
+- [Moderation：人工审核与申诉处置手册](operations/moderation-review.md) — Status: active
 - [Notification worker — standalone operation contract](operations/notification-worker.md) — Status: active
 - [Notion durable import jobs：默认关闭的操作切片](operations/notion-import-jobs.md) — Status: active
 - [有限只读运维监测：规则、事件确认与恢复演练](operations/operational-monitor.md) — Status: active

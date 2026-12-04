@@ -55,9 +55,364 @@
     {
       "name": "conversations",
       "description": "Direct conversations and messages."
+    },
+    {
+      "name": "moderation",
+      "description": "Reports, the subject's own decisions and appeals, and the administrator's queue."
     }
   ],
   "paths": {
+    "/api/v1/admin/moderation/appeals/{appealId}/resolutions": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Resolve an appeal",
+        "operationId": "admin.moderation.appeals.item.resolutions.post",
+        "responses": {
+          "200": {
+            "description": "The resolved appeal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ModerationAppealResolution"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Resolves one appeal. The administrator who decides an appeal must not be the reporter, the subject, or the administrator who made the original decision. Administrators only. Requires an `Idempotency-Key`.",
+        "parameters": [
+          {
+            "name": "appealId",
+            "in": "path",
+            "required": true,
+            "description": "Opaque identifier taken verbatim from the path: decodable, non-empty, at most 300 characters, no surrounding whitespace. Its shape is not validated here — an id that names nothing is a 404 from the store.",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "Required. A replay with the same key and the same request returns the row the first attempt stored; the same key with a different request is `409 IDEMPOTENCY_CONFLICT`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300,
+              "pattern": "^\\S(?:.*\\S)?$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Whether the original decision stands.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModerationAppealResolutionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/moderation/cases": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "The moderation queue",
+        "operationId": "admin.moderation.cases.get",
+        "responses": {
+          "200": {
+            "description": "The queue.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ModerationCaseSummary"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "The cases waiting for an administrator, newest first. Administrators only; a reader who is not one is not found.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size, 1–100. Defaults to 50.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Rows to skip, 0–1000000.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000,
+              "default": 0
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/moderation/cases/{caseId}": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Read one moderation case",
+        "operationId": "admin.moderation.cases.item.get",
+        "responses": {
+          "200": {
+            "description": "The case.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ModerationCaseDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "One case with its reports, its decision and its appeals. Reading a case is recorded in the audit trail.",
+        "parameters": [
+          {
+            "name": "caseId",
+            "in": "path",
+            "required": true,
+            "description": "Opaque identifier taken verbatim from the path: decodable, non-empty, at most 300 characters, no surrounding whitespace. Its shape is not validated here — an id that names nothing is a 404 from the store.",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/moderation/cases/{caseId}/decisions": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Decide a moderation case",
+        "operationId": "admin.moderation.cases.item.decisions.post",
+        "responses": {
+          "201": {
+            "description": "The decision, and the hold it created if it created one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ModerationDecisionReceipt"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Records a decision. `expectedVersion` must be the version the case was read at, so two administrators working the same case cannot both succeed. Administrators only. Requires an `Idempotency-Key`.",
+        "parameters": [
+          {
+            "name": "caseId",
+            "in": "path",
+            "required": true,
+            "description": "Opaque identifier taken verbatim from the path: decodable, non-empty, at most 300 characters, no surrounding whitespace. Its shape is not validated here — an id that names nothing is a 404 from the store.",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "Required. A replay with the same key and the same request returns the row the first attempt stored; the same key with a different request is `409 IDEMPOTENCY_CONFLICT`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300,
+              "pattern": "^\\S(?:.*\\S)?$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The decision and the version it was read at.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModerationDecisionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/articles": {
       "get": {
         "tags": [
@@ -5255,6 +5610,163 @@
         ]
       }
     },
+    "/api/v1/me/moderation-decisions/{decisionId}": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Read a decision made about your content",
+        "operationId": "me.moderation-decisions.item.get",
+        "responses": {
+          "200": {
+            "description": "The decision notice.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ModerationDecisionNotice"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "The subject's own view of one decision. It carries the appeal deadline while the appeal window is open.",
+        "parameters": [
+          {
+            "name": "decisionId",
+            "in": "path",
+            "required": true,
+            "description": "Opaque identifier taken verbatim from the path: decodable, non-empty, at most 300 characters, no surrounding whitespace. Its shape is not validated here — an id that names nothing is a 404 from the store.",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/me/moderation-decisions/{decisionId}/appeals": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Appeal a decision made about your content",
+        "operationId": "me.moderation-decisions.item.appeals.post",
+        "responses": {
+          "201": {
+            "description": "The receipt for the filed appeal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ModerationAppealReceipt"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Files an appeal against one decision. Only the subject may appeal, and only while the appeal window is open. Requires an `Idempotency-Key`.",
+        "parameters": [
+          {
+            "name": "decisionId",
+            "in": "path",
+            "required": true,
+            "description": "Opaque identifier taken verbatim from the path: decodable, non-empty, at most 300 characters, no surrounding whitespace. Its shape is not validated here — an id that names nothing is a 404 from the store.",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "Required. A replay with the same key and the same request returns the row the first attempt stored; the same key with a different request is `409 IDEMPOTENCY_CONFLICT`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300,
+              "pattern": "^\\S(?:.*\\S)?$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "description": "An optional note for the administrators who resolve the appeal. The decision is named by the path.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModerationAppealRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/me/notifications": {
       "get": {
         "tags": [
@@ -5730,6 +6242,73 @@
         }
       }
     },
+    "/api/v1/me/reports/{reportId}": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Read one of your own reports",
+        "operationId": "me.reports.item.get",
+        "responses": {
+          "200": {
+            "description": "The report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ModerationReportView"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "The reporter's own view of one report. A report filed by somebody else is not found here, whether or not it concerns content you can see.",
+        "parameters": [
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "description": "Opaque identifier taken verbatim from the path: decodable, non-empty, at most 300 characters, no surrounding whitespace. Its shape is not validated here — an id that names nothing is a 404 from the store.",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/me/session": {
       "delete": {
         "tags": [
@@ -6057,6 +6636,86 @@
         },
         "security": [],
         "description": "The OpenAPI 3.1 contract for `/api/v1`, generated from the same route table the dispatcher uses. Regenerated into `docs/api/openapi.json` by `pnpm openapi:write`; `pnpm openapi:check` fails when the checked-in copy has drifted."
+      }
+    },
+    "/api/v1/reports": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Report a piece of content",
+        "operationId": "reports.post",
+        "responses": {
+          "201": {
+            "description": "The receipt for the filed report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ModerationReportReceipt"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Files a report against one target. The receipt names the case the report joined, but it does not name the reporter, the subject, or any other report on the same case: a report is private to the person who filed it and to the administrators working the case. Requires an `Idempotency-Key`.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "Required. A replay with the same key and the same request returns the row the first attempt stored; the same key with a different request is `409 IDEMPOTENCY_CONFLICT`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300,
+              "pattern": "^\\S(?:.*\\S)?$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The target and the reason.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModerationReportRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/tags": {
@@ -7109,6 +7768,762 @@
                 "description": "Optional structured detail, for example the works that reference a media asset."
               }
             }
+          }
+        }
+      },
+      "ModerationTargetType": {
+        "type": "string",
+        "enum": [
+          "article",
+          "comment",
+          "profile",
+          "message"
+        ]
+      },
+      "ModerationReasonCode": {
+        "type": "string",
+        "enum": [
+          "spam",
+          "harassment",
+          "hate",
+          "sexual_content",
+          "violence",
+          "self_harm",
+          "misinformation",
+          "copyright_or_privacy",
+          "personal_data",
+          "other"
+        ]
+      },
+      "ModerationReasonCategory": {
+        "type": "string",
+        "enum": [
+          "no_action",
+          "harmful_content",
+          "harassment",
+          "hate",
+          "sexual_content",
+          "violence",
+          "self_harm",
+          "misinformation",
+          "privacy_or_copyright",
+          "spam"
+        ]
+      },
+      "ModerationDecisionAction": {
+        "type": "string",
+        "enum": [
+          "no_action",
+          "visibility_hold"
+        ]
+      },
+      "ModerationCaseStatus": {
+        "type": "string",
+        "enum": [
+          "open",
+          "decided",
+          "appealed",
+          "closed"
+        ]
+      },
+      "ModerationReportRequest": {
+        "type": "object",
+        "required": [
+          "targetType",
+          "targetId",
+          "reason"
+        ],
+        "properties": {
+          "targetType": {
+            "type": "string",
+            "enum": [
+              "article",
+              "comment",
+              "profile",
+              "message"
+            ]
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "spam",
+              "harassment",
+              "hate",
+              "sexual_content",
+              "violence",
+              "self_harm",
+              "misinformation",
+              "copyright_or_privacy",
+              "personal_data",
+              "other"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        }
+      },
+      "ModerationReportReceipt": {
+        "type": "object",
+        "required": [
+          "id",
+          "caseId",
+          "targetType",
+          "reason",
+          "reasonLabel",
+          "status",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "caseId": {
+            "type": "string"
+          },
+          "targetType": {
+            "type": "string",
+            "enum": [
+              "article",
+              "comment",
+              "profile",
+              "message"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "spam",
+              "harassment",
+              "hate",
+              "sexual_content",
+              "violence",
+              "self_harm",
+              "misinformation",
+              "copyright_or_privacy",
+              "personal_data",
+              "other"
+            ]
+          },
+          "reasonLabel": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "decided",
+              "appealed",
+              "closed"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ModerationReportView": {
+        "type": "object",
+        "required": [
+          "id",
+          "caseId",
+          "targetType",
+          "targetId",
+          "reason",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "caseId": {
+            "type": "string"
+          },
+          "targetType": {
+            "type": "string",
+            "enum": [
+              "article",
+              "comment",
+              "profile",
+              "message"
+            ]
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "spam",
+              "harassment",
+              "hate",
+              "sexual_content",
+              "violence",
+              "self_harm",
+              "misinformation",
+              "copyright_or_privacy",
+              "personal_data",
+              "other"
+            ]
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ModerationDecisionNotice": {
+        "type": "object",
+        "required": [
+          "id",
+          "caseId",
+          "action",
+          "reasonCategory",
+          "reasonLabel",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "caseId": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "no_action",
+              "visibility_hold"
+            ]
+          },
+          "reasonCategory": {
+            "type": "string",
+            "enum": [
+              "no_action",
+              "harmful_content",
+              "harassment",
+              "hate",
+              "sexual_content",
+              "violence",
+              "self_harm",
+              "misinformation",
+              "privacy_or_copyright",
+              "spam"
+            ]
+          },
+          "reasonLabel": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "noticeSentAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "appealDeadline": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "appealable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ModerationAppealRequest": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        }
+      },
+      "ModerationAppealReceipt": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ModerationCaseSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "version",
+          "targetType",
+          "targetId",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "decided",
+              "appealed",
+              "closed"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "targetType": {
+            "type": "string",
+            "enum": [
+              "article",
+              "comment",
+              "profile",
+              "message"
+            ]
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "closedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ModerationCaseDetail": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "version",
+          "targetType",
+          "targetId",
+          "createdAt",
+          "reports",
+          "appeals"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "decided",
+              "appealed",
+              "closed"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "targetType": {
+            "type": "string",
+            "enum": [
+              "article",
+              "comment",
+              "profile",
+              "message"
+            ]
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "closedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reports": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "reason",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "spam",
+                    "harassment",
+                    "hate",
+                    "sexual_content",
+                    "violence",
+                    "self_harm",
+                    "misinformation",
+                    "copyright_or_privacy",
+                    "personal_data",
+                    "other"
+                  ]
+                },
+                "note": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "evidence": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "decision": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "action",
+                  "reasonCategory",
+                  "createdAt"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "no_action",
+                      "visibility_hold"
+                    ]
+                  },
+                  "reasonCategory": {
+                    "type": "string",
+                    "enum": [
+                      "no_action",
+                      "harmful_content",
+                      "harassment",
+                      "hate",
+                      "sexual_content",
+                      "violence",
+                      "self_harm",
+                      "misinformation",
+                      "privacy_or_copyright",
+                      "spam"
+                    ]
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "noticeSentAt": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "appealDeadline": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "appeals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "status",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "resolvedAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "ModerationDecisionRequest": {
+        "type": "object",
+        "required": [
+          "action",
+          "reasonCategory",
+          "expectedVersion"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "no_action",
+              "visibility_hold"
+            ]
+          },
+          "reasonCategory": {
+            "type": "string",
+            "enum": [
+              "no_action",
+              "harmful_content",
+              "harassment",
+              "hate",
+              "sexual_content",
+              "violence",
+              "self_harm",
+              "misinformation",
+              "privacy_or_copyright",
+              "spam"
+            ]
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "ModerationDecisionReceipt": {
+        "type": "object",
+        "required": [
+          "id",
+          "caseId",
+          "action",
+          "reasonCategory",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "caseId": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "no_action",
+              "visibility_hold"
+            ]
+          },
+          "reasonCategory": {
+            "type": "string",
+            "enum": [
+              "no_action",
+              "harmful_content",
+              "harassment",
+              "hate",
+              "sexual_content",
+              "violence",
+              "self_harm",
+              "misinformation",
+              "privacy_or_copyright",
+              "spam"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "hold": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "targetType",
+                  "targetId"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "targetType": {
+                    "type": "string",
+                    "enum": [
+                      "article",
+                      "comment",
+                      "profile",
+                      "message"
+                    ]
+                  },
+                  "targetId": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ModerationAppealResolutionRequest": {
+        "type": "object",
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "upheld",
+              "reversed"
+            ]
+          }
+        }
+      },
+      "ModerationAppealResolution": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "resolvedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "resolvedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

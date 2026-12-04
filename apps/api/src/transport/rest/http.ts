@@ -210,6 +210,9 @@ export const DOMAIN_ERROR_RESPONSES: Record<string, RestErrorResponse> = {
   // code and message through instead of replacing a 5xx body wholesale.
   MAIL_DISABLED: { status: 409, code: "MAIL_DISABLED", message: "Account mail is not enabled on this instance." },
   MEDIA_DELETE_DISABLED: { status: 409, code: "MEDIA_DELETE_DISABLED", message: "Deleting images is not enabled on this instance." },
+  // Its own code, because the generic 503 says "identity is not configured",
+  // which would send an operator looking at the wrong subsystem.
+  MODERATION_UNAVAILABLE: { status: 503, code: "MODERATION_UNAVAILABLE", message: "Moderation is not enabled on this instance." },
   NOT_FOUND: { status: 404, code: "NOT_FOUND", message: "The requested resource was not found." },
   ARTICLE_VERSION_CONFLICT: { status: 409, code: "ARTICLE_VERSION_CONFLICT", message: "The work changed. Reload it before saving again." },
   IMPORT_PLAN_INVALID: { status: 409, code: "IMPORT_PLAN_INVALID", message: "The import preview is missing, invalid or expired. Preview again before applying." },

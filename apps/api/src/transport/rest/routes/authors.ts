@@ -3,6 +3,7 @@ import { decodeUserId, optionalViewerId, parseLocale, parseArticlePagination, pa
 import { describeArticlePageRefusal, maxArticleOffset } from "../../../domain/article.ts";
 import { AUTHOR_OFFSET_MAX } from "../../../domain/profile.ts";
 import { articleReadOptions, parseArticleListView, sendRestArticleCollection } from "../article-collection.ts";
+import { heldTargetIds, maskHeldProfile } from "../moderation-holds.ts";
 
 /**
  * Public author profile, author-article and author-directory routes.
@@ -35,7 +36,10 @@ const AUTHOR_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object
     }
     try {
       const authors = await services.searchAuthors({ query, locale, ...pagination });
-      sendJson(response, 200, { data: authors });
+      // The directory is a profile projection, so a held profile is masked here
+      // too (ADR 0026 §4, Profile row).
+      const held = await heldTargetIds(services, "profile");
+      sendJson(response, 200, { data: authors.map((entry) => maskHeldProfile(entry, held)) });
     } catch (error: unknown) {
       sendServiceError(response, error);
     }
@@ -97,7 +101,10 @@ const AUTHOR_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object
       if (!author) {
         sendJson(response, 404, { error: { code: "NOT_FOUND", message: "The author was not found." } });
       } else {
-        sendJson(response, 200, { data: author });
+        // A held profile keeps its identity and loses its content: the account
+        // can still take part in a conversation (ADR 0026 §4, Profile row).
+        const held = await heldTargetIds(services, "profile");
+        sendJson(response, 200, { data: maskHeldProfile(author, held) });
       }
     } catch (error: unknown) {
       sendServiceError(response, error);

@@ -118,6 +118,21 @@
     "updateArticleComment",
     "deleteArticleComment",
     "listArticleCommentAuthorIds",
+    "createModerationReport",
+    "getModerationReport",
+    "listModerationCases",
+    "getModerationCase",
+    "createModerationDecision",
+    "markModerationDecisionNoticed",
+    "getModerationDecision",
+    "getModerationDecisionForCase",
+    "createModerationAppeal",
+    "getModerationAppeal",
+    "resolveModerationAppeal",
+    "listActiveModerationHolds",
+    "recordModerationAudit",
+    "listModerationAudit",
+    "purgeExpiredModerationRecords",
     "createConversation",
     "getConversation",
     "updateConversationParticipants",
@@ -292,6 +307,28 @@
         "listReferencesForAssets",
         "listMediaAssets",
         "deleteUnusedMediaAsset"
+      ]
+    },
+    {
+      "provider": "postgres",
+      "file": "postgres-moderation-store.ts",
+      "factory": "createPostgresModerationStore",
+      "methods": [
+        "createModerationReport",
+        "getModerationReport",
+        "listModerationCases",
+        "getModerationCase",
+        "createModerationDecision",
+        "markModerationDecisionNoticed",
+        "getModerationDecision",
+        "getModerationDecisionForCase",
+        "createModerationAppeal",
+        "getModerationAppeal",
+        "resolveModerationAppeal",
+        "listActiveModerationHolds",
+        "recordModerationAudit",
+        "listModerationAudit",
+        "purgeExpiredModerationRecords"
       ]
     },
     {
@@ -485,6 +522,28 @@
         "listMediaScanRows",
         "listReferencesForAssets",
         "deleteUnusedMediaAsset"
+      ]
+    },
+    {
+      "provider": "sqlite",
+      "file": "sqlite-moderation-store.ts",
+      "factory": "createSqliteModerationStore",
+      "methods": [
+        "createModerationReport",
+        "getModerationReport",
+        "listModerationCases",
+        "getModerationCase",
+        "createModerationDecision",
+        "markModerationDecisionNoticed",
+        "getModerationDecision",
+        "getModerationDecisionForCase",
+        "createModerationAppeal",
+        "getModerationAppeal",
+        "resolveModerationAppeal",
+        "listActiveModerationHolds",
+        "recordModerationAudit",
+        "listModerationAudit",
+        "purgeExpiredModerationRecords"
       ]
     },
     {

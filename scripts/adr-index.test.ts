@@ -285,10 +285,16 @@ test("every architecture decision has a unique number, a matching index row and 
 test("the index distinguishes an accepted design from unimplemented work", () => {
   const files = readDecisions();
   const decision = files["0026-moderation-reports-and-appeals.md"];
-  assert.match(decision, /^- Implementation: Not started/m);
+  // ADR 0026 was the last accepted design with no implementation at all. It
+  // is now partially implemented — the schema, the service, the routes and the
+  // hold enforcement exist — so the index must say `Partial` rather than
+  // `Not started`. It is deliberately *not* `Done`: the release gates in §9
+  // are open, the feature is off by default, and there is no UI.
+  assert.match(decision, /^- Implementation: Partial/m);
+  assert.doesNotMatch(decision, /^- Implementation: Done/m);
   assert.match(
     files[indexFile],
-    /^\| \[0026\]\(0026-moderation-reports-and-appeals\.md\) \| Reports, scoped moderation and independent appeals \| Accepted \| Not started \| 2026-11-05 \|$/m,
+    /^\| \[0026\]\(0026-moderation-reports-and-appeals\.md\) \| Reports, scoped moderation and independent appeals \| Accepted \| Partial \| 2026-11-05 \|$/m,
   );
 });
 
@@ -296,7 +302,7 @@ test("the guard rejects an unrecognized implementation state", () => {
   const files = readDecisions();
   files["0026-moderation-reports-and-appeals.md"] = files[
     "0026-moderation-reports-and-appeals.md"
-  ].replace("- Implementation: Not started", "- Implementation: Planned");
+  ].replace("- Implementation: Partial", "- Implementation: Planned");
   assert.ok(
     checkAdrIndex(files).some((problem) =>
       problem.includes("implementation starts with an unrecognized state"),

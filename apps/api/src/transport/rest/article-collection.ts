@@ -5,6 +5,7 @@ import type { RestServices } from "./http.ts";
 import { serializeRestArticles } from "./serializers.ts";
 import { sendJsonCollection } from "./json-collection.ts";
 import { collectionReadBudgetFor } from "./collection-read-budget.ts";
+import { heldTargetIds, withoutHeld } from "./moderation-holds.ts";
 
 export type ArticleListView = "full" | "card";
 
@@ -44,10 +45,18 @@ export function articleCardProjection(value: unknown): unknown {
 }
 
 /** Keep the three batched author/taxonomy queries; output is demand-driven. */
-export async function sendRestArticleCollection(response: ServerResponse, services: RestServices, articles: readonly StoredArticle[], viewerId: string | null, options: { view?: ArticleListView; meta?: unknown } = {}): Promise<void> {
+export async function sendRestArticleCollection(response: ServerResponse, services: RestServices, articles: readonly StoredArticle[], viewerId: string | null, options: { view?: ArticleListView; meta?: unknown; holds?: boolean } = {}): Promise<void> {
   const readBudget = collectionReadBudgetFor(response);
   readBudget?.checkpoint();
-  const data = await serializeRestArticles(services, articles, viewerId);
+  // Every article list goes through here, so this is where a visibility hold
+  // on a work takes effect (ADR 0026 T08). The author's own private lists
+  // pass `holds: false`: a hold hides a work from readers, it does not take
+  // it away from the person who wrote it (ADR 0026 §4, Article row).
+  const held = options.holds === false
+    ? new Set<string>()
+    : await heldTargetIds(services, "article");
+  const visible = withoutHeld(articles, held);
+  const data = await serializeRestArticles(services, visible, viewerId);
   readBudget?.complete();
   await sendJsonCollection(response, data, { view: options.view, meta: options.meta,
     ...(options.view === "card" ? { project: articleCardProjection } : {}) });

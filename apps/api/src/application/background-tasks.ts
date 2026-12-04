@@ -20,6 +20,8 @@ export type BackgroundTaskName =
   | "identity-prune"
   /** `purgeExpiredArticles`: works that have been in the recycle bin too long. */
   | "tombstone-purge"
+  /** `purgeExpiredModerationRecords`: moderation evidence and audit rows past their clocks (ADR 0026). */
+  | "moderation-purge"
   /** The inbox rows written while a work is deleted, one per commenter. */
   | "tombstone-notifications";
 

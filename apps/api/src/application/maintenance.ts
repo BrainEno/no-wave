@@ -1,4 +1,5 @@
 import { resolveTombstoneRetentionDays } from "./services.ts";
+import { moderationEnabled } from "./moderation.ts";
 import { runReportedTask, type BackgroundFailure, type BackgroundFailureReporter } from "./background-tasks.ts";
 
 /**
@@ -7,7 +8,10 @@ import { runReportedTask, type BackgroundFailure, type BackgroundFailureReporter
  * Two bounded sweeps already existed — expired identity state (sessions, their
  * tokens, closed rate-limit windows, spent revocations) and expired tombstones —
  * but both only ever ran as a side effect of *something else writing*: every 128
- * rate-limit operations and every 32 article writes. On a quiet instance that is
+ * rate-limit operations and every 32 article writes. A third — the moderation
+ * retention sweep (ADR 0026) — belongs to the same run, for the same reason: a
+ * retention clock that only runs when somebody remembers is not a retention
+ * clock. On a quiet instance that is
  * close to never. A single-author site can go days without a write, so expired
  * sessions sat in the table and deleted works waited in the recycle bin for
  * traffic that never came.
@@ -43,6 +47,11 @@ export type MaintenanceRemoved = {
   revokedSessions: number;
   identityTokens: number;
   articles: number;
+  /** The moderation evidence that outlived its clock (ADR 0026). */
+  moderationReports: number;
+  moderationAuditEntries: number;
+  moderationHolds: number;
+  moderationCases: number;
 };
 
 export type MaintenanceFailure = BackgroundFailure;
@@ -73,6 +82,15 @@ export type MaintenanceStore = {
    * `any`. `await` accepts both, so the type was the only thing wrong.
    */
   purgeExpiredArticles?: (input: { retentionDays: number; now: Date; limit: number }) => unknown;
+  /**
+   * The moderation retention sweep (ADR 0026).
+   *
+   * Optional for the same reason the other two are: a store that has no
+   * moderation tables simply has no sweep, not a failing one. It is only run
+   * when moderation is switched on, so an instance that has not closed its
+   * moderation gates never touches the tables.
+   */
+  purgeExpiredModerationRecords?: (input: { now: string }) => unknown;
 };
 
 function boundedInteger(name: string, value: number | undefined, fallback: number, maximum: number): number {
@@ -88,7 +106,10 @@ function countOf(value: unknown): number {
 }
 
 /** Counts from an identity sweep: the port types the result as `unknown`. */
-function identityCounts(value: unknown): Omit<MaintenanceRemoved, "articles"> {
+function identityCounts(value: unknown): Pick<
+  MaintenanceRemoved,
+  "sessions" | "rateLimits" | "revokedSessions" | "identityTokens"
+> {
   const record: Record<string, unknown> = typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
   return {
     sessions: countOf(record.sessions),
@@ -121,7 +142,17 @@ export async function runMaintenance({
   if (!(now instanceof Date) || Number.isNaN(now.getTime())) throw new RangeError("now must be a valid date.");
   const retentionDays = resolveTombstoneRetentionDays(env);
 
-  const removed: MaintenanceRemoved = { sessions: 0, rateLimits: 0, revokedSessions: 0, identityTokens: 0, articles: 0 };
+  const removed: MaintenanceRemoved = {
+    sessions: 0,
+    rateLimits: 0,
+    revokedSessions: 0,
+    identityTokens: 0,
+    articles: 0,
+    moderationReports: 0,
+    moderationAuditEntries: 0,
+    moderationHolds: 0,
+    moderationCases: 0,
+  };
   const failures: BackgroundFailure[] = [];
   let executed = 0;
   let converged = false;
@@ -158,6 +189,35 @@ export async function runMaintenance({
         const count = countOf(result.purged);
         removed.articles += count;
         removedThisPass += count;
+      } else {
+        failures.push(outcome.failure);
+        bothSucceeded = false;
+      }
+    }
+
+    // The moderation sweep runs only where moderation is switched on.
+    //
+    // The evidence is deleted 90 days after the case closes and the minimal
+    // audit record a year after that (ADR 0026). A retention clock that only
+    // runs when somebody remembers is not a retention clock, so it belongs in
+    // the same scheduled run as the other two sweeps.
+    if (moderationEnabled(env) && typeof store.purgeExpiredModerationRecords === "function") {
+      const moderationSweep = async (): Promise<unknown> =>
+        store.purgeExpiredModerationRecords!({ now: now.toISOString() });
+      const outcome = await runReportedTask({ task: "moderation-purge", work: moderationSweep, report: onBackgroundFailure });
+      if (!outcome.failure) {
+        const result = typeof outcome.value === "object" && outcome.value !== null
+          ? outcome.value as Record<string, unknown>
+          : {};
+        const reports = countOf(result.reports);
+        const auditEntries = countOf(result.auditEntries);
+        const holds = countOf(result.holds);
+        const cases = countOf(result.cases);
+        removed.moderationReports += reports;
+        removed.moderationAuditEntries += auditEntries;
+        removed.moderationHolds += holds;
+        removed.moderationCases += cases;
+        removedThisPass += reports + auditEntries + holds + cases;
       } else {
         failures.push(outcome.failure);
         bothSucceeded = false;

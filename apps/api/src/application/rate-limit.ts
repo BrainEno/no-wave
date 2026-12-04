@@ -86,6 +86,12 @@ const POLICIES: Readonly<Record<string, WriteRateLimitPolicy>> = Object.freeze({
   "PUT conversations.read": { endpoint: "conversation.read", windowSeconds: 60, ipLimit: 120, userLimit: 60 },
   "DELETE conversations.item": { endpoint: "conversation.delete", windowSeconds: 60, ipLimit: 120, userLimit: 60 },
   "DELETE me.session": { endpoint: "session.revoke", windowSeconds: 60, ipLimit: 120, userLimit: 60 },
+  // ADR 0026: a report flood is the abuse the moderation feature must not
+  // become. The queue is bounded by the case, not by the report count.
+  "POST reports": { endpoint: "moderation.report", windowSeconds: 3600, ipLimit: 60, userLimit: 20 },
+  "POST me.moderation-decisions.item.appeals": { endpoint: "moderation.appeal", windowSeconds: 3600, ipLimit: 60, userLimit: 20 },
+  "POST admin.moderation.cases.item.decisions": { endpoint: "moderation.decide", windowSeconds: 60, ipLimit: 120, userLimit: 60 },
+  "POST admin.moderation.appeals.item.resolutions": { endpoint: "moderation.resolve", windowSeconds: 60, ipLimit: 120, userLimit: 60 },
   "PUT me.notifications.read": { endpoint: "notification.read", windowSeconds: 60, ipLimit: 120, userLimit: 60 },
   "POST me.notifications.read-all": { endpoint: "notification.read-all", windowSeconds: 60, ipLimit: 120, userLimit: 60 },
 });

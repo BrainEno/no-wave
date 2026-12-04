@@ -49,6 +49,13 @@ export const persistencePortMethods = Object.freeze({
     "listArticleComments", "createArticleComment", "updateArticleComment", "deleteArticleComment",
     "listArticleCommentAuthorIds",
   ] as const),
+  moderation: Object.freeze([
+    "createModerationReport", "getModerationReport", "listModerationCases", "getModerationCase",
+    "createModerationDecision", "markModerationDecisionNoticed", "getModerationDecision", "getModerationDecisionForCase",
+    "createModerationAppeal", "getModerationAppeal", "resolveModerationAppeal",
+    "listActiveModerationHolds", "recordModerationAudit", "listModerationAudit",
+    "purgeExpiredModerationRecords",
+  ] as const),
   conversations: Object.freeze([
     "createConversation", "getConversation", "updateConversationParticipants", "deleteConversation",
     "markConversationAsRead", "listConversationMessages", "listConversations",
@@ -469,6 +476,253 @@ export type EngagementPersistencePort = {
   listArticleCommentAuthorIds(input: ArticleCommentAuthorIdsInput): PersistenceResult<string[]>;
 };
 
+/** The kinds of target a report can name. */
+export type ModerationTargetType = "article" | "comment" | "profile" | "message";
+export type ModerationReasonCode =
+  | "spam" | "harassment" | "hate" | "sexual_content" | "violence" | "self_harm"
+  | "misinformation" | "copyright_or_privacy" | "personal_data" | "other";
+export type ModerationReasonCategory =
+  | "no_action" | "harmful_content" | "harassment" | "hate" | "sexual_content" | "violence"
+  | "self_harm" | "misinformation" | "privacy_or_copyright" | "spam";
+export type ModerationCaseStatus = "open" | "decided" | "appealed" | "closed";
+export type ModerationDecisionAction = "no_action" | "visibility_hold";
+export type ModerationAppealStatus = "pending" | "upheld" | "reversed";
+export type ModerationAppealOutcome = "upheld" | "reversed";
+
+/** One report: an allegation by one reader about one target. */
+export type StoredModerationReport = {
+  id: string;
+  caseId: string;
+  reporterId: string;
+  targetType: ModerationTargetType;
+  targetId: string;
+  reason: ModerationReasonCode;
+  /** The reporter's free text. Bounded, and never shown to the subject. */
+  note: string | null;
+  /**
+   * The captured evidence for a one-message report.
+   *
+   * A message report copies exactly the one message the reporter selected, so
+   * that a later deletion of the conversation cannot take the evidence with
+   * it — and so that an administrator never gains the rest of the thread.
+   */
+  evidence: string | null;
+  createdAt: string;
+};
+
+/** The queue entry that collects the reports about one target. */
+export type StoredModerationCase = {
+  id: string;
+  status: ModerationCaseStatus;
+  /** Bumped on every transition, so a stale reviewer is refused rather than overwriting. */
+  version: number;
+  targetType: ModerationTargetType;
+  targetId: string;
+  /** The account that owns the target, when it is known. */
+  subjectId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  closedAt: string | null;
+};
+
+/** What an eligible reviewer concluded. */
+export type StoredModerationDecision = {
+  id: string;
+  caseId: string;
+  reviewerId: string;
+  action: ModerationDecisionAction;
+  reasonCategory: ModerationReasonCategory;
+  createdAt: string;
+  /** When the subject was told. `null` until the notice is written. */
+  noticeSentAt: string | null;
+  /** When the subject's appeal window ends. `null` until the notice is written. */
+  appealDeadline: string | null;
+};
+
+/** The reversible visibility change a decision may carry. */
+export type StoredModerationHold = {
+  id: string;
+  caseId: string;
+  targetType: ModerationTargetType;
+  targetId: string;
+  active: boolean;
+  createdAt: string;
+  releasedAt: string | null;
+};
+
+/** The subject's answer to a decision. */
+export type StoredModerationAppeal = {
+  id: string;
+  decisionId: string;
+  caseId: string;
+  subjectId: string;
+  status: ModerationAppealStatus;
+  createdAt: string;
+  resolvedAt: string | null;
+  resolverId: string | null;
+};
+
+/** One entry in the moderation audit trail. It never holds evidence text. */
+export type StoredModerationAuditEntry = {
+  id: string;
+  actorId: string;
+  action: string;
+  caseId: string | null;
+  createdAt: string;
+};
+
+export type ModerationCaseDetail = {
+  case: StoredModerationCase;
+  reports: StoredModerationReport[];
+  decision: StoredModerationDecision | null;
+  appeals: StoredModerationAppeal[];
+};
+
+export type CreatedModerationReport = {
+  report: StoredModerationReport;
+  case: StoredModerationCase;
+  /** True when the same actor had already reported this target for this reason. */
+  duplicate: boolean;
+};
+
+export type CreatedModerationDecision = {
+  decision: StoredModerationDecision;
+  hold: StoredModerationHold | null;
+};
+
+export type CreateModerationReportInput = {
+  reporterId: string;
+  targetType: ModerationTargetType;
+  targetId: string;
+  reason: ModerationReasonCode;
+  note: string | null;
+  evidence: string | null;
+  /** The hashed, actor-scoped idempotency key. The raw key is never stored. */
+  idempotencyKeyHash: string;
+  /** The hash of the request's normalized intent. */
+  requestHash: string;
+};
+
+export type ListModerationCasesInput = {
+  limit: number;
+  offset: number;
+  status: ModerationCaseStatus | null;
+};
+
+export type CreateModerationDecisionInput = {
+  caseId: string;
+  reviewerId: string;
+  action: ModerationDecisionAction;
+  reasonCategory: ModerationReasonCategory;
+  /** The case version the reviewer read. A stale one is refused. */
+  expectedVersion: number;
+  idempotencyKeyHash: string;
+  requestHash: string;
+  /** The account the notice goes to, when the target has an owner. */
+  subjectId: string | null;
+};
+
+export type CreateModerationAppealInput = {
+  decisionId: string;
+  subjectId: string;
+  note: string | null;
+  idempotencyKeyHash: string;
+  requestHash: string;
+};
+
+export type ResolveModerationAppealInput = {
+  appealId: string;
+  resolverId: string;
+  outcome: ModerationAppealOutcome;
+  expectedStatus: ModerationAppealStatus;
+  idempotencyKeyHash: string;
+  requestHash: string;
+};
+
+export type RecordModerationAuditInput = {
+  actorId: string;
+  action: string;
+  caseId: string | null;
+};
+
+export type ModerationPurgeResult = {
+  reports: number;
+  auditEntries: number;
+  holds: number;
+  cases: number;
+};
+
+/**
+ * Reports, cases, decisions, holds and appeals (ADR 0026).
+ *
+ * The store owns the transitions, not just the rows. A decision commits with
+ * its hold and its audit entry in one transaction, and an appeal resolution
+ * commits with the hold it releases in one transaction, so a decision cannot
+ * exist without the record of what it did.
+ *
+ * Nothing here counts reports. `createModerationReport` returns the case it
+ * joined, and the case has no effect on the target until a reviewer decides.
+ */
+export type ModerationPersistencePort = {
+  /**
+   * File one report, or return the report already filed for the same actor,
+   * target and reason.
+   *
+   * The idempotency key is actor-scoped and hashed: the raw key is never
+   * stored, and a retried request with the same key and the same intent
+   * returns the first report instead of filing a second one.
+   */
+  createModerationReport(input: CreateModerationReportInput): PersistenceResult<CreatedModerationReport>;
+  /** The reporter's own report. `null` when it is not there or not theirs. */
+  getModerationReport(input: { reportId: string; reporterId: string }): PersistenceResult<StoredModerationReport | null>;
+  /** The queue. Ordered oldest first, so the oldest case is the one that waited longest. */
+  listModerationCases(input: ListModerationCasesInput): PersistenceResult<StoredModerationCase[]>;
+  /** One case with the reports collected under it. */
+  getModerationCase(input: { caseId: string }): PersistenceResult<ModerationCaseDetail | null>;
+  /**
+   * Commit a decision with its hold and its audit entry.
+   *
+   * The hold is created in the same transaction as the decision, so a reader
+   * never sees a decision without the visibility change it describes.
+   */
+  createModerationDecision(input: CreateModerationDecisionInput): PersistenceResult<CreatedModerationDecision>;
+  /**
+   * Record that the subject was notified, and start the appeal clock.
+   *
+   * The deadline is written here rather than with the decision: a decision
+   * whose notice failed must not silently burn the subject's appeal window.
+   */
+  markModerationDecisionNoticed(input: { decisionId: string; noticeSentAt: string; appealDeadline: string }): PersistenceResult<StoredModerationDecision>;
+  getModerationDecision(input: { decisionId: string }): PersistenceResult<StoredModerationDecision | null>;
+  getModerationDecisionForCase(input: { caseId: string }): PersistenceResult<StoredModerationDecision | null>;
+  /** Open an appeal against a decision. The store refuses a second one. */
+  createModerationAppeal(input: CreateModerationAppealInput): PersistenceResult<StoredModerationAppeal>;
+  getModerationAppeal(input: { appealId: string }): PersistenceResult<StoredModerationAppeal | null>;
+  /**
+   * Resolve an appeal with the hold it releases and the audit entry, in one
+   * transaction. `reversed` releases the case's hold; `upheld` keeps it.
+   */
+  resolveModerationAppeal(input: ResolveModerationAppealInput): PersistenceResult<StoredModerationAppeal>;
+  /**
+   * The ids of every target under an active hold of one kind.
+   *
+   * This is the predicate every public read intersects with. It is a separate
+   * call rather than a join so that the store can answer it in one indexed
+   * query, and so that a disabled instance never pays for it.
+   */
+  listActiveModerationHolds(input: { targetType: ModerationTargetType }): PersistenceResult<string[]>;
+  recordModerationAudit(input: RecordModerationAuditInput): PersistenceResult<StoredModerationAuditEntry>;
+  listModerationAudit(input: { caseId: string }): PersistenceResult<StoredModerationAuditEntry[]>;
+  /**
+   * Delete evidence and audit rows that have outlived their retention.
+   *
+   * Evidence goes 90 days after the case closed and the minimal audit a year
+   * after that. A failed purge is reported, not swallowed: a retention clock
+   * that nobody checks is a clock that does not run.
+   */
+  purgeExpiredModerationRecords(input: { now: string }): PersistenceResult<ModerationPurgeResult>;
+};
+
 /**
  * Conversations, membership and message persistence.
  *
@@ -627,6 +881,7 @@ export type TypedPersistenceAdapterContract =
   & ProfilesPersistencePort
   & EngagementPersistencePort
   & ConversationsPersistencePort
+  & ModerationPersistencePort
   & NotificationsPersistencePort
   & ImportsPersistencePort
   & NotionJobsPersistencePort

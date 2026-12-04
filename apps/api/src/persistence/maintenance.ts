@@ -8,8 +8,9 @@ import { safeErrorClass } from "../application/background-tasks.ts";
  *     pnpm --filter @no-wave/api maintenance
  *
  * The cleanup sweeps — expired sessions and their tokens, closed rate-limit
- * windows, spent revocations, and article tombstones past their retention window
- * — used to run only when something else wrote. Every 128 rate-limit checks and
+ * windows, spent revocations, article tombstones past their retention window,
+ * and the moderation evidence and audit rows past their clocks (ADR 0026) —
+ * used to run only when something else wrote. Every 128 rate-limit checks and
  * every 32 article writes, a quiet instance cleaned up nothing at all.
  *
  * This process is the explicit trigger: an external scheduler (cron, a scheduled
@@ -104,7 +105,11 @@ async function runMaintenanceProcess(): Promise<boolean> {
       && report.removed.rateLimits === 0
       && report.removed.revokedSessions === 0
       && report.removed.identityTokens === 0
-      && report.removed.articles === 0;
+      && report.removed.articles === 0
+      && report.removed.moderationReports === 0
+      && report.removed.moderationAuditEntries === 0
+      && report.removed.moderationHolds === 0
+      && report.removed.moderationCases === 0;
     writeMaintenanceLog(
       report.ok ? "info" : "error",
       report.ok ? "maintenance_completed" : "maintenance_failed",
