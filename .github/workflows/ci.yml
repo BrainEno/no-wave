@@ -303,6 +303,11 @@ jobs:
           bun-version: "1.4.5"
       - name: Run the packages/web-http suite with Bun's test runner
         run: pnpm test:bun
+      # The API under both runtimes, side by side: the same requests into two
+      # processes, comparing status codes, response bodies, the headers that
+      # matter and the structured log events (ADR 0060, phase T4).
+      - name: Compare the API's behaviour under Node and Bun
+        run: pnpm runtime:parity
 
   # Phase 6, item 1: the whole stack has to come up on plain Node.js with only
   # the variables documented in `.env.example`. `pnpm stack:check` builds the

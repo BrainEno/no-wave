@@ -199,11 +199,14 @@ The repository is migrating to Bun in stages ([ADR 0060](../architecture/decisio
 | `pnpm test:bun` | Run the `packages/web-http` suite with Bun's test runner (54 files, 564 cases). |
 | `bun scripts/test-bun.ts web-http` | The same run, started by Bun directly. |
 | `bun scripts/test-bun.ts api-unit` | The API unit group under Bun (121 files, 899 cases). |
+| `pnpm runtime:parity` | Start the API under Node and Bun side by side, send the same 12 requests to both, and compare the answers. |
 
 Two rules govern the pilot:
 
 1. **The assertions are not touched.** Bun's runner runs every file in one process, while Node's `--test` gives each file its own process; the pilot uses `--isolate` to restore Node's isolation. Bun also times a test out after 5 seconds where Node has no default timeout, so the pilot raises it to 120 seconds. Both are runner settings in `scripts/lib/bun-test.ts`, not changes to a test.
 2. **The file list is the Node file list.** The pilot uses the same discovery, so Bun cannot widen or narrow what runs.
+
+`pnpm runtime:parity` is the other half: it starts the API twice — once under Node, once under Bun — and sends the same twelve requests (the successful paths plus 401, 404, 405 and a rejected body) to both. It compares status codes, response bodies, the headers that matter and the structured log events. Generated ids, timestamps and durations are normalised away first, because those differ in any two processes and are not behaviour. Latency is printed but never used as a verdict: two runs on two machines have different clocks and different loads, and a threshold there would be a red light that means nothing. Use `pnpm perf:baseline` for performance.
 
 Bun is not yet the package manager: `bun install` can consume the pnpm lockfile (and applies the three repository patches), but it cannot resolve this repository's dependencies on its own, so pnpm keeps publishing the lockfile and CI still installs with pnpm.
 

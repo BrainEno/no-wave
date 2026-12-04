@@ -1,7 +1,7 @@
 # ADR 0060: 运行时无关的启动器与分阶段的 Bun 迁移
 
 - Status: Accepted
-- Implementation: Partial — 启动器、API 脚本改造、Bun 工具链验证与 `packages/web-http` 的 Bun test runner 试点已完成；API runtime 双运行时并行观测尚未完成
+- Implementation: Partial — 启动器、API 脚本改造、Bun 工具链验证、`packages/web-http` 的 Bun test runner 试点与 API 的双运行时并排观测已完成；PostgreSQL 路径的并排观测与 Windows 上的 `node:sqlite` 验证尚未完成
 - Date: 2026-12-04
 - 关联：[ADR 0010](0010-sqlite-first-and-online-provider-cutover.md)、[ADR 0029](0029-one-deployment-path.md)、[ADR 0017](0017-nextjs-retired-one-web-application.md)
 
@@ -68,6 +68,10 @@ node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/s
    - **T3 test runner**：第一个试点是 `packages/web-http`（54 个文件、564 个用例）。
      **不得**为了通过而削弱断言；断言的语义必须与 Node 下完全一致。
    - **T4 API runtime**：`apps/api` 双运行时并行运行并比对日志、延迟与错误率。
+     由 `pnpm runtime:parity` 承担：起两个真的 API 进程，打同一串请求，比对
+     **回答**（状态码、响应体、关键响应头）与**日志**（事件名与次数）。
+     延迟只报告、不做判据——两台机器两次运行的时钟与负载本来就不同，把它做成
+     阈值只会得到一个没有意义的红绿灯；性能有它自己的地方（`pnpm perf:baseline`）。
 
    每个阶段都必须可以在上一阶段失败时单独回退，不与其他阶段耦合。
 
@@ -127,4 +131,10 @@ node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/s
   `lint` / `typecheck` / `format:check` / `knip:deps` / `audit` /
   `openapi:check` / `contract:check` / `slices:check` / `build` /
   `test:routes` / `fonts:check` 全部退出码 0。
-- 未完成：T4 的 API 双运行时并行观测（Windows 上 `node:sqlite` 的句柄缺陷仍未验证）。
+- T4 观测：`pnpm runtime:parity` 起两个真的 API 进程（Node 与 Bun），打同一串
+  **12 条**请求（成功路径、401、404、405、被拒的 body），比对状态码、响应体、
+  关键响应头与结构化日志的事件名与次数：**两个运行时逐条一致，零差异**。
+  工具本身有**反向对照**：把响应改成按运行时不同，它立刻报出这一条差异并以
+  退出码 1 结束——否则「没有差异」这句话没有意义。
+- 未完成：Windows 上的 `node:sqlite` 句柄缺陷仍未验证；两个运行时目前只在
+  SQLite 上并排跑过，PostgreSQL 路径没有做同样的并排观测。
