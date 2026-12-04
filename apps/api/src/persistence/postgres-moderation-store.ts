@@ -197,6 +197,19 @@ export function createPostgresModerationStore(ctx: PostgresStoreContext, options
           reporterId: input.reporterId,
         });
 
+        // The same actor reporting the same target for the same reason is the
+        // same allegation, not a second one. This is answered before the case
+        // is created, so a replay never leaves an empty case behind.
+        const allegation = await tx.unsafe(
+          `SELECT * FROM moderation_reports
+           WHERE reporter_id = $1 AND target_type = $2 AND target_id = $3 AND reason = $4`,
+          [input.reporterId, input.targetType, input.targetId, input.reason],
+        );
+        if (allegation[0]) {
+          const caseRows = await tx.unsafe("SELECT * FROM moderation_cases WHERE id::text = $1", [allegation[0].case_id]);
+          return { report: mapReport(allegation[0]), case: mapCase(caseRows[0]), duplicate: true };
+        }
+
         const openCases = await tx.unsafe(
           `SELECT * FROM moderation_cases
            WHERE target_type = $1 AND target_id = $2 AND status IN ('open', 'decided', 'appealed')
@@ -217,32 +230,47 @@ export function createPostgresModerationStore(ctx: PostgresStoreContext, options
         }
 
         const reportId = randomUUID();
-        try {
-          await tx.unsafe(
-            `INSERT INTO moderation_reports
-               (id, case_id, reporter_id, target_type, target_id, reason, note, evidence, idempotency_key_hash, request_hash, created_at)
-             VALUES ($1::text, $2::text, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-            [
-              reportId, String(caseRow.id), input.reporterId, input.targetType, input.targetId,
-              input.reason, input.note, input.evidence ?? target.evidence,
-              input.idempotencyKeyHash, input.requestHash, now(),
-            ],
-          );
-        } catch (error) {
-          // The same actor reporting the same target for the same reason is
-          // the same allegation, not a second one.
-          const duplicate = await tx.unsafe(
-            `SELECT * FROM moderation_reports
-             WHERE reporter_id = $1 AND target_type = $2 AND target_id = $3 AND reason = $4`,
-            [input.reporterId, input.targetType, input.targetId, input.reason],
-          );
-          if (duplicate[0]) {
-            return { report: mapReport(duplicate[0]), case: mapCase(caseRow), duplicate: true };
-          }
-          throw error;
+        // `ON CONFLICT DO NOTHING` rather than a caught unique violation: a
+        // failed statement aborts a PostgreSQL transaction, and the answer to
+        // a conflict has to be read in the same transaction.
+        const inserted = await tx.unsafe(
+          `INSERT INTO moderation_reports
+             (id, case_id, reporter_id, target_type, target_id, reason, note, evidence, idempotency_key_hash, request_hash, created_at)
+           VALUES ($1::text, $2::text, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+           ON CONFLICT DO NOTHING
+           RETURNING *`,
+          [
+            reportId, String(caseRow.id), input.reporterId, input.targetType, input.targetId,
+            input.reason, input.note, input.evidence ?? target.evidence,
+            input.idempotencyKeyHash, input.requestHash, now(),
+          ],
+        );
+        if (inserted[0]) {
+          return { report: mapReport(inserted[0]), case: mapCase(caseRow), duplicate: false };
         }
-        const report = await tx.unsafe("SELECT * FROM moderation_reports WHERE id::text = $1", [reportId]);
-        return { report: mapReport(report[0]), case: mapCase(caseRow), duplicate: false };
+        // Another writer filed the same allegation, or the same idempotency
+        // key, between the check above and this insert.
+        const raced = await tx.unsafe(
+          `SELECT * FROM moderation_reports
+           WHERE reporter_id = $1 AND target_type = $2 AND target_id = $3 AND reason = $4`,
+          [input.reporterId, input.targetType, input.targetId, input.reason],
+        );
+        if (raced[0]) {
+          const caseRows = await tx.unsafe("SELECT * FROM moderation_cases WHERE id::text = $1", [raced[0].case_id]);
+          return { report: mapReport(raced[0]), case: mapCase(caseRows[0]), duplicate: true };
+        }
+        const keyed = await tx.unsafe(
+          "SELECT * FROM moderation_reports WHERE reporter_id = $1 AND idempotency_key_hash = $2",
+          [input.reporterId, input.idempotencyKeyHash],
+        );
+        if (keyed[0]) {
+          if (String(keyed[0].request_hash) !== input.requestHash) {
+            throw new IdempotencyConflictError("The idempotency key was already used for a different report.");
+          }
+          const caseRows = await tx.unsafe("SELECT * FROM moderation_cases WHERE id::text = $1", [keyed[0].case_id]);
+          return { report: mapReport(keyed[0]), case: mapCase(caseRows[0]), duplicate: true };
+        }
+        throw new ModerationConflictError("The report could not be recorded.");
       });
     },
 

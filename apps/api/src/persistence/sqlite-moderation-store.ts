@@ -227,6 +227,25 @@ export function createSqliteModerationStore(db: SqliteRunner, options: { now?: (
           reporterId: input.reporterId,
         });
 
+        // The same actor reporting the same target for the same reason is the
+        // same allegation, not a second one. This is answered before the case
+        // is created, so a replay never leaves an empty case behind.
+        const allegation = get(
+          "SELECT * FROM moderation_reports WHERE reporter_id = ? AND target_type = ? AND target_id = ? AND reason = ?",
+          input.reporterId,
+          input.targetType,
+          input.targetId,
+          input.reason,
+        );
+        if (allegation) {
+          const caseRow = get("SELECT * FROM moderation_cases WHERE id = ?", allegation.case_id);
+          return {
+            report: mapReport(allegation),
+            case: mapCase(caseRow as SqliteRow),
+            duplicate: true,
+          };
+        }
+
         // One open case per target. A closed case does not block a later
         // report: the same content can be reported again after it was dealt
         // with, and the new report starts a new case.
@@ -251,36 +270,20 @@ export function createSqliteModerationStore(db: SqliteRunner, options: { now?: (
         }
 
         const reportId = randomUUID();
-        try {
-          run(
-            "INSERT INTO moderation_reports (id, case_id, reporter_id, target_type, target_id, reason, note, evidence, idempotency_key_hash, request_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            reportId,
-            String(caseRow?.id),
-            input.reporterId,
-            input.targetType,
-            input.targetId,
-            input.reason,
-            input.note,
-            input.evidence ?? target.evidence,
-            input.idempotencyKeyHash,
-            input.requestHash,
-            now(),
-          );
-        } catch (error) {
-          // The same actor reporting the same target for the same reason is
-          // the same allegation, not a second one.
-          const duplicate = get(
-            "SELECT * FROM moderation_reports WHERE reporter_id = ? AND target_type = ? AND target_id = ? AND reason = ?",
-            input.reporterId,
-            input.targetType,
-            input.targetId,
-            input.reason,
-          );
-          if (duplicate) {
-            return { report: mapReport(duplicate), case: mapCase(caseRow as SqliteRow), duplicate: true };
-          }
-          throw error;
-        }
+        run(
+          "INSERT INTO moderation_reports (id, case_id, reporter_id, target_type, target_id, reason, note, evidence, idempotency_key_hash, request_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          reportId,
+          String(caseRow?.id),
+          input.reporterId,
+          input.targetType,
+          input.targetId,
+          input.reason,
+          input.note,
+          input.evidence ?? target.evidence,
+          input.idempotencyKeyHash,
+          input.requestHash,
+          now(),
+        );
         const report = get("SELECT * FROM moderation_reports WHERE id = ?", reportId);
         return {
           report: mapReport(report as SqliteRow),

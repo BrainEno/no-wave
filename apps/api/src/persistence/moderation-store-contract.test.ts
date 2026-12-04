@@ -109,7 +109,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
     async run(fixture) {
       const { store } = fixture;
       const article = await fixture.seedArticle({ slug: "reported", authorId: "subject-1" });
-      const created = store.createModerationReport({
+      const created = await store.createModerationReport({
         reporterId: "reporter-1",
         targetType: "article",
         targetId: article.id,
@@ -125,10 +125,10 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
       assert.equal(created.case.subjectId, "subject-1");
       assert.equal(created.case.targetId, article.id);
       // The report has no effect on the target: no hold exists yet.
-      assert.deepEqual(store.listActiveModerationHolds({ targetType: "article" }), []);
+      assert.deepEqual(await store.listActiveModerationHolds({ targetType: "article" }), []);
       // And the reporter may read their own report, and nobody else's.
-      assert.equal(store.getModerationReport({ reportId: created.report.id, reporterId: "reporter-1" })?.id, created.report.id);
-      assert.equal(store.getModerationReport({ reportId: created.report.id, reporterId: "reporter-2" }), null);
+      assert.equal((await store.getModerationReport({ reportId: created.report.id, reporterId: "reporter-1" }))?.id, created.report.id);
+      assert.equal(await store.getModerationReport({ reportId: created.report.id, reporterId: "reporter-2" }), null);
     },
   },
   {
@@ -146,14 +146,16 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         idempotencyKeyHash: KEY("same"),
         requestHash: REQUEST("same"),
       };
-      const first = store.createModerationReport(input);
-      const replay = store.createModerationReport(input);
+      const first = await store.createModerationReport(input);
+      const replay = await store.createModerationReport(input);
       assert.equal(replay.duplicate, true);
       assert.equal(replay.report.id, first.report.id);
       assert.equal(replay.case.id, first.case.id);
 
-      assert.throws(
-        () => store.createModerationReport({ ...input, requestHash: REQUEST("other") }),
+      await assert.rejects(
+        async () => {
+          await store.createModerationReport({ ...input, requestHash: REQUEST("other") });
+        },
         (error: unknown) => error instanceof IdempotencyConflictError,
       );
     },
@@ -171,29 +173,31 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         note: null,
         evidence: null,
       };
-      const first = store.createModerationReport({ ...base, idempotencyKeyHash: KEY("a"), requestHash: REQUEST("a") });
-      const second = store.createModerationReport({ ...base, idempotencyKeyHash: KEY("b"), requestHash: REQUEST("b") });
+      const first = await store.createModerationReport({ ...base, idempotencyKeyHash: KEY("a"), requestHash: REQUEST("a") });
+      const second = await store.createModerationReport({ ...base, idempotencyKeyHash: KEY("b"), requestHash: REQUEST("b") });
       assert.equal(second.duplicate, true);
       assert.equal(second.report.id, first.report.id);
       // One case, not two.
-      assert.equal(store.listModerationCases({ limit: 50, offset: 0, status: null }).length, 1);
+      assert.equal((await store.listModerationCases({ limit: 50, offset: 0, status: null })).length, 1);
     },
   },
   {
     name: "a report for a target that is not there is not found",
     async run(fixture) {
       const { store } = fixture;
-      assert.throws(
-        () => store.createModerationReport({
-          reporterId: "reporter-1",
-          targetType: "article",
-          targetId: "no-such-article",
-          reason: "harassment",
-          note: null,
-          evidence: null,
-          idempotencyKeyHash: KEY("missing"),
-          requestHash: REQUEST("missing"),
-        }),
+      await assert.rejects(
+        async () => {
+          await store.createModerationReport({
+            reporterId: "reporter-1",
+            targetType: "article",
+            targetId: "no-such-article",
+            reason: "harassment",
+            note: null,
+            evidence: null,
+            idempotencyKeyHash: KEY("missing"),
+            requestHash: REQUEST("missing"),
+          });
+        },
         (error: unknown) => error instanceof ModerationNotFoundError,
       );
     },
@@ -203,7 +207,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
     async run(fixture) {
       const { store } = fixture;
       const article = await fixture.seedArticle({ slug: "held", authorId: "subject-1" });
-      const report = store.createModerationReport({
+      const report = await store.createModerationReport({
         reporterId: "reporter-1",
         targetType: "article",
         targetId: article.id,
@@ -213,7 +217,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         idempotencyKeyHash: KEY("d1"),
         requestHash: REQUEST("d1"),
       });
-      const decision = store.createModerationDecision({
+      const decision = await store.createModerationDecision({
         caseId: report.case.id,
         reviewerId: "reviewer-1",
         action: "visibility_hold",
@@ -225,13 +229,13 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
       });
       assert.equal(decision.hold?.active, true);
       assert.equal(decision.hold?.targetId, article.id);
-      assert.deepEqual(store.listActiveModerationHolds({ targetType: "article" }), [article.id]);
-      const after = store.getModerationCase({ caseId: report.case.id });
+      assert.deepEqual(await store.listActiveModerationHolds({ targetType: "article" }), [article.id]);
+      const after = await store.getModerationCase({ caseId: report.case.id });
       assert.equal(after?.case.status, "decided");
       assert.equal(after?.case.version, 2);
       assert.equal(after?.decision?.id, decision.decision.id);
       // The audit trail records what was done.
-      const audit = store.listModerationAudit({ caseId: report.case.id });
+      const audit = await store.listModerationAudit({ caseId: report.case.id });
       assert.ok(audit.some((entry) => entry.action === "case.decided:visibility_hold"));
     },
   },
@@ -240,7 +244,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
     async run(fixture) {
       const { store } = fixture;
       const article = await fixture.seedArticle({ slug: "raced", authorId: "subject-1" });
-      const report = store.createModerationReport({
+      const report = await store.createModerationReport({
         reporterId: "reporter-1",
         targetType: "article",
         targetId: article.id,
@@ -261,31 +265,35 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         subjectId: "subject-1",
       });
       // The second reviewer read the case at version 1 and is out of date.
-      assert.throws(
-        () => store.createModerationDecision({
-          caseId: report.case.id,
-          reviewerId: "reviewer-2",
-          action: "no_action",
-          reasonCategory: "no_action",
-          expectedVersion: 1,
-          idempotencyKeyHash: KEY("vdec2"),
-          requestHash: REQUEST("vdec2"),
-          subjectId: "subject-1",
-        }),
+      await assert.rejects(
+        async () => {
+          await store.createModerationDecision({
+            caseId: report.case.id,
+            reviewerId: "reviewer-2",
+            action: "no_action",
+            reasonCategory: "no_action",
+            expectedVersion: 1,
+            idempotencyKeyHash: KEY("vdec2"),
+            requestHash: REQUEST("vdec2"),
+            subjectId: "subject-1",
+          });
+        },
         (error: unknown) => error instanceof ModerationConflictError,
       );
       // And a case that is already decided cannot be decided again.
-      assert.throws(
-        () => store.createModerationDecision({
-          caseId: report.case.id,
-          reviewerId: "reviewer-2",
-          action: "no_action",
-          reasonCategory: "no_action",
-          expectedVersion: 2,
-          idempotencyKeyHash: KEY("vdec3"),
-          requestHash: REQUEST("vdec3"),
-          subjectId: "subject-1",
-        }),
+      await assert.rejects(
+        async () => {
+          await store.createModerationDecision({
+            caseId: report.case.id,
+            reviewerId: "reviewer-2",
+            action: "no_action",
+            reasonCategory: "no_action",
+            expectedVersion: 2,
+            idempotencyKeyHash: KEY("vdec3"),
+            requestHash: REQUEST("vdec3"),
+            subjectId: "subject-1",
+          });
+        },
         (error: unknown) => error instanceof ModerationConflictError,
       );
     },
@@ -295,7 +303,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
     async run(fixture) {
       const { store } = fixture;
       const article = await fixture.seedArticle({ slug: "appealed", authorId: "subject-1" });
-      const report = store.createModerationReport({
+      const report = await store.createModerationReport({
         reporterId: "reporter-1",
         targetType: "article",
         targetId: article.id,
@@ -305,7 +313,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         idempotencyKeyHash: KEY("a1"),
         requestHash: REQUEST("a1"),
       });
-      const decision = store.createModerationDecision({
+      const decision = await store.createModerationDecision({
         caseId: report.case.id,
         reviewerId: "reviewer-1",
         action: "visibility_hold",
@@ -316,14 +324,16 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         subjectId: "subject-1",
       });
       // Without a notice there is no deadline, and no appeal.
-      assert.throws(
-        () => store.createModerationAppeal({
-          decisionId: decision.decision.id,
-          subjectId: "subject-1",
-          note: null,
-          idempotencyKeyHash: KEY("ap1"),
-          requestHash: REQUEST("ap1"),
-        }),
+      await assert.rejects(
+        async () => {
+          await store.createModerationAppeal({
+            decisionId: decision.decision.id,
+            subjectId: "subject-1",
+            note: null,
+            idempotencyKeyHash: KEY("ap1"),
+            requestHash: REQUEST("ap1"),
+          });
+        },
         (error: unknown) => error instanceof ModerationConflictError,
       );
       await store.markModerationDecisionNoticed({
@@ -331,7 +341,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         noticeSentAt: new Date(fixture.nowMs()).toISOString(),
         appealDeadline: new Date(fixture.nowMs() + 30 * 24 * 60 * 60 * 1000).toISOString(),
       });
-      const appeal = store.createModerationAppeal({
+      const appeal = await store.createModerationAppeal({
         decisionId: decision.decision.id,
         subjectId: "subject-1",
         note: "please look again",
@@ -339,7 +349,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         requestHash: REQUEST("ap2"),
       });
       assert.equal(appeal.status, "pending");
-      assert.equal(store.getModerationCase({ caseId: report.case.id })?.case.status, "appealed");
+      assert.equal((await store.getModerationCase({ caseId: report.case.id }))?.case.status, "appealed");
     },
   },
   {
@@ -347,7 +357,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
     async run(fixture) {
       const { store } = fixture;
       const article = await fixture.seedArticle({ slug: "reversed", authorId: "subject-1" });
-      const report = store.createModerationReport({
+      const report = await store.createModerationReport({
         reporterId: "reporter-1",
         targetType: "article",
         targetId: article.id,
@@ -357,7 +367,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         idempotencyKeyHash: KEY("rv1"),
         requestHash: REQUEST("rv1"),
       });
-      const decision = store.createModerationDecision({
+      const decision = await store.createModerationDecision({
         caseId: report.case.id,
         reviewerId: "reviewer-1",
         action: "visibility_hold",
@@ -372,14 +382,14 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         noticeSentAt: new Date(fixture.nowMs()).toISOString(),
         appealDeadline: new Date(fixture.nowMs() + 30 * 24 * 60 * 60 * 1000).toISOString(),
       });
-      const appeal = store.createModerationAppeal({
+      const appeal = await store.createModerationAppeal({
         decisionId: decision.decision.id,
         subjectId: "subject-1",
         note: null,
         idempotencyKeyHash: KEY("rvap"),
         requestHash: REQUEST("rvap"),
       });
-      const resolved = store.resolveModerationAppeal({
+      const resolved = await store.resolveModerationAppeal({
         appealId: appeal.id,
         resolverId: "reviewer-2",
         outcome: "reversed",
@@ -390,18 +400,20 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
       assert.equal(resolved.status, "reversed");
       assert.ok(resolved.resolvedAt);
       // The hold is gone: the content is visible again.
-      assert.deepEqual(store.listActiveModerationHolds({ targetType: "article" }), []);
-      assert.equal(store.getModerationCase({ caseId: report.case.id })?.case.status, "closed");
+      assert.deepEqual(await store.listActiveModerationHolds({ targetType: "article" }), []);
+      assert.equal((await store.getModerationCase({ caseId: report.case.id }))?.case.status, "closed");
       // And it cannot be resolved twice.
-      assert.throws(
-        () => store.resolveModerationAppeal({
-          appealId: appeal.id,
-          resolverId: "reviewer-3",
-          outcome: "upheld",
-          expectedStatus: "pending",
-          idempotencyKeyHash: KEY("rvres2"),
-          requestHash: REQUEST("rvres2"),
-        }),
+      await assert.rejects(
+        async () => {
+          await store.resolveModerationAppeal({
+            appealId: appeal.id,
+            resolverId: "reviewer-3",
+            outcome: "upheld",
+            expectedStatus: "pending",
+            idempotencyKeyHash: KEY("rvres2"),
+            requestHash: REQUEST("rvres2"),
+          });
+        },
         (error: unknown) => error instanceof ModerationConflictError,
       );
     },
@@ -412,7 +424,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
       const { store } = fixture;
       const article = await fixture.seedArticle({ slug: "drafted", authorId: "subject-1" });
       assert.equal(await fixture.articleStatus(article.id), "published");
-      const report = store.createModerationReport({
+      const report = await store.createModerationReport({
         reporterId: "reporter-1",
         targetType: "article",
         targetId: article.id,
@@ -422,7 +434,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         idempotencyKeyHash: KEY("dr1"),
         requestHash: REQUEST("dr1"),
       });
-      const decision = store.createModerationDecision({
+      const decision = await store.createModerationDecision({
         caseId: report.case.id,
         reviewerId: "reviewer-1",
         action: "visibility_hold",
@@ -437,7 +449,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         noticeSentAt: new Date(fixture.nowMs()).toISOString(),
         appealDeadline: new Date(fixture.nowMs() + 30 * 24 * 60 * 60 * 1000).toISOString(),
       });
-      const appeal = store.createModerationAppeal({
+      const appeal = await store.createModerationAppeal({
         decisionId: decision.decision.id,
         subjectId: "subject-1",
         note: null,
@@ -454,7 +466,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
       });
       // The hold is gone and the work is extant — as a draft, not as a
       // deletion (ADR 0026 §4, Article row).
-      assert.deepEqual(store.listActiveModerationHolds({ targetType: "article" }), []);
+      assert.deepEqual(await store.listActiveModerationHolds({ targetType: "article" }), []);
       assert.equal(await fixture.articleStatus(article.id), "draft");
     },
   },
@@ -465,7 +477,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
       const article = await fixture.seedArticle({ slug: "twice-held", authorId: "subject-1" });
 
       // The first case is upheld: its hold stays, and its case closes.
-      const first = store.createModerationReport({
+      const first = await store.createModerationReport({
         reporterId: "reporter-1",
         targetType: "article",
         targetId: article.id,
@@ -475,7 +487,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         idempotencyKeyHash: KEY("mh1"),
         requestHash: REQUEST("mh1"),
       });
-      const firstDecision = store.createModerationDecision({
+      const firstDecision = await store.createModerationDecision({
         caseId: first.case.id,
         reviewerId: "reviewer-1",
         action: "visibility_hold",
@@ -490,7 +502,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         noticeSentAt: new Date(fixture.nowMs()).toISOString(),
         appealDeadline: new Date(fixture.nowMs() + 30 * 24 * 60 * 60 * 1000).toISOString(),
       });
-      const firstAppeal = store.createModerationAppeal({
+      const firstAppeal = await store.createModerationAppeal({
         decisionId: firstDecision.decision.id,
         subjectId: "subject-1",
         note: null,
@@ -505,10 +517,10 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         idempotencyKeyHash: KEY("mhres"),
         requestHash: REQUEST("mhres"),
       });
-      assert.deepEqual(store.listActiveModerationHolds({ targetType: "article" }), [article.id]);
+      assert.deepEqual(await store.listActiveModerationHolds({ targetType: "article" }), [article.id]);
 
       // A later case adds a second hold on the same work.
-      const second = store.createModerationReport({
+      const second = await store.createModerationReport({
         reporterId: "reporter-2",
         targetType: "article",
         targetId: article.id,
@@ -518,7 +530,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         idempotencyKeyHash: KEY("mh2"),
         requestHash: REQUEST("mh2"),
       });
-      const secondDecision = store.createModerationDecision({
+      const secondDecision = await store.createModerationDecision({
         caseId: second.case.id,
         reviewerId: "reviewer-1",
         action: "visibility_hold",
@@ -533,7 +545,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         noticeSentAt: new Date(fixture.nowMs()).toISOString(),
         appealDeadline: new Date(fixture.nowMs() + 30 * 24 * 60 * 60 * 1000).toISOString(),
       });
-      const secondAppeal = store.createModerationAppeal({
+      const secondAppeal = await store.createModerationAppeal({
         decisionId: secondDecision.decision.id,
         subjectId: "subject-1",
         note: null,
@@ -552,7 +564,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
       // The second hold is gone; the first one is not. Releasing one hold
       // cannot override another case's hold, so the work is not a draft yet
       // — and it is not public either, because a hold still covers it.
-      assert.deepEqual(store.listActiveModerationHolds({ targetType: "article" }), [article.id]);
+      assert.deepEqual(await store.listActiveModerationHolds({ targetType: "article" }), [article.id]);
       assert.equal(await fixture.articleStatus(article.id), "published");
     },
   },
@@ -561,7 +573,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
     async run(fixture) {
       const { store } = fixture;
       const article = await fixture.seedArticle({ slug: "refused", authorId: "subject-1" });
-      const report = store.createModerationReport({
+      const report = await store.createModerationReport({
         reporterId: "reporter-1",
         targetType: "article",
         targetId: article.id,
@@ -571,7 +583,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         idempotencyKeyHash: KEY("fr1"),
         requestHash: REQUEST("fr1"),
       });
-      const decision = store.createModerationDecision({
+      const decision = await store.createModerationDecision({
         caseId: report.case.id,
         reviewerId: "reviewer-1",
         action: "visibility_hold",
@@ -586,7 +598,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         noticeSentAt: new Date(fixture.nowMs()).toISOString(),
         appealDeadline: new Date(fixture.nowMs() + 30 * 24 * 60 * 60 * 1000).toISOString(),
       });
-      const appeal = store.createModerationAppeal({
+      const appeal = await store.createModerationAppeal({
         decisionId: decision.decision.id,
         subjectId: "subject-1",
         note: null,
@@ -594,22 +606,24 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         requestHash: REQUEST("frap"),
       });
       // A resolution that expects the wrong state is refused.
-      assert.throws(
-        () => store.resolveModerationAppeal({
-          appealId: appeal.id,
-          resolverId: "reviewer-2",
-          outcome: "reversed",
-          expectedStatus: "resolved",
-          idempotencyKeyHash: KEY("frres"),
-          requestHash: REQUEST("frres"),
-        }),
+      await assert.rejects(
+        async () => {
+          await store.resolveModerationAppeal({
+            appealId: appeal.id,
+            resolverId: "reviewer-2",
+            outcome: "reversed",
+            expectedStatus: "resolved",
+            idempotencyKeyHash: KEY("frres"),
+            requestHash: REQUEST("frres"),
+          });
+        },
         (error: unknown) => error instanceof ModerationConflictError,
       );
       // The work is untouched: still published, still held. A refused
       // resolution releases nothing, so it must not unpublish anything
       // either.
       assert.equal(await fixture.articleStatus(article.id), "published");
-      assert.deepEqual(store.listActiveModerationHolds({ targetType: "article" }), [article.id]);
+      assert.deepEqual(await store.listActiveModerationHolds({ targetType: "article" }), [article.id]);
     },
   },
   {
@@ -617,7 +631,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
     async run(fixture) {
       const { store } = fixture;
       const article = await fixture.seedArticle({ slug: "retained", authorId: "subject-1" });
-      const report = store.createModerationReport({
+      const report = await store.createModerationReport({
         reporterId: "reporter-1",
         targetType: "article",
         targetId: article.id,
@@ -627,7 +641,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         idempotencyKeyHash: KEY("rt1"),
         requestHash: REQUEST("rt1"),
       });
-      const decision = store.createModerationDecision({
+      const decision = await store.createModerationDecision({
         caseId: report.case.id,
         reviewerId: "reviewer-1",
         action: "visibility_hold",
@@ -642,7 +656,7 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
         noticeSentAt: new Date(fixture.nowMs()).toISOString(),
         appealDeadline: new Date(fixture.nowMs() + 30 * 24 * 60 * 60 * 1000).toISOString(),
       });
-      const appeal = store.createModerationAppeal({
+      const appeal = await store.createModerationAppeal({
         decisionId: decision.decision.id,
         subjectId: "subject-1",
         note: null,
@@ -659,17 +673,17 @@ const contractChecks: readonly { name: string; run: (fixture: ModerationFixture)
       });
 
       // Nothing is due yet.
-      const early = store.purgeExpiredModerationRecords({ now: new Date(fixture.nowMs()).toISOString() });
+      const early = await store.purgeExpiredModerationRecords({ now: new Date(fixture.nowMs()).toISOString() });
       assert.equal(early.reports, 0);
       assert.equal(early.cases, 0);
 
       // A year later the case, its evidence and its audit rows are gone.
       const later = new Date(fixture.nowMs() + 400 * 24 * 60 * 60 * 1000).toISOString();
-      const swept = store.purgeExpiredModerationRecords({ now: later });
+      const swept = await store.purgeExpiredModerationRecords({ now: later });
       assert.ok(swept.reports >= 1, "the report is swept once its clock has run");
       assert.ok(swept.auditEntries >= 1, "the audit trail is swept too");
       assert.ok(swept.cases >= 1, "the case goes once its evidence is gone");
-      assert.equal(store.getModerationCase({ caseId: report.case.id }), null);
+      assert.equal(await store.getModerationCase({ caseId: report.case.id }), null);
     },
   },
 ];
@@ -697,56 +711,72 @@ test("the moderation store keeps its contract on SQLite", async () => {
 });
 
 test("the moderation store keeps its contract on PostgreSQL", { skip: !process.env.TEST_DATABASE_URL && "Set TEST_DATABASE_URL to run the PostgreSQL moderation contract." }, async () => {
-  const { createPostgresClient } = await import("./postgres.ts");
-  const { runMigrations } = await import("./migrate.ts");
-  const connectionString = process.env.TEST_DATABASE_URL as string;
-  const client = await createPostgresClient({ connectionString, max: 2 });
-  await runMigrations(client);
+  const { createIsolatedPostgresTestSchema } = await import("./test-support/isolated-postgres-schema.ts");
+  const { createPostgresStoreContext } = await import("./postgres-shared.ts");
   const { createPostgresModerationStore } = await import("./postgres-moderation-store.ts");
-  const store = createPostgresModerationStore(client, { now: () => options.now() });
-  const options = { now: () => Date.UTC(2026, 0, 15) };
-  let counter = 0;
-  const fixture: ModerationFixture = {
-    store: store as unknown as ModerationPersistencePort,
-    async seedArticle({ slug, authorId }) {
-      // This engine keys articles by uuid, and its translation locales are
-      // `zh-TW` and `en`. The moderation tables key their targets by text, so
-      // the uuid travels as the target id.
-      const id = randomUUID();
-      const at = new Date(options.now()).toISOString();
-      await client.unsafe(
-        "INSERT INTO articles (id, author_id, slug, status, created_at, updated_at, published_at) VALUES ($1, $2, $3, 'published', $4, $4, $4)",
-        [id, authorId, `${slug}-${counter++}`, at],
-      );
-      await client.unsafe(
-        "INSERT INTO article_translations (article_id, locale, title, summary, content_blocks, created_at, updated_at) VALUES ($1, 'en', $2, 's', '[]'::jsonb, $3, $3)",
-        [id, slug, at],
-      );
-      return { id, authorId };
-    },
-    async articleStatus(articleId) {
-      const rows = await client.unsafe("SELECT status FROM articles WHERE id::text = $1", [articleId]);
-      return rows[0] ? String(rows[0].status) : null;
-    },
-    setNow(epochMs) {
-      options.now = () => epochMs;
-    },
-    nowMs() {
-      return options.now();
-    },
-    async cleanup() {
-      await client.end({ timeout: 5 });
-    },
-  };
+  const connectionString = process.env.TEST_DATABASE_URL as string;
+  // One disposable schema for the whole contract, and the moderation tables
+  // emptied between the checks. The SQLite fixture gets the same isolation
+  // from a fresh in-memory database; without it a check would see the holds
+  // and cases the checks before it left behind.
+  const isolated = await createIsolatedPostgresTestSchema(connectionString);
   try {
     for (const check of contractChecks) {
+      const options = { now: () => Date.UTC(2026, 0, 15) };
+      // The store takes a store context, not the driver itself: the context is
+      // what carries the migration capture alongside the executor.
+      const store = createPostgresModerationStore(createPostgresStoreContext(isolated.sql), { now: () => options.now() });
+      let counter = 0;
+      const seededArticleIds: string[] = [];
+      const fixture: ModerationFixture = {
+        store: store as unknown as ModerationPersistencePort,
+        async seedArticle({ slug, authorId }) {
+          // This engine keys articles by uuid, and its translation locales are
+          // `zh-TW` and `en`. The moderation tables key their targets by text,
+          // so the uuid travels as the target id.
+          const id = randomUUID();
+          const at = new Date(options.now()).toISOString();
+          await isolated.sql.unsafe(
+            "INSERT INTO articles (id, author_id, slug, status, created_at, updated_at, published_at) VALUES ($1, $2, $3, 'published', $4, $4, $4)",
+            [id, authorId, `${slug}-${counter++}`, at],
+          );
+          await isolated.sql.unsafe(
+            "INSERT INTO article_translations (article_id, locale, title, summary, content_blocks, created_at, updated_at) VALUES ($1, 'en', $2, 's', '[]'::jsonb, $3, $3)",
+            [id, slug, at],
+          );
+          seededArticleIds.push(id);
+          return { id, authorId };
+        },
+        async articleStatus(articleId) {
+          const rows = await isolated.sql.unsafe("SELECT status FROM articles WHERE id::text = $1", [articleId]);
+          return rows[0] ? String(rows[0].status) : null;
+        },
+        setNow(epochMs) {
+          options.now = () => epochMs;
+        },
+        nowMs() {
+          return options.now();
+        },
+        async cleanup() {
+          // The next check starts from an empty queue: the cases first (their
+          // reports, decisions, holds and audit rows cascade), then the
+          // articles this check seeded.
+          await isolated.sql.unsafe("DELETE FROM moderation_audit");
+          await isolated.sql.unsafe("DELETE FROM moderation_cases");
+          for (const articleId of seededArticleIds) {
+            await isolated.sql.unsafe("DELETE FROM articles WHERE id::text = $1", [articleId]);
+          }
+        },
+      };
       try {
         await check.run(fixture);
       } catch (error: unknown) {
         throw new Error(`postgres: ${check.name} failed: ${(error as Error).message}`);
+      } finally {
+        await fixture.cleanup();
       }
     }
   } finally {
-    await fixture.cleanup();
+    await isolated.cleanup();
   }
 });

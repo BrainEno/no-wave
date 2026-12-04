@@ -497,6 +497,7 @@ test("PostgreSQL upgrades a real legacy schema and preserves existing read state
         "0033_notion_import_links",
         "0034_article_import_revision", "0035_notion_import_plan_generation", "0036_external_content_owner",
         "0037_notification_integrity", "0038_notion_import_jobs", "0039_three_work_types", "0040_edition_language",
+        "0041_moderation",
       ]);
       assert.deepEqual((await runMigrations(scoped)).applied, []);
       const afterCounts = await tx.unsafe(`SELECT cp.conversation_id, cp.user_id,
