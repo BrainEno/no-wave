@@ -101,6 +101,7 @@ Architecture decision records and their Accepted/Superseded status live in the [
 
 ## docs/audit
 
+- [全面技术审计与 Node.js → Bun 迁移可行性评估（2026-12-04）](audit/full-audit-and-bun-migration-2026-12.md) — Status: active
 - [Roadmap evidence review](audit/2026-11-roadmap-evidence.md) — Status: archived
 - [UI polish decisions: reading, writing and error pages](audit/2026-11-ui-polish-decisions.md) — Status: archived
 - [#331 公钥-only 历史证据审阅：审阅与验收记录](audit/alert-evidence-review.md) — Status: archived
