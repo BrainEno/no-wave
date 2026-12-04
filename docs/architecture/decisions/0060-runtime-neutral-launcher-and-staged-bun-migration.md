@@ -1,7 +1,7 @@
 # ADR 0060: 运行时无关的启动器与分阶段的 Bun 迁移
 
 - Status: Accepted
-- Implementation: Partial — 启动器、API 脚本改造、Bun 工具链验证、`packages/web-http` 的 Bun test runner 试点与 API 的双运行时并排观测已完成；PostgreSQL 路径的并排观测与 Windows 上的 `node:sqlite` 验证尚未完成
+- Implementation: Partial — 启动器、API 脚本改造、Bun 工具链验证、`packages/web-http` 的 Bun test runner 试点与 API 在 SQLite 与 PostgreSQL 上的双运行时并排观测已完成；Windows 上的 `node:sqlite` 验证尚未完成
 - Date: 2026-12-04
 - 关联：[ADR 0010](0010-sqlite-first-and-online-provider-cutover.md)、[ADR 0029](0029-one-deployment-path.md)、[ADR 0017](0017-nextjs-retired-one-web-application.md)
 
@@ -136,5 +136,6 @@ node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/s
   关键响应头与结构化日志的事件名与次数：**两个运行时逐条一致，零差异**。
   工具本身有**反向对照**：把响应改成按运行时不同，它立刻报出这一条差异并以
   退出码 1 结束——否则「没有差异」这句话没有意义。
-- 未完成：Windows 上的 `node:sqlite` 句柄缺陷仍未验证；两个运行时目前只在
-  SQLite 上并排跑过，PostgreSQL 路径没有做同样的并排观测。
+- PostgreSQL 路径同样并排跑过：`--provider=postgres` 让两个运行时各自拥有一个
+  schema（数据相同，只有运行时不同），实测也是**零差异**。
+- 未完成：Windows 上的 `node:sqlite` 句柄缺陷仍未验证。

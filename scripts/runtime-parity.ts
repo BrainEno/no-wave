@@ -1,9 +1,10 @@
 /**
  * `pnpm runtime:parity` — 让同一个 API 在两个运行时下并排跑一遍，比对它们的回答。
  *
- *   pnpm runtime:parity              起两个 API，打同一串请求，比对，打印报告
- *   pnpm runtime:parity --json       同上，外加一份机器可读的结果
- *   pnpm runtime:parity --keep       结束后不删临时数据库（要人工看的时候用）
+ *   pnpm runtime:parity                          起两个 API，打同一串请求，比对
+ *   pnpm runtime:parity --json                   同上，外加一份机器可读的结果
+ *   pnpm runtime:parity --keep                   结束后不删临时数据库
+ *   pnpm runtime:parity --provider=postgres     同上，但走 PostgreSQL 那条路径
  *
  * **它回答什么问题。** ADR 0060 的 T4 阶段问的是「`apps/api` 在 Node 与 Bun 下
  * 是不是同一个 API」。这个问题不能靠「Bun 下 `bun test` 跑过了」回答——那说的是
@@ -14,7 +15,7 @@
  * 两次运行的时钟与负载本来就不同，把它做成阈值只会得到一个没有意义的红绿灯。
  * 性能有它自己的地方（`pnpm perf:baseline`）。
  *
- * **规范化在���里。** 两个进程生成的 id、墙上时钟、时间戳必然不同，这不是行为差异。
+ * **规范化在哪里。** 两个进程生成的 id、墙上时钟、时间戳必然不同，这不是行为差异。
  * `scripts/lib/runtime-parity.ts` 负责把它们换掉，让剩下的差异露出来。
  *
  * **Bun 没装时怎么办。** 跳过并如实报告「Bun 未安装」，而不是让整份脚本变绿——
@@ -94,6 +95,105 @@ const PROBES: readonly Probe[] = Object.freeze([
 
 type RuntimeName = "node" | "bun";
 
+/**
+ * 一个 API 进程要连的数据库。
+ *
+ * SQLite 是默认：每个运行时一份自己的文件，互不干扰。
+ *
+ * PostgreSQL 需要**两个 schema**而不是一个数据库。两个进程连同一个库、共用一个
+ * schema 时，一个进程的迁移会挡住另一个（迁移要拿 schema 的锁），而且两边写的
+ * 数据会混在一起——那样测出来的「差异」分不清是运行时的还是数据的。两个 schema
+ * 让两个进程各自拥有自己的数据，比较的仍然是同样两个问题打在同样两份空数据上。
+ */
+type DatabaseTarget =
+  | { provider: "sqlite"; path: string }
+  | { provider: "postgres"; url: string; schema: string };
+
+/** 把一个数据库目标翻译成 API 认识的环境变量。 */
+function databaseEnv(database: DatabaseTarget): Record<string, string> {
+  if (database.provider === "sqlite") {
+    return {
+      DATABASE_PROVIDER: "sqlite",
+      DATABASE_PATH: database.path,
+      DATABASE_AUTO_MIGRATE: "true",
+    };
+  }
+  const url = new URL(database.url);
+  url.searchParams.set("search_path", `${database.schema},public`);
+  return {
+    DATABASE_PROVIDER: "postgres",
+    DATABASE_URL: url.toString(),
+    DATABASE_AUTO_MIGRATE: "true",
+  };
+}
+
+/** 为两个运行时各准备一个数据库目标。 */
+async function prepareDatabases(
+  provider: "sqlite" | "postgres",
+  workspace: string,
+  urls: { node?: string | undefined; bun?: string | undefined },
+): Promise<{ node: DatabaseTarget; bun: DatabaseTarget }> {
+  if (provider === "sqlite") {
+    return {
+      node: { provider: "sqlite", path: join(workspace, "node.sqlite") },
+      bun: { provider: "sqlite", path: join(workspace, "bun.sqlite") },
+    };
+  }
+  const nodeUrl = urls.node;
+  const bunUrl = urls.bun ?? nodeUrl;
+  if (!nodeUrl || !bunUrl) {
+    throw new Error(
+      "Comparing the PostgreSQL path needs a database. Pass --database-url=<url>.",
+    );
+  }
+  // Two schemas inside one database, or two databases. Both give each runtime
+  // its own data; the schema route is the one a single PostgreSQL service can
+  // serve (CI), the two-database route is for a local server that cannot hold
+  // two connections at once.
+  const nodeSchema = "runtime_parity_node";
+  const bunSchema = "runtime_parity_bun";
+  if (nodeUrl === bunUrl) {
+    for (const schema of [nodeSchema, bunSchema]) {
+      await runPostgres(databaseUrl(nodeUrl), schema);
+    }
+    return {
+      node: { provider: "postgres", url: nodeUrl, schema: nodeSchema },
+      bun: { provider: "postgres", url: bunUrl, schema: bunSchema },
+    };
+  }
+  await runPostgres(databaseUrl(nodeUrl), nodeSchema);
+  await runPostgres(databaseUrl(bunUrl), bunSchema);
+  return {
+    node: { provider: "postgres", url: nodeUrl, schema: nodeSchema },
+    bun: { provider: "postgres", url: bunUrl, schema: bunSchema },
+  };
+}
+
+/** 一个不带 search_path 的连接串，用来建 schema。 */
+function databaseUrl(raw: string): string {
+  const url = new URL(raw);
+  url.searchParams.delete("search_path");
+  return url.toString();
+}
+
+/**
+ * 建一个 schema（幂等）。
+ *
+ * 用的是仓库自己的 `postgres` 驱动（`apps/api` 的依赖），不是另外装一个客户端：
+ * 多一个依赖就多一份要审计的东西，而这个仓库的依赖策略很严。
+ */
+async function runPostgres(url: string, schema: string): Promise<void> {
+  const { default: postgres } = await import(
+    join(apiDirectory, "node_modules", "postgres", "src", "index.js")
+  );
+  const sql = postgres(url, { max: 1 });
+  try {
+    await sql.unsafe(`CREATE SCHEMA IF NOT EXISTS ${schema}`);
+  } finally {
+    await sql.end({ timeout: 5 });
+  }
+}
+
 type RunningApi = {
   name: RuntimeName;
   process: ChildProcess;
@@ -106,7 +206,7 @@ type RunningApi = {
 async function startApi(
   name: RuntimeName,
   executable: string,
-  databasePath: string,
+  database: DatabaseTarget,
   env: Record<string, string>,
 ): Promise<RunningApi> {
   const child = spawn(executable, [join(apiDirectory, "src", "server.ts")], {
@@ -114,9 +214,7 @@ async function startApi(
     env: {
       PATH: process.env.PATH ?? "",
       NODE_NO_WARNINGS: "1",
-      DATABASE_PROVIDER: "sqlite",
-      DATABASE_PATH: databasePath,
-      DATABASE_AUTO_MIGRATE: "true",
+      ...databaseEnv(database),
       HOST: "127.0.0.1",
       // 0 让内核分配端口：自己挑端口会有撞车的可能，撞车时第二个进程会起不来，
       // 而那看起来像「两个运行时行为不同」。真实的端口从启动日志里读回来。
@@ -309,6 +407,22 @@ async function main(): Promise<number> {
       .find((argument) => argument.startsWith("--bun="))
       ?.slice("--bun=".length),
   );
+  const provider =
+    argv.find((argument) => argument === "--provider=postgres") !== undefined
+      ? "postgres"
+      : "sqlite";
+  const postgresUrl =
+    argv
+      .find((argument) => argument.startsWith("--database-url="))
+      ?.slice("--database-url=".length) ?? process.env.TEST_DATABASE_URL;
+  const nodePostgresUrl =
+    argv
+      .find((argument) => argument.startsWith("--node-database-url="))
+      ?.slice("--node-database-url=".length) ?? postgresUrl;
+  const bunPostgresUrl =
+    argv
+      .find((argument) => argument.startsWith("--bun-database-url="))
+      ?.slice("--bun-database-url=".length) ?? postgresUrl;
   const workspace = await mkdtemp(join(tmpdir(), "runtime-parity-"));
 
   if (!bunPath) {
@@ -328,12 +442,22 @@ async function main(): Promise<number> {
     return 0;
   }
 
-  const nodeDatabase = join(workspace, "node.sqlite");
-  const bunDatabase = join(workspace, "bun.sqlite");
-  const nodeApi = await startApi("node", process.execPath, nodeDatabase, {});
+  let databases: { node: DatabaseTarget; bun: DatabaseTarget };
+  try {
+    databases = await prepareDatabases(provider, workspace, {
+      node: nodePostgresUrl,
+      bun: bunPostgresUrl,
+    });
+  } catch (error) {
+    await rm(workspace, { recursive: true, force: true });
+    process.stderr.write(`${String(error)}\n`);
+    return 1;
+  }
+
+  const nodeApi = await startApi("node", process.execPath, databases.node, {});
   let bunApi: RunningApi;
   try {
-    bunApi = await startApi("bun", bunPath, bunDatabase, {});
+    bunApi = await startApi("bun", bunPath, databases.bun, {});
   } catch (error) {
     await stopApi(nodeApi);
     await rm(workspace, { recursive: true, force: true });

@@ -200,6 +200,7 @@ The repository is migrating to Bun in stages ([ADR 0060](../architecture/decisio
 | `bun scripts/test-bun.ts web-http` | The same run, started by Bun directly. |
 | `bun scripts/test-bun.ts api-unit` | The API unit group under Bun (121 files, 899 cases). |
 | `pnpm runtime:parity` | Start the API under Node and Bun side by side, send the same 12 requests to both, and compare the answers. |
+| `pnpm runtime:parity --provider=postgres` | The same comparison on the PostgreSQL path. Each runtime gets its own schema. |
 
 Two rules govern the pilot:
 

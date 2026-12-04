@@ -282,6 +282,20 @@ jobs:
   # disagree about the file list.
   bun-pilot:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: no_wave_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d no_wave_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -308,6 +322,12 @@ jobs:
       # matter and the structured log events (ADR 0060, phase T4).
       - name: Compare the API's behaviour under Node and Bun
         run: pnpm runtime:parity
+      # The same comparison on the PostgreSQL path: the two runtimes each get
+      # their own schema, so the data is the same and only the runtime differs.
+      - name: Compare the API's behaviour under Node and Bun on PostgreSQL
+        run: pnpm runtime:parity --provider=postgres
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/no_wave_test
 
   # Phase 6, item 1: the whole stack has to come up on plain Node.js with only
   # the variables documented in `.env.example`. `pnpm stack:check` builds the
