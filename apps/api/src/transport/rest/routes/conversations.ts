@@ -1,6 +1,7 @@
 import type { RestRouteContext, RestRouteHandler } from "./context.ts";
 import { authenticatedActorId, authenticatedWriteActor, decodeUserId, parseInteger, readJsonObject, sendBadInput, sendJson, sendJsonBodyError, sendServiceError, sendUnauthenticated, sendUnavailable } from "../http.ts";
 import { normalizeConversationCreateBody, normalizeConversationParticipantsBody, normalizeMessageWriteBody } from "../bodies.ts";
+import { ConversationAccessError } from "../../../domain/errors.ts";
 
 /** Direct-message conversations and their messages. */
 const CONVERSATION_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object.freeze({
@@ -127,8 +128,24 @@ const CONVERSATION_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = 
       const actorId = await authenticatedActorId(request, services, env);
       if (!actorId) { sendUnauthenticated(response); return; }
       const deleted = await services.deleteConversation({ conversationId, actorId });
-      sendJson(response, 200, { data: deleted });
-    } catch (error: unknown) { sendServiceError(response, error); }
+      if (!deleted) {
+        sendJson(response, 404, { error: { code: "NOT_FOUND", message: "The conversation was not found." } });
+        return;
+      }
+      sendJson(response, 200, { data: { deleted } });
+    } catch (error: unknown) {
+      // A conversation the caller may not delete is answered exactly like one
+      // that does not exist. `GET` keeps this invariant — membership is the
+      // only way to learn that a conversation exists — and `DELETE` used to
+      // break it: 403 proved the row was there while 200 `false` proved it was
+      // not, so the endpoint could be used to test for the existence of
+      // somebody else's conversation (issue #439).
+      if (error instanceof ConversationAccessError) {
+        sendJson(response, 404, { error: { code: "NOT_FOUND", message: "The conversation was not found." } });
+        return;
+      }
+      sendServiceError(response, error);
+    }
   },
 });
 

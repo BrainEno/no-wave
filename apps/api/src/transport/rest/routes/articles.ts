@@ -501,6 +501,11 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
         return;
       }
       const deleted = await services.deleteArticleComment({ commentId, actorId });
+      if (!deleted) {
+        // The same answer the edit path gives for a comment that is not there.
+        sendJson(response, 404, { error: { code: "NOT_FOUND", message: "The comment was not found." } });
+        return;
+      }
       sendJson(response, 200, { data: { deleted } });
     } catch (error: unknown) {
       sendServiceError(response, error);

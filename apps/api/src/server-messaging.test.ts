@@ -70,7 +70,8 @@ test("REST conversation and message routes preserve full fields, cursor order co
 
     const deleted = await fetch(baseUrl + "/api/v1/conversations/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", { method: "DELETE", headers: { authorization } });
     assert.equal(deleted.status, 200);
-    assert.deepEqual(await deleted.json(), { data: true });
+    // The receipt shape the OpenAPI declares, not a bare boolean (issue #439).
+    assert.deepEqual(await deleted.json(), { data: { deleted: true } });
 
     const unauthenticated = await fetch(baseUrl + "/api/v1/conversations");
     assert.equal(unauthenticated.status, 401);

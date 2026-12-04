@@ -65,7 +65,11 @@ const TAXONOMY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
       const actorId = await authenticatedActorId(request, services, env);
       if (!actorId) { sendUnauthenticated(response); return; }
       const deleted = await services.deleteTaxonomy({ taxonomyId, actorId });
-      sendJson(response, 200, { data: deleted });
+      if (!deleted) {
+        sendJson(response, 404, { error: { code: "NOT_FOUND", message: "The requested taxonomy row was not found." } });
+        return;
+      }
+      sendJson(response, 200, { data: { deleted } });
     } catch (error: unknown) { sendServiceError(response, error); }
   },
   "categories": async (ctx: RestRouteContext): Promise<void> => {

@@ -349,7 +349,8 @@ export const SCHEMAS: Readonly<Record<string, JsonSchema>> = Object.freeze({
   DeletionReceipt: {
     type: "object",
     required: ["deleted"],
-    properties: { deleted: { type: "boolean", description: "False when the caller does not own the row; ownership failures are not distinguished from absence." } },
+    description: "The answer to a delete that succeeded. A row that does not exist is answered 404, and a row the caller may not delete is answered 404 as well where the row is private (a conversation) and 403 where it is already public (a comment, a tag, a category). `deleted` is therefore true whenever a receipt is returned.",
+    properties: { deleted: { type: "boolean", description: "True. The receipt is only returned for a row that was deleted; every other outcome is an error status." } },
   },
 
   MediaAsset: {

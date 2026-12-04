@@ -413,7 +413,8 @@ test("REST taxonomy mutations preserve normalization inputs, creator identity, a
 
     const deleted = await fetch(baseUrl + "/api/v1/taxonomies/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", { method: "DELETE", headers: { authorization: headers.authorization } });
     assert.equal(deleted.status, 200);
-    assert.deepEqual(await deleted.json(), { data: true });
+    // The receipt shape the OpenAPI declares, not a bare boolean (issue #439).
+    assert.deepEqual(await deleted.json(), { data: { deleted: true } });
 
     const wrongLocale = await fetch(baseUrl + "/api/v1/taxonomies", {
       method: "POST", headers,
