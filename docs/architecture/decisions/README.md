@@ -67,6 +67,7 @@ which of two `0011`s meant what.
 | [0057](0057-design-token-ladders-and-inline-style-policy.md) | 设计令牌阶梯与内联样式政策 | Accepted | Done | 2026-11-24 |
 | [0058](0058-private-writes-authenticate-before-their-body.md) | 私有写入先验凭据，再读请求体 | Accepted | Done | 2026-11-27 |
 | [0059](0059-identity-mail-through-a-private-outbox.md) | 身份邮件通过加密 outbox 异步投递 | Accepted | Done | 2026-12-03 |
+| [0060](0060-runtime-neutral-launcher-and-staged-bun-migration.md) | 运行时无关的启动器与分阶段的 Bun 迁移 | Accepted | Partial | 2026-12-04 |
 
 The status column carries the leading word of each file's `- Status:` line —
 read the file for the qualifier ("Superseded by ADR 0012", "Accepted as the

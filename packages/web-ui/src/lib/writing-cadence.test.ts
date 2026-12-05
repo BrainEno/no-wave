@@ -45,8 +45,13 @@ test("配对保留原文代码点和UTF-16坐标，嵌套不变成跨越，越�
 });
 
 test("ASCII引号需显式启用，词内撇号和奇数反斜线转义不当成引号", async () => {
+  // The backslashes are spelled out instead of leaning on `String.raw`: Bun
+  // 1.4.5 escapes non-ASCII characters inside a raw template into literal
+  // `\uXXXX` text (oven-sh/bun#8745, fixed in 1.4.6-canary), which would
+  // change the very characters this test is about. The string below is
+  // byte-for-byte the same one `String.raw` produces under Node.
   const source = await cadenceSource([
-    [String.raw`don't “isn’t” "yes" \"literal\" \\"paired\\"`],
+    [`don't “isn’t” "yes" \\"literal\\" \\\\"paired\\\\"`],
   ]);
   const none = await analyzeWritingCadence(
     source,

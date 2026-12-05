@@ -16,7 +16,11 @@ async function freePort(): Promise<number> {
 
 /** Fixed startup categories only: captured output may contain fixture canaries. */
 export function productionStartupDiagnostics(output: string): string {
-  const categories = ["EADDRINUSE", "ENOENT", "ERR_MODULE_NOT_FOUND", "ERR_REQUIRE_ASYNC_MODULE", "ECONNREFUSED"];
+  // Bun words the same failure differently ("Cannot find module '...'"), so
+  // the Node-only code would classify a Bun startup failure as "unclassified".
+  // Both spellings name the same category, and the list stays fixed so no
+  // captured output can leak through it.
+  const categories = ["EADDRINUSE", "ENOENT", "ERR_MODULE_NOT_FOUND", "Cannot find module", "ERR_REQUIRE_ASYNC_MODULE", "ECONNREFUSED"];
   return categories.filter(code => new RegExp(`\\b${code}\\b`).test(output)).join(",") || "unclassified";
 }
 

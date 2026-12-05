@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { testArguments } from "./test-all.ts";
+import { nodeBinary } from "./lib/node-binary.ts";
 
 const root = new URL("../", import.meta.url);
 
@@ -41,7 +42,9 @@ test("a failing Node test still exits nonzero and emits its actual name and asse
     const env: NodeJS.ProcessEnv = { ...process.env, GITHUB_ACTIONS: "true" };
     delete env.NODE_TEST_CONTEXT;
     const result = spawnSync(
-      process.execPath,
+      // Node's test runner, explicitly: this test asserts Node's reporter
+      // output and its exit status.
+      nodeBinary(),
       [
         "--test",
         "--test-reporter=spec",

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { discoverTests, nodeTestArguments } from "./test-discovery.ts";
+import { nodeBinary } from "./node-binary.ts";
 
 const root = new URL("../../", import.meta.url).pathname;
 test("new nested tests are discovered and executed without editing any package manifest", async () => {
@@ -23,7 +24,9 @@ test("new nested tests are discovered and executed without editing any package m
     const env = { ...process.env };
     delete env.NODE_TEST_CONTEXT;
     const result = spawnSync(
-      process.execPath,
+      // Node's test runner, explicitly: this test asserts Node's discovery
+      // rules, so it asks for Node rather than for the hosting runtime.
+      nodeBinary(),
       nodeTestArguments("root", directory, false),
       { cwd: directory, env, encoding: "utf8" },
     );

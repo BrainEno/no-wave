@@ -69,8 +69,8 @@ export type LocalDevConfig = {
  * Load `<repository>/.env.local` into `process.env` when it exists.
  *
  * `process.loadEnvFile` never overwrites a variable that is already set, so an
- * explicit shell export keeps precedence over the file. That matches the API's
- * `node --env-file-if-exists` behaviour and the Web app's environment loader.
+ * explicit shell export keeps precedence over the file. That matches the
+ * workspace launcher's behaviour and the Web app's environment loader.
  */
 export function loadLocalEnvFile(path = localEnvFile): boolean {
   if (typeof process.loadEnvFile !== "function") return false;

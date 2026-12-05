@@ -8,6 +8,7 @@ import {
   TEST_GROUPS,
   type TestGroup,
 } from "./test-discovery.ts";
+import { isLauncherPath, parseRunArguments } from "./run-launcher.ts";
 
 /**
  * Every test file must be reachable from a script that actually runs it (audit
@@ -82,18 +83,23 @@ function testScripts(): TestScript[] {
       .trim()
       .split(/\s+/)
       .filter((token) => !token.startsWith("--env-file-if-exists="));
+    // A script that goes through the launcher keeps its env files in the
+    // launcher's options; the command it runs is what the inventory is about.
+    const command = isLauncherPath(tokens[1] ?? "")
+      ? parseRunArguments(tokens.slice(2)).command
+      : tokens;
     const runner =
-      tokens.length === 3 &&
-      tokens[0] === "node" &&
-      /^(?:\.\.\/)*scripts\/test\.ts$/.test(tokens[1]!);
-    const group = tokens[2];
+      command.length === 3 &&
+      command[0] === "node" &&
+      /^(?:\.\.\/)*scripts\/test\.ts$/.test(command[1]!);
+    const group = command[2];
     if (runner) {
       assert.ok(
         (TEST_GROUPS as readonly string[]).includes(group!),
         `unknown discovery group in ${packagePath}`,
       );
       assert.equal(
-        resolve(repositoryRoot, packagePath, "..", tokens[1]!),
+        resolve(repositoryRoot, packagePath, "..", command[1]!),
         join(repositoryRoot, "scripts/test.ts"),
       );
     }

@@ -14,9 +14,16 @@ test("SQLite domain migration creates the complete set of domain tables", async 
     // Every migration on disk, in order — discovered rather than transcribed.
     // The transcription was hand-maintained and twice went stale by one entry;
     // what this test is about is the table set below, not the numbering.
+    //
+    // The on-disk list is sorted before the comparison: Node's `readdir`
+    // sorts its entries (libuv scans with `alphasort`) while Bun's returns
+    // the filesystem's own order. The migration runner sorts too, so this
+    // compares like with like on every runtime instead of asserting a
+    // directory's incidental iteration order.
     const onDisk = (await readdir(new URL("./migrations/sqlite/", import.meta.url)))
       .filter((name) => /^\d{4}_.*\.sql$/.test(name))
-      .map((name) => name.slice(0, -".sql".length));
+      .map((name) => name.slice(0, -".sql".length))
+      .sort();
     assert.deepEqual(applied, onDisk);
     const tables = db.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",

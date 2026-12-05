@@ -12,6 +12,7 @@ import {
   testArguments,
 } from "./test-all.ts";
 import type { Command, CommandResult, SuiteOptions } from "./test-all.ts";
+import { nodeBinary } from "./lib/node-binary.ts";
 
 const require = createRequire(import.meta.url);
 const { checkNodeVersion } = require("./preflight.cjs") as {
@@ -30,7 +31,8 @@ test("preflight runs without dependencies and provides actionable Node instructi
     assert.equal(checkNodeVersion(version).ok, true, version);
   }
   const cli = spawnSync(
-    process.execPath,
+    // The preflight checks the *Node* version, so it runs under Node.
+    nodeBinary(),
     [new URL("./preflight.cjs", import.meta.url).pathname],
     { encoding: "utf8" },
   );
@@ -58,6 +60,28 @@ test("the suite uses the package inventories without loading local env files or 
   ]) {
     assert.throws(() => testArguments(unsafe), /Test script|Unsupported/);
   }
+});
+
+test("the launcher does not let a local env file into the destructive suite", () => {
+  // The API's own script goes through the launcher; the suite must see the
+  // same command, without the env files the launcher would have loaded.
+  assert.deepEqual(
+    testArguments(
+      "node ../../scripts/run.ts --nw-env-file ../../.env --nw-env-file ../../.env.local ../../scripts/test.ts api-integration",
+    ),
+    testArguments("node ../../scripts/test.ts api-integration"),
+  );
+  assert.deepEqual(
+    testArguments(
+      "node scripts/run.ts --nw-env-file ../../.env --test one.test.ts",
+    ),
+    ["--test", "one.test.ts"],
+  );
+  assert.throws(
+    () =>
+      testArguments("node scripts/run.ts --nw-env-file ../../.env one.test.ts"),
+    /Unsupported/,
+  );
 });
 
 test("only the exact reviewed font-preparation prefix maps to the same closed root inventory", () => {

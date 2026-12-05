@@ -274,6 +274,88 @@ jobs:
       - name: Build and behavior-test the Web application
         run: pnpm test:web
 
+  # The Bun pilot (ADR 0060). It runs the same `packages/web-http` test files
+  # with Bun's runner, so the migration is observed on every push instead of
+  # being a claim in a document. It is deliberately *not* part of
+  # `required-checks`: the Node suite is the gate, and a Bun upgrade must not
+  # be able to block a merge. The job fails loudly if the two runners ever
+  # disagree about the file list.
+  bun-pilot:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: no_wave_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d no_wave_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: "10.20.0"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: pnpm
+      # pnpm still installs. Bun *can* consume the pnpm lockfile — it migrates
+      # it and applies the repository's three patches — but it cannot resolve
+      # this repository's dependencies on its own: the `overrides` entry
+      # `picomatch: workspace:@no-wave/glob-match@*` has no pnpm-free
+      # equivalent. So pnpm keeps publishing the lockfile, and Bun is only the
+      # runtime here (ADR 0060).
+      - run: pnpm install --frozen-lockfile
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      # The font assets are gitignored (only the receipts are committed), so a
+      # clean checkout has no generated WOFF2 bundle. `pnpm test` prepares it
+      # for the Node gate; the Bun gate needs the same preparation, because
+      # two of its checks read a bundle that was never built:
+      #
+      # - the root group verifies the generated bundle offline, and
+      # - the dev-chain test starts the Web role, whose `dev` script prepares
+      #   the bundle itself, so without this step the chain would spend the
+      #   whole startup budget regenerating fonts instead of becoming ready.
+      - run: pnpm fonts:prepare
+      # The PostgreSQL group drives the real production Web server, and that
+      # server serves the compiled bundle. The Node gate builds it in the
+      # `postgres-integration` job for the same reason; without the bundle
+      # here the production Web process exits before it can answer `/healthz`.
+      - run: pnpm --filter @no-wave/web-rr build
+      - name: Run the packages/web-http suite with Bun's test runner
+        run: pnpm test:bun
+      # The whole root group under Bun: the same 424 files the Node gate runs.
+      # It is the whole suite because the interesting incompatibilities are
+      # not in one package — they are in the tests that assert Node's own
+      # behaviour, in the dev chain, and in the shared discovery.
+      - name: Run the whole test suite with Bun's test runner
+        run: pnpm test:bun:full
+      # The PostgreSQL group under Bun, against a real PostgreSQL. The Node
+      # gate runs the same group in the `postgres-integration` job.
+      - name: Run the PostgreSQL integration group with Bun's test runner
+        run: bun scripts/test-bun.ts api-integration
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/no_wave_test
+      # The API under both runtimes, side by side: the same requests into two
+      # processes, comparing status codes, response bodies, the headers that
+      # matter and the structured log events (ADR 0060, phase T4).
+      - name: Compare the API's behaviour under Node and Bun
+        run: pnpm runtime:parity
+      # The same comparison on the PostgreSQL path: the two runtimes each get
+      # their own schema, so the data is the same and only the runtime differs.
+      - name: Compare the API's behaviour under Node and Bun on PostgreSQL
+        run: pnpm runtime:parity --provider=postgres
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/no_wave_test
+
   # Phase 6, item 1: the whole stack has to come up on plain Node.js with only
   # the variables documented in `.env.example`. `pnpm stack:check` builds the
   # React Router app, migrates the database, starts the API and the Web server
