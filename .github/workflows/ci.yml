@@ -325,6 +325,11 @@ jobs:
       #   the bundle itself, so without this step the chain would spend the
       #   whole startup budget regenerating fonts instead of becoming ready.
       - run: pnpm fonts:prepare
+      # The PostgreSQL group drives the real production Web server, and that
+      # server serves the compiled bundle. The Node gate builds it in the
+      # `postgres-integration` job for the same reason; without the bundle
+      # here the production Web process exits before it can answer `/healthz`.
+      - run: pnpm --filter @no-wave/web-rr build
       - name: Run the packages/web-http suite with Bun's test runner
         run: pnpm test:bun
       # The whole root group under Bun: the same 424 files the Node gate runs.
