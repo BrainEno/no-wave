@@ -1,7 +1,7 @@
 # ADR 0060: 运行时无关的启动器与分阶段的 Bun 迁移
 
 - Status: Accepted
-- Implementation: Partial — 启动器、API 脚本改造、Bun 工具链验证、`packages/web-http` 的 Bun test runner 试点与 API 在 SQLite 与 PostgreSQL 上的双运行时并排观测已完成；Windows 上的 `node:sqlite` 验证尚未完成
+- Implementation: Partial — 启动器、API 脚本改造、Bun 工具链验证、整个 root 组在 Bun 下跑通（与 Node 同一批用例、同样 3309 通过 0 失败）、`packages/web-http` 的 Bun test runner 试点与 API 在 SQLite 与 PostgreSQL 上的双运行时并排观测已完成；Windows 上的 `node:sqlite` 验证尚未完成
 - Date: 2026-12-04
 - 关联：[ADR 0010](0010-sqlite-first-and-online-provider-cutover.md)、[ADR 0029](0029-one-deployment-path.md)、[ADR 0017](0017-nextjs-retired-one-web-application.md)
 
@@ -138,6 +138,29 @@ node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/s
 - **本地开发文档随之更新。** `.env.example` 与 `docs/development/local-development.md`
   不再描述 `--env-file-if-exists`，改为描述启动器。
 
+- **Bun 门禁在 CI 上第一次跑失败，三类失败里有两类是同一个根因。**
+  `bun-pilot` 作业原本没有准备字体资产：`.woff2` 是 gitignored 的**构建产物**，
+  仓库只提交 receipts（manifest、CSS、OFL）。clean checkout 里一个字体面都没有，
+  于是两处检查读到的是一个从未构建过的目录：
+
+  - 字体资产校验直接报 `Missing or unowned font assets in the generated directory`；
+  - dev chain 测试的 40 秒启动预算被**字体生成**吃掉——`apps/web-rr` 的 `dev`
+    脚本是 `node ../../scripts/fonts/generate.ts --prepare && react-router dev`，
+    冷缓存下 Web 角色要先下载上游字体并逐面子集化（2887 个面），几分钟都下不完，
+    于是 dev chain 永远打印不出 `Ready.`（诊断输出里没有任何 `error`/`failed`
+    行，说明角色没崩溃，只是没就绪）。
+
+  现在 `bun-pilot` 在安装依赖之后补 `pnpm fonts:prepare`，与 Node 门禁一致
+  （`pnpm test` 本身就是 `pnpm fonts:prepare && node scripts/test.ts root`）。
+  字体提前备好之后，Web 角色启动时的那一步退化成一次离线校验。
+
+  第三类失败是**平台差异，不是 Bun 的缺陷**：Node 的 `readdir` 按字母序返回，
+  Bun 返回文件系统自己的顺序，于是比较磁盘 migration 清单的 `deepEqual`
+  只在 Bun 下失败。探针（40 个文件 `f00.txt … f39.txt`）证实：Node 返回
+  `f00, f01, …`，Bun 返回创建顺序（首项是 `f23.txt`）。清单现在显式
+  `.sort()`——生产侧的 migration runner 本来就是排序的，所以**变的只是断言
+  不再依赖目录实现的偶然顺序，行为一个字没动**。
+
 - **本 ADR 不改变部署路径。** 仓库仍然不携带平台清单（ADR 0029），容器镜像与
   健康检查契约不变。
 
@@ -154,13 +177,18 @@ node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/s
 - T3 试点：`bun scripts/test-bun.ts web-http` → **564/564**（与
   `node scripts/test.ts web-http` 的 564/564 相同，54 个文件相同）。
   Bun 下的 `api-unit` 组为 **899/899**。
-- T3 扩展：`bun scripts/test-bun.ts root` → **3780 个用例、3304 通过、0 失败、
-  476 跳过**（424 个文件），与 Node 下的 3780/3301/0/479 同一份文件集合。
+- T3 扩展：`bun scripts/test-bun.ts root` → **3785 个用例、3309 通过、0 失败、
+  476 跳过**（425 个文件）。同一份文件集合、同一组数字，在 **Node 24.23.0 下也是
+  3785/3309/0/476**——两个运行时跑的是**同一批用例**，跳过的那 476 个也逐条一致
+  （只有 PostgreSQL 变体在没有 `TEST_DATABASE_URL` 时才跳过）。
   第一次跑这个组时是 **10 个失败**，逐个查清之后分成两类：
   **9 个**是「用 `process.execPath` 起子进程、而 `process.execPath` 在 Bun 下
   是 Bun」——那些测试断言的是 Node 的行为（`node --test` 的发现规则、
   `node --watch` 的崩溃处理、`preflight` 的版本要求），现已改为显式要 Node；
   **1 个**是上面那个 Bun 的 `String.raw` 缺陷。**没有一条断言被削弱。**
+- Bun 门禁在 CI 上第一次跑失败，三类失败的根因与修复见上面那条；修完之后本地
+  重跑两个门禁，两边都是 **3785 个用例、3309 通过、0 失败、476 跳过**
+  （Bun 297.13s / Node 437.34s，425 个文件）。
 - 工具链：`bun install`（带 pnpm 锁文件）成功，三个 patch 均被应用，
   补丁后的 `prettier` 可运行、`vite` 可构建；`bun install --frozen-lockfile`
   在 `bun.lock` 存在时通过。

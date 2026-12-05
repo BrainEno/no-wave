@@ -315,6 +315,16 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.4.5"
+      # The font assets are gitignored (only the receipts are committed), so a
+      # clean checkout has no generated WOFF2 bundle. `pnpm test` prepares it
+      # for the Node gate; the Bun gate needs the same preparation, because
+      # two of its checks read a bundle that was never built:
+      #
+      # - the root group verifies the generated bundle offline, and
+      # - the dev-chain test starts the Web role, whose `dev` script prepares
+      #   the bundle itself, so without this step the chain would spend the
+      #   whole startup budget regenerating fonts instead of becoming ready.
+      - run: pnpm fonts:prepare
       - name: Run the packages/web-http suite with Bun's test runner
         run: pnpm test:bun
       # The whole root group under Bun: the same 424 files the Node gate runs.
