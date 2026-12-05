@@ -161,6 +161,17 @@ node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/s
   `.sort()`——生产侧的 migration runner 本来就是排序的，所以**变的只是断言
   不再依赖目录实现的偶然顺序，行为一个字没动**。
 
+  前三类修好之后，门禁**第一次跑到** PostgreSQL 集成组（上一轮 CI 在它之前
+  就失败了），于是暴露出第四类失败，而它**同样不是 Bun 的问题**：
+  `refresh-shared-web` 用的是**生产** Web 服务器，它服务的是编译后的 bundle
+  （`build/server/index.js`）；Node 门禁的 `postgres-integration` 作业有一行
+  `pnpm --filter @no-wave/web-rr build`，`bun-pilot` 作业里没有，于是生产进程
+  直接以 `Cannot find module` 退出。现在 Bun 门禁也在跑集成组之前构建产物。
+
+  顺带修掉一处**诊断分类器自己的盲区**：分类表里只有 Node 的错误码，而 Bun
+  的同义报错措辞不同（`Cannot find module` vs `ERR_MODULE_NOT_FOUND`），所以
+  Bun 的启动失败会被说成「没分类」。两种措辞现在归到同一个类别。
+
 - **本 ADR 不改变部署路径。** 仓库仍然不携带平台清单（ADR 0029），容器镜像与
   健康检查契约不变。
 

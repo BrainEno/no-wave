@@ -780,7 +780,28 @@ Node 门禁的 `pnpm test` 本身就是 `pnpm fonts:prepare && node scripts/test
 **方法论**：这一条是**平台差异，不是 Bun 的缺陷**——凡是拿磁盘清单做 `deepEqual`
 的测试，在两个运行时下都必须显式排序，否则断言的是运行时的目录实现细节。
 
-#### (4) 一个必须记住的坑：`NODE_OPTIONS=--use-system-ca` 在 Bun 下无效
+#### (4) PostgreSQL 集成组需要先构建 Web 产物 —— `refresh-shared-web.test.ts`
+
+前三条修好之后，Bun 门禁**第一次跑到** PostgreSQL 集成组（上一轮 CI 在它之前就
+失败了），于是暴露出第四个问题。
+
+**报错**：生产 Web 进程在回答 `/healthz` 之前就退出了
+（`Production test process exited ...`）。
+
+**根因**：**不是 Bun，是这个作业从来没构建过 Web 产物。** `refresh-shared-web`
+用的是**生产** Web 服务器（`apps/web-rr/server.ts`），它服务的是编译后的 bundle
+（`build/server/index.js`）。Node 门禁的 `postgres-integration` 作业因此有一行
+`pnpm --filter @no-wave/web-rr build`，而 `bun-pilot` 作业里没有——于是
+`bun server.ts` 直接以 `Cannot find module '.../build/server/index.js'` 退出。
+
+**修复**：`bun-pilot` 也在跑集成组之前构建 Web 产物，与 Node 门禁一致。
+
+**一个附带发现**：诊断分类表里只有 Node 的错误码，而 Bun 的同义报错措辞不同
+（`Cannot find module` vs `ERR_MODULE_NOT_FOUND`），所以真出问题时这一类会显示成
+`unclassified`——**分类器自己把 Bun 的失败说成了「没分类」**。现在两种措辞都归到
+同一个类别，并有断言守着。
+
+#### (5) 一个必须记住的坑：`NODE_OPTIONS=--use-system-ca` 在 Bun 下无效
 
 字体下载需要 `--use-system-ca`（见 §F.2.5、§BUN-04）。**Bun 会静默忽略这个旗标**，
 所以准备字体必须用 **Node**。`pnpm fonts:prepare` 跑的正是 `node scripts/fonts/generate.ts`。

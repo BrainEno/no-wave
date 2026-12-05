@@ -31,4 +31,6 @@ test("production fixture startup diagnostics preserve fixed categories, never ca
   assert.equal(productionStartupDiagnostics("Error [ERR_MODULE_NOT_FOUND]: private-path-canary\nERR_MODULE_NOT_FOUND"), "ERR_MODULE_NOT_FOUND");
   assert.equal(productionStartupDiagnostics("fixture-secret-canary EADDRINUSE on private-port-canary ENOENT"), "EADDRINUSE,ENOENT");
   assert.equal(productionStartupDiagnostics("private-key-canary unexpected configuration failure"), "unclassified");
+  // Bun words the same failure differently; the category must still be named.
+  assert.equal(productionStartupDiagnostics("error: Cannot find module '/private-path-canary'\nBun v1.4.5"), "Cannot find module");
 });
