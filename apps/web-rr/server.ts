@@ -26,6 +26,32 @@ import { createWebIntake } from "./upstream/intake.ts";
  * build as static files and hands everything else to React Router's own request
  * listener. Any host that can run `node server.ts` can run this app.
  */
+/**
+ * The signals this process answers, and the window in which it may not.
+ *
+ * A host that wants a container replaced sends SIGTERM at any moment —
+ * including the second while the process is still starting. Until the
+ * handlers below are installed, the runtime's default disposition applies:
+ * the process is killed by the signal, the container reports a signal death
+ * (143) instead of a clean stop, and everything the process had already
+ * built is left to the kernel.
+ *
+ * So the handlers are installed **first**, before the setup that takes
+ * time. A signal that arrives before the server exists is recorded rather
+ * than lost, and acted on as soon as there is something to stop.
+ */
+let stopRequested: string | null = null;
+let stopHandler: ((signal: string) => void) | null = null;
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, () => {
+    if (stopHandler) {
+      stopHandler(signal);
+      return;
+    }
+    stopRequested = signal;
+  });
+}
+
 // Repository-root `.env.local`, same contract as the Next.js app: shell values win.
 const rootEnvFile = fileURLToPath(new URL("../../.env.local", import.meta.url));
 if (existsSync(rootEnvFile)) process.loadEnvFile(rootEnvFile);
@@ -296,6 +322,15 @@ function stop(signal: string): void {
 
 // SIGTERM is what a host sends before it stops or replaces the process; SIGINT
 // is the developer at the keyboard. Both mean the same thing here.
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.on(signal, () => stop(signal));
+//
+// The handlers themselves were installed at the top of this file, before the
+// setup that takes time; what happens here is that the server now exists and
+// can be stopped. A signal that arrived during startup is replayed here, so
+// a process that was asked to stop while it was starting still stops
+// cleanly instead of being killed by the default disposition.
+stopHandler = stop;
+if (stopRequested !== null) {
+  const signal = stopRequested;
+  stopRequested = null;
+  stop(signal);
 }
