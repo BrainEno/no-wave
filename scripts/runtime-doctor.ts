@@ -9,6 +9,10 @@
  * `--runtime node|bun` states the runtime the caller intends to use; the
  * process then exits non-zero when that runtime is not installed, which
  * makes the doctor usable as a precondition check in a script.
+ *
+ * `--json` prints the same report as JSON, for the callers that are not a
+ * person: a deployment checking whether the image it just pulled can serve
+ * under the runtime it asked for.
  */
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +21,7 @@ import {
   buildRuntimeReport,
   doctorRuntimeRequest,
   formatRuntimeReport,
+  formatRuntimeReportJson,
 } from "./lib/runtime-doctor.ts";
 import { RUNTIME_OPTION } from "./lib/runtime-target.ts";
 
@@ -26,10 +31,17 @@ export const DOCTOR_RUNTIME_OPTIONS = ["--runtime", RUNTIME_OPTION] as const;
 /** Parse the doctor's own options. */
 export function parseDoctorArguments(argv: readonly string[]): {
   readonly request?: string;
+  readonly json?: boolean;
   readonly error?: string;
 } {
+  let request: string | undefined;
+  let json = false;
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]!;
+    if (argument === "--json") {
+      json = true;
+      continue;
+    }
     const option = DOCTOR_RUNTIME_OPTIONS.find(
       (candidate) =>
         argument === candidate || argument.startsWith(`${candidate}=`),
@@ -42,11 +54,12 @@ export function parseDoctorArguments(argv: readonly string[]): {
         return { error: `${option} needs a value: node or bun.` };
       }
       if (!argument.startsWith(`${option}=`)) index += 1;
-      return { request: value };
+      request = value;
+      continue;
     }
     return { error: `Unknown option "${argument}".` };
   }
-  return {};
+  return request === undefined && !json ? {} : { request, json };
 }
 
 /** Run the doctor and return the exit code. */
@@ -66,7 +79,9 @@ export function runDoctor(argv: readonly string[]): number {
     return 2;
   }
   const report = buildRuntimeReport({ request });
-  process.stdout.write(`${formatRuntimeReport(report)}\n`);
+  process.stdout.write(
+    `${parsed.json ? formatRuntimeReportJson(report) : formatRuntimeReport(report)}\n`,
+  );
   return report.satisfied ? 0 : 1;
 }
 

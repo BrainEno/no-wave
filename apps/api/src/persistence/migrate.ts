@@ -5,6 +5,7 @@ import { createPostgresClient } from "./postgres.ts";
 import type { PgDatabase, PgRow, PgTransaction } from "./postgres-driver.ts";
 import { createSqliteClient, runSqliteMigrations } from "./sqlite.ts";
 import { resolveDatabaseProvider, resolvePostgresMigrationUrl, resolveSqliteDatabasePath } from "../infrastructure/database-config.ts";
+import { closeSqliteDatabase } from "./sqlite-lifecycle.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const defaultDirectory = join(here, "migrations");
@@ -90,7 +91,7 @@ export async function runConfiguredMigrations(
       const discovered = Number(counted?.count ?? 0);
       return { provider, discovered, applied };
     } finally {
-      db.close();
+      closeSqliteDatabase({ database: db });
     }
   }
   if (provider === "postgres") {

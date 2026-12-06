@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { createPostgresClient } from "./postgres.ts";
 import { runMigrations } from "./migrate.ts";
 import { createSqliteClient, runSqliteMigrations } from "./sqlite.ts";
+import { closeSqliteDatabase } from "./sqlite-lifecycle.ts";
 import {
   ProviderTransferError,
   getTransferTables,
@@ -218,8 +219,11 @@ async function ensureSchema(endpoint: TransferEndpoint): Promise<void> {
 }
 
 async function closeEndpoint(endpoint: TransferEndpoint): Promise<void> {
-  if (endpoint.provider === "sqlite") endpoint.db.close();
-  else await endpoint.sql.end({ timeout: 5 });
+  if (endpoint.provider === "sqlite") {
+    closeSqliteDatabase({ database: endpoint.db });
+    return;
+  }
+  await endpoint.sql.end({ timeout: 5 });
 }
 
 export async function main(

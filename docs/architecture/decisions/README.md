@@ -68,6 +68,7 @@ which of two `0011`s meant what.
 | [0058](0058-private-writes-authenticate-before-their-body.md) | 私有写入先验凭据，再读请求体 | Accepted | Done | 2026-11-27 |
 | [0059](0059-identity-mail-through-a-private-outbox.md) | 身份邮件通过加密 outbox 异步投递 | Accepted | Done | 2026-12-03 |
 | [0060](0060-runtime-neutral-launcher-and-staged-bun-migration.md) | 运行时无关的启动器与分阶段的 Bun 迁移 | Accepted | Partial | 2026-12-04 |
+| [0061](0061-runtime-migration-phase-6-data-layer-web-tier-and-install-integrity.md) | 把迁移做到底：数据层能力对齐、第二个服务可切换与安装完整性 | Accepted | Done | 2026-12-06 |
 
 The status column carries the leading word of each file's `- Status:` line —
 read the file for the qualifier ("Superseded by ADR 0012", "Accepted as the

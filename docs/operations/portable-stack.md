@@ -289,7 +289,7 @@ Two images, both built from the repository's single lockfile, both plain
 | Image | File | Build | Serves |
 | --- | --- | --- | --- |
 | API | `apps/api/Dockerfile` | production dependencies only | `node apps/api/src/server.ts` (or Bun, see below) |
-| Web | `apps/web-rr/Dockerfile` | two stages: build with devDependencies, then production dependencies only | `node server.ts` |
+| Web | `apps/web-rr/Dockerfile` | two stages: build with devDependencies, then production dependencies only | `node server.ts` (or Bun, see below) |
 
 Both files are built by the `container-image` CI job, which then runs them on one
 network and probes them over HTTP — the images are exercised, not just built. The
@@ -298,29 +298,52 @@ retired the platform manifest that referenced it; the file never contained
 anything Vercel-specific, and the rename removed the last name that said
 otherwise.
 
-**The API image can serve under either runtime.** The image carries **both**
+**Both images can serve under either runtime.** Each image carries **both**
 runtimes — Node.js from the base image, and Bun installed from the official
 release artifact, pinned by the artifact's SHA256 and verified after download,
-so a changed or truncated download fails the build instead of shipping. The
-deployment chooses with one environment variable:
+so a changed or truncated download fails the build instead of shipping. (The
+API image is Alpine, so it takes the musl build; the Web image is Debian, so
+it takes the glibc build. The digest is the one of the asset that matches the
+base image.) The deployment chooses with one environment variable:
 
 ```sh
 docker run --rm -p 4000:4000 -e RUNTIME=bun no-wave-api
+docker run --rm -p 3100:3100 -e RUNTIME=bun no-wave-web-rr
 ```
 
-`RUNTIME` defaults to `node`. The **health check runs under the same runtime
-that serves** (`apps/api/healthcheck.mjs`), so the container's health verdict
-comes from the runtime that is actually serving rather than from a second
-process that may disagree. The probe is a file instead of a string in the
-Dockerfile for the same reason: the same file runs in the image and in the
-repository's own guard, which executes it under every runtime the machine
-has.
+`RUNTIME` defaults to `node`, and an unknown value is refused with a
+sentence instead of a shell error. The **health check runs under the same
+runtime that serves** (`apps/api/healthcheck.mjs`, `apps/web-rr/healthcheck.mjs`),
+so the container's health verdict comes from the runtime that is actually
+serving rather than from a second process that may disagree. The probes are
+files instead of strings in the Dockerfiles for the same reason: the same
+file runs in the image and in the repository's own guard, which executes it
+under every runtime the machine has.
 
-CI proves the Bun half rather than assuming it: the `container-image` job
-starts the **same image** a second time with `RUNTIME=bun` against the same
-migrated volume, requires the API to report `"runtime":"bun"`, probes `/ready`
-from outside the container, and requires Docker's own health status to reach
-`healthy`.
+**The install has to be the same under either installer.** pnpm applies the
+three patches in `patches/` — they swap the bundled glob implementation for
+the repository's own `@no-wave/glob-match`. Bun's installer consumes the same
+lockfile but has no equivalent of `patchedDependencies`, so it can install
+**successfully** and leave a tree that does not match the lockfile, with
+nothing saying so. `pnpm patches:check` closes that hole: it derives, from
+each patch file, the file it changes and the line it adds, and then checks
+that the **installed tree** contains that line. It also checks that the
+patches in `patches/` and the references in `pnpm-workspace.yaml` are the
+same set, because a patch nobody references is a patch nobody applies. CI
+runs it in the `verify` job.
+
+CI proves the Bun half rather than assuming it. The `container-image` job
+starts the **same API image** a second time with `RUNTIME=bun` against its own
+migrated database, requires the API to report `"runtime":"bun"`, probes
+`/ready` from outside the container, and requires Docker's own health status
+to reach `healthy`. It then does the same for the **Web image**: the Web tier
+needs an API behind it to render a page, so the job starts a second API
+instance, serves the Web under Bun against it, and requires the rendered page
+(200), an unknown route (404) and the health check (healthy).
+
+The Web tier is a service of this repository, so it belongs on the same
+switchable surface as the API. The Web **development** server stays on Node.js:
+that is a Vite process, not this repository's service.
 
 **Why the Web image has two stages.** The build needs `vite`, `@react-router/dev`
 and — because the application compiles the shared source tree in

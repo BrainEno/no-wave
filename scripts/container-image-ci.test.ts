@@ -250,9 +250,42 @@ test("the Web runtime image declares a bounded dependency-free healthcheck", asy
     "utf8",
   );
   assert.match(dockerfile, /^HEALTHCHECK\b/m);
-  assert.match(dockerfile, /127\.0\.0\.1:.*\/healthz/);
-  assert.match(dockerfile, /AbortSignal\.timeout\(2000\)/);
-  assert.match(dockerfile, /redirect: 'manual'/);
+  // The probe is a file now, so the rules it keeps live in that file and
+  // are checked there (scripts/web-container-health.test.ts).
+  assert.match(dockerfile, /healthcheck\.mjs/);
+  assert.match(dockerfile, /exec "\$\{RUNTIME:-node\}" healthcheck\.mjs/);
+});
+
+test("the Web image can serve under either runtime, and CI proves the Bun half", async () => {
+  const dockerfile = await readFile(
+    new URL("../apps/web-rr/Dockerfile", import.meta.url),
+    "utf8",
+  );
+  const workflow = await readFile(
+    new URL("../.github/workflows/ci.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(dockerfile, /^ENV RUNTIME=node$/m);
+  // The glibc build, because this base image is glibc.
+  assert.match(dockerfile, /bun-linux-x64\.zip/);
+  assert.match(dockerfile, /bun-linux-aarch64\.zip/);
+  assert.match(dockerfile, /sha256sum -c -/);
+  assert.match(
+    dockerfile,
+    /94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb/,
+  );
+  assert.match(
+    dockerfile,
+    /18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84/,
+  );
+  // The entry point serves the chosen runtime, and refuses an unknown one.
+  assert.match(dockerfile, /RUNTIME must be node or bun/);
+  assert.match(dockerfile, /exec .*server\.ts/);
+  // CI starts the same Web image under Bun and probes it from outside.
+  assert.match(workflow, /--name web-bun/);
+  assert.match(workflow, /-e RUNTIME=bun/);
+  assert.match(workflow, /no-wave-web-rr:ci/);
+  assert.match(workflow, /127\.0\.0\.1:3102\/healthz/);
 });
 
 test("frozen image installs include the genuine workspace glob engine and all pinned patches", async () => {

@@ -1,5 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { createPersistenceRuntime } from "../infrastructure/persistence-runtime.ts";
+import { runtimeIdentityFields } from "../infrastructure/runtime-identity.ts";
 import { dispatchOutboxBatch } from "./outbox-worker.ts";
 import { resolveOutboxRetryPolicy } from "./outbox-retry-policy.ts";
 import { createOutboxDelivery } from "./outbox-delivery.ts";
@@ -216,7 +217,10 @@ export async function runNotificationWorkerProcess(env: NodeJS.ProcessEnv = proc
           });
       },
     });
-    writeWorkerLog("info", "worker_started", { provider: acquired.provider, pollIntervalMs, batchLimit, leaseSeconds,
+    // The worker states its runtime the same way the API does: the event's
+    // *name* stays the same under both runtimes, and the runtime is a field.
+    // An operator has to be able to tell which runtime drained the queue.
+    writeWorkerLog("info", "worker_started", { provider: acquired.provider, ...runtimeIdentityFields(), pollIntervalMs, batchLimit, leaseSeconds,
       ...retryPolicy, metricsEnabled: metricsPort > 0, healthEnabled: healthPort !== null });
     startupSucceeded = true;
     let readyReported = false;

@@ -40,6 +40,7 @@ import {
   runtimeChainNotes,
   runtimeWatchFlags,
 } from "./lib/runtime-capabilities.ts";
+import { describeHazards, runtimeIsRefused } from "./lib/runtime-hazards.ts";
 
 const executeFile = promisify(execFile);
 const READY_TIMEOUT_MS = 90_000;
@@ -87,6 +88,17 @@ export async function runDev(): Promise<void> {
     error(
       cause instanceof Error ? cause.message : "The runtime is not available.",
     );
+    process.exitCode = 1;
+    return;
+  }
+
+  // A runtime that is refused on this platform is refused **before** any
+  // role starts. The API would refuse it too — but a developer should not
+  // have to start a chain to learn that the combination they asked for is
+  // the one that does not work.
+  const refusal = runtimeIsRefused({ runtime: runtimeResolution.id });
+  if (refusal.refused) {
+    for (const line of describeHazards(refusal.hazards)) error(line);
     process.exitCode = 1;
     return;
   }

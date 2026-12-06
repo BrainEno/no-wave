@@ -6,6 +6,7 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { safeLogPath, writeLogLine } from "@no-wave/web-http/log";
+import { runtimeIdentityFields } from "@no-wave/web-http/runtime";
 import { createRequestListener } from "@react-router/node";
 import { compressResponse } from "./compression.ts";
 import { createWebClientAddressBridge } from "@no-wave/web-http/client-address";
@@ -228,7 +229,16 @@ const server = createServer(intake.httpOptions, (request: IncomingMessage, respo
 
 server.listen(port, host, () => {
   writeLogLine("web_refresh_coordination_configured", { mode: refreshRuntime.mode });
-  writeLogLine("server_listening", { host, port, pid: process.pid, node: process.version, buildDir });
+  // The runtime is stated by name. `node: process.version` used to be the
+  // only runtime-ish field, and under Bun it carries Bun's *emulated* Node
+  // version — a log line naming the wrong runtime.
+  writeLogLine("server_listening", {
+    host,
+    port,
+    pid: process.pid,
+    ...runtimeIdentityFields(),
+    buildDir,
+  });
   writeLogLine("client_address_forwarding_configured", { enabled: clientAddressBridge.enabled, trustedProxyHops: clientAddressBridge.trustedProxyHops });
 });
 

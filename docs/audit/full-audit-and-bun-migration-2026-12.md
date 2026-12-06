@@ -725,9 +725,125 @@ api.github.com/rate_limit：
 
 **代码量**（`docs/audit/runtime-migration-lines.ts`，产物
 `docs/audit/runtime-migration-line-count.json`）：以**迁移开始前**的基线提交
-`a4a8039` 为准，迁移新增**生产代码 2542 行**（净 2530），满足 ≥2000 行的要求。同一工具另给出两个更严格
-的口径作为下限参考：**去重后的可执行新行 840 行**、再扣除与基线已有代码同文的行后
-**732 行**。三个数字都写进了产物文件，不做只报最好口径的选择。
+`a4a8039` 为准，迁移新增**生产代码 3985 行**（净 3966），满足 ≥2000 行的要求。同一工具另给出两个更严格
+的口径作为下限参考：**去重后的可执行新行 1251 行**、再扣除与基线已有代码同文的行后
+**1113 行**。三个数字都写进了产物文件，不做只报最好口径的选择。
+
+### J.4c 第二轮迁移：数据层、第二个服务与安装完整性（T6，2026-12-06 实现）
+
+T5 交付了「运行时可切换」。T6 回答的是**切换之后是否安全**，以及**切换面是否完整**。
+
+#### 1. 数据层：把「未验证的高风险」变成「会拒绝启动」
+
+审计里唯一还敞着的高风险项是 **BUN-06**：Windows 上 Bun 的 `node:sqlite` 在语句仍
+存活时 `close()` 失败（EBUSY），而本仓库有 182 处 `.prepare()`。Linux 上复现不出来，
+所以它既没被证明安全，也没被证明危险——只是**没人知道**。
+
+本轮**实测**了两个运行时的 `node:sqlite` 表面（Node 24.23.0 / Bun 1.4.5，同机）：
+
+| 维度 | Node.js | Bun | 结论 |
+| --- | --- | --- | --- |
+| 实例方法（`prepare`/`exec`/`close`/`function`/`aggregate`/`location`…） | 16 个 | 16 个 | **逐条相同** |
+| 语句方法（`get`/`all`/`run`/`iterate`/`setReadBigInts`…） | 10 个 | 9 个 | **Bun 缺 `statement.close()`** |
+| `ERR_SQLITE_ERROR` 形状 | 一致 | 一致 | 相同 |
+| 双重 `close()` | `ERR_INVALID_STATE` | `ERR_INVALID_STATE` | 相同 |
+| 回滚语义 | 一致 | 一致 | 相同 |
+| 大整数默认读取 | 抛 `ERR_OUT_OF_RANGE` | 抛 `ERR_OUT_OF_RANGE` | 相同（`setReadBigInts(true)` 后均为 bigint） |
+| Windows 上带活语句 `close()` | 正常 | **EBUSY** | 无法在 Linux 复现 |
+
+因此：
+
+- 能力表新增两条**逐条事实**（`sqlite-driver` 改为 `different`，并写明
+  `statement.close()` 的缺失；新增 `sqlite-close-under-windows` 为 `unsupported`）；
+- API 启动时**测量**驱动表面并发出 `api.sqlite_runtime` 事件；
+- **Bun + Windows 在启动时被拒绝**，错误信息给出两条出路（改用 Node.js，或改用
+  PostgreSQL）。把一个无法在 Linux 复现的风险变成「会失败且能解释的失败」，是这里
+  能做到的最好结果；
+- 所有 SQLite 关闭路径走同一个助手（`closeSqliteDatabase`），失败时把 `EBUSY`
+  翻译成「哪个运行时、哪个平台、怎么办」，并且**重复关闭不再是错误**。
+
+#### 2. 第二个服务也进入可切换面
+
+Web 镜像现在与 API 镜像用同一套办法：镜像同时携带两个运行时（Bun 按官方发布件的
+SHA256 固定并校验；API 镜像是 Alpine 取 musl 构建，Web 镜像是 Debian 取 glibc 构建，
+摘要各不相同），`RUNTIME` 选择运行时，未知值**被拒绝**而不是由 shell 报「找不到」。
+健康检查探针也从 Dockerfile 的内联字符串改成**文件**（`apps/web-rr/healthcheck.mjs`），
+由**同一个运行时**执行。
+
+实测：Web SSR 服务在 Bun 下 `/healthz` 200、`/robots.txt` 200、未知路由 404。
+
+CI 用**同一个 Web 镜像**在 Bun 下再起一次（并起一个 API 实例，因为 SSR 需要上游），
+要求页面 200、未知路由 404、Docker 健康状态 `healthy`。
+
+#### 3. 每个进程都自报家门
+
+API 的 `api.runtime_identity` 之前只有 API 有。现在：
+
+| 进程 | 事件 | 字段 |
+| --- | --- | --- |
+| API | `api.runtime_identity` | `runtime`/`runtimeVersion`/`runtimePath` |
+| API（SQLite） | `api.sqlite_runtime` | `runtime`/`platform`/`usable`/`missingCapabilities` |
+| worker | `worker_started` | `runtime`/`runtimeVersion`/`runtimePath` |
+| Web | `server_listening` | `runtime`/`runtimeVersion`/`runtimePath` |
+
+**事件名在两个运行时下相同**，只有字段不同，因此 parity 的事件名与次数比较仍然逐条
+一致。
+
+顺带修掉一处**说谎**：Web 之前记 `node: process.version`，而在 Bun 下那是 Bun
+**模拟**的 Node 版本（`v26.3.0`，而 Bun 自己才 1.4.5）——一行自信地写错运行时的日志。
+现在字段叫 `runtime`，模拟版本另存为 `nodeCompatVersion`。
+
+#### 4. 安装完整性会被检查
+
+三个 patch（playwright、prettier、vite）把打包进去的 glob 实现换成仓库自己的
+`@no-wave/glob-match`。pnpm 会应用它们，**Bun 不会**——`bun install` 消费同一个
+lockfile，却没有 `patchedDependencies` 的等价物，于是安装**成功**，工具链却与
+lockfile 描述的不一致，而且**没有任何东西会说出来**。
+
+新增 `pnpm patches:check`：它从 `patches/*.patch` **推导**出每个 patch 改的文件和
+它新增的那一行（因此新增/修改 patch 不需要改这个脚本），再检查**装出来的树**里
+有没有那行；缺失时报告原因与补救（用 pnpm 装）。同时校验 `pnpm-workspace.yaml`
+引用的 patch 与 `patches/` 里的文件**一一对应**，两边不一致同样是缺陷。
+CI 的 `verify` job 会跑它。
+
+#### 5. 声明要能被检查
+
+「运行时是用户可以声明的选择」这句话此前散落在启动器、每个服务的启动日志和部署
+文件里，是**散文**。散文会漂移，而且漂移的时候没有任何东西会响。
+
+`scripts/lib/runtime-inventory.ts` 把声明收成一份程序可以核对的清单：
+
+| 角色 | 运行时 | 自报家门的事件 | 字段 |
+| --- | --- | --- | --- |
+| The HTTP API | 可切换 | `api.runtime_identity` | `runtime`/`runtimeVersion`/`runtimePath` |
+| The API's SQLite adapter | 可切换 | `api.sqlite_runtime` | `runtime`/`platform`/`usable`/`missingCapabilities` |
+| The notification worker | 可切换 | `worker_started` | `runtime`/`runtimeVersion`/`runtimePath` |
+| The Web server | 可切换 | `server_listening` | `runtime`/`runtimeVersion`/`runtimePath`/`nodeCompatVersion` |
+| The Web development server | 固定在 node | —（它不是本仓库的服务） | — |
+| Font preparation | 固定在 node | —（同上） | — |
+
+规则由程序检查，而不是由人记得：
+
+- **固定**的角色必须写明理由（Vite 进程不是本仓库的服务；Bun 忽略
+  `--use-system-ca`，冷字体缓存必须信任上游）；
+- **可切换**的角色必须带 `runtime` 字段——运行时是**字段**，永远不是**名字**；
+- 每个事件名必须**仍然在它所声明的那个文件里**。角色改了事件名，`pnpm
+  runtime:inventory` 就失败。
+
+同类的检查还有一处：`pnpm runtime:doctor --json` 把「这台机器上装了什么、这个
+平台上哪些组合被拒绝、请求的运行时能不能用」变成 JSON，供部署读取，而不是让人
+去读散文。
+
+#### 6. 本轮的证据
+
+| 检查 | 结果 |
+| --- | --- |
+| 新增测试 | SQLite 能力探测 9 项、关闭生命周期 6 项、patch 完整性 8 项、Web 探针 9 项、Web 运行时 5 项、运行时清单 17 项、危险组合 5 项、doctor 命令行 8 项 |
+| Web 运行时自报 | Bun → `"runtime":"bun","runtimeVersion":"1.4.5"`；Node → `"runtime":"node","runtimeVersion":"24.23.0"`（事件名相同） |
+| 新增命令 | `pnpm patches:check`（3 个 patch 全部确认落树）、`pnpm runtime:inventory`（6 个角色，0 漂移）、`pnpm runtime:doctor --json` |
+| 全量测试 | Node root：**3907 用例、3424 通过、0 失败**；Bun root：**3918 用例、3442 通过、0 失败** |
+| 运行时一致性 | `pnpm runtime:parity`：12 个探针在 Node 与 Bun 下**逐条相同** |
+| 代码量 | 生产新增 **3985 行**（净 3966）；去重后的可执行新行 **1251 行**；保守口径 **1113 行**——三个口径都 ≥1000 |
 
 ### J.5 代码证据索引
 
