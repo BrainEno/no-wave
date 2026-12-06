@@ -74,9 +74,14 @@ export function packageNameOf(specifier: string): string {
  * Read one patch file: which file it changes and a line it adds.
  *
  * A unified diff names the changed file after `+++ b/<path>` and marks the
- * lines it adds with a leading `+`. The marker is the first added line
- * that carries text — usually the comment the patch introduces, which is
- * distinctive and survives later edits to the surrounding code.
+ * lines it adds with a leading `+`. The marker is the longest line the
+ * patch adds **to that file** — the shortest one is often a closing brace,
+ * which would match almost anything, and a line taken from a *different*
+ * file of the same patch would never be found in this one.
+ *
+ * A patch that changes several files is checked on its first file. The
+ * repository's three patches each change exactly one file, and the check
+ * says so rather than pretending to cover the rest.
  */
 export function readPatchExpectation(
   patchPath: string,
@@ -84,24 +89,32 @@ export function readPatchExpectation(
 ): PatchExpectation | null {
   const contents = readFileSync(patchPath, "utf8");
   const lines = contents.split("\n");
-  let file: string | null = null;
-  const added: string[] = [];
+  // One section per changed file: the file's path and the lines the patch
+  // adds to it. The sections are kept apart so that a marker is never
+  // taken from one file and looked for in another.
+  const sections: { file: string; added: string[] }[] = [];
+  let current: { file: string; added: string[] } | null = null;
   for (const line of lines) {
-    if (file === null && line.startsWith("+++ b/")) {
-      file = line.slice("+++ b/".length).trim();
+    if (line.startsWith("+++ b/")) {
+      current = { file: line.slice("+++ b/".length).trim(), added: [] };
+      sections.push(current);
       continue;
     }
+    if (!current) continue;
     if (line.startsWith("+") && !line.startsWith("+++")) {
       const text = line.slice(1).trim();
-      if (text.length > 0) added.push(text);
+      if (text.length > 0) current.added.push(text);
     }
   }
-  if (file === null) return null;
+  const section = sections.find((entry) => entry.added.length > 0);
+  if (!section) return null;
   // The marker is the longest added line: the shortest one is often a
   // closing brace, which would match almost anything.
-  const marker = added.sort((left, right) => right.length - left.length)[0];
+  const marker = section.added.sort(
+    (left, right) => right.length - left.length,
+  )[0];
   if (marker === undefined) return null;
-  return { package: packageSpecifier, file, marker };
+  return { package: packageSpecifier, file: section.file, marker };
 }
 
 /**
@@ -156,6 +169,18 @@ export function readWorkspacePatches(
 }
 
 /**
+ * The name a package has in pnpm's store directory.
+ *
+ * pnpm flattens the scope into the directory name: `@scope/name` is stored
+ * as `@scope+name@version`, because a directory cannot hold two `@`
+ * separators. The package itself keeps its scoped name on disk.
+ */
+export function storeNameOf(specifier: string): string {
+  const name = packageNameOf(specifier);
+  return name.startsWith("@") ? name.replace("/", "+") : name;
+}
+
+/**
  * Find the installed directory of a package.
  *
  * pnpm's store keeps patched packages under a directory whose name carries
@@ -169,7 +194,7 @@ export function findInstalledPackage(
   const store = join(root, "node_modules", ".pnpm");
   if (!existsSync(store)) return null;
   const packageName = packageNameOf(specifier);
-  const prefix = `${packageName.replace(/@[^@]+$/, "")}@`;
+  const prefix = `${storeNameOf(specifier)}@`;
   for (const entry of readdirSync(store)) {
     if (!entry.startsWith(prefix)) continue;
     const candidate = join(store, entry, "node_modules", packageName);

@@ -8,6 +8,7 @@ import {
   checkPatches,
   findInstalledPackage,
   packageNameOf,
+  storeNameOf,
   readPatchExpectation,
   readPatchExpectations,
   readWorkspacePatches,
@@ -75,6 +76,56 @@ test("the workspace references exactly the patches the repository carries", () =
     referenced.every((reference) => reference.patch.endsWith(".patch")),
     "every reference names a patch file",
   );
+});
+
+test("a scoped package is found under the name pnpm gives it in the store", () => {
+  // pnpm flattens the scope into the directory name, because a directory
+  // cannot hold two `@` separators.
+  assert.equal(storeNameOf("vite@8.3.6"), "vite");
+  assert.equal(storeNameOf("@scope/name@1.0.0"), "@scope+name");
+  assert.equal(packageNameOf("@scope/name@1.0.0"), "@scope/name");
+
+  const root = mkdtempSync(join(tmpdir(), "nw-patch-store-"));
+  const store = join(root, "node_modules", ".pnpm");
+  const packageDirectory = join(
+    store,
+    "@scope+name@1.0.0_patch_hash=abc__def",
+    "node_modules",
+    "@scope",
+    "name",
+  );
+  mkdirSync(packageDirectory, { recursive: true });
+  writeFileSync(join(packageDirectory, "index.js"), "// patched\n");
+  assert.equal(
+    findInstalledPackage("@scope/name@1.0.0", root),
+    packageDirectory,
+  );
+});
+
+test("a patch that changes more than one file is checked on its first file", () => {
+  // The repository's patches each touch one file. The check reads the first
+  // `+++ b/` header, so a multi-file patch would be checked on its first
+  // file only — the check says so rather than silently ignoring the rest.
+  const directory = mkdtempSync(join(tmpdir(), "nw-patch-"));
+  const file = join(directory, "multi@1.0.0.patch");
+  writeFileSync(
+    file,
+    `diff --git a/one.js b/one.js
+--- a/one.js
++++ b/one.js
+@@ -1 +1,2 @@
++// The first file carries a distinctive marker line.
+diff --git a/two.js b/two.js
+--- a/two.js
++++ b/two.js
+@@ -1 +1,2 @@
++// The second file carries another distinctive marker line.
+`,
+  );
+  const expectation = readPatchExpectation(file, "multi@1.0.0");
+  assert.ok(expectation);
+  assert.equal(expectation.file, "one.js");
+  assert.match(expectation.marker, /first file/);
 });
 
 test("an installed package is found by prefix, patch hash and all", () => {
