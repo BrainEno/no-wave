@@ -97,6 +97,13 @@ for (const provider of ["sqlite", "postgres"] as const) {
     const f = await fixture(t, provider);
     const bad = await f.enqueue();
     const good = await f.enqueue();
+    // The queue is ordered by (created_at, id) on both providers, and
+    // `created_at` is a millisecond clock: two jobs enqueued inside the same
+    // millisecond are ordered by a random UUID, so which one is the head is a
+    // coin flip. Name the head instead of hoping the two enqueues land in
+    // different milliseconds — a runtime quick enough to enqueue both inside
+    // one millisecond fails this assertion about half the time.
+    await f.query("UPDATE notion_import_jobs SET created_at = created_at - 1000 WHERE id = ?", [bad.id]);
     // Still satisfies the physical byte constraint, but is not a JSON envelope.
     await f.query("UPDATE notion_import_jobs SET payload = ?, stored_bytes = ? WHERE id = ?", ["malformed", 9, bad.id]);
     await executeNextNotionJob({ jobs: f.jobs, store: f.store, deps: f.deps });
