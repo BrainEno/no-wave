@@ -3,6 +3,13 @@
  * `--api-only` keeps the API-side worker; `--web-only` uses an external API.
  * Node watch mode retains hot reload, while failed watched applications tear
  * down the whole chain instead of leaving an apparently running half-stack.
+ *
+ * **The runtime is selectable.** `--runtime node|bun` (or `NW_RUNTIME`) picks
+ * the runtime the API and the worker run under; without it they run under the
+ * runtime that runs this chain, which is what every command did before. The
+ * switch is not a promise of identical behaviour: the differences between the
+ * two runtimes are listed in `scripts/lib/runtime-capabilities.ts`, and the
+ * ones that matter for this chain are printed before the roles start.
  */
 import { execFile } from "node:child_process";
 import { createServer } from "node:net";
@@ -13,6 +20,7 @@ import {
   apiPackageDirectory,
   evaluateNodeVersion,
   loadLocalEnvFile,
+  devRuntimeRequest,
   parseDevArguments,
   repositoryRoot,
   resolveLocalDevConfig,
@@ -22,6 +30,16 @@ import {
 import { formatReport, runLocalChecks } from "./local-dev-check.ts";
 import { resolveWebBuildCli } from "./lib/web-build-cli.ts";
 import { createDevSupervisor } from "./lib/dev-supervisor.ts";
+import { nodeBinary } from "./lib/node-binary.ts";
+import {
+  describeRuntime,
+  resolveRuntime,
+  type RuntimeResolution,
+} from "./lib/runtime-target.ts";
+import {
+  runtimeChainNotes,
+  runtimeWatchFlags,
+} from "./lib/runtime-capabilities.ts";
 
 const executeFile = promisify(execFile);
 const READY_TIMEOUT_MS = 90_000;
@@ -50,16 +68,35 @@ export async function runDev(): Promise<void> {
     process.exitCode = 2;
     return;
   }
-  const { apiOnly, webOnly, check, exit } = parsed.args;
+  const { apiOnly, webOnly, check, exit, runtime, runtimeOption } = parsed.args;
   const config = resolveLocalDevConfig(process.env);
   const startApi = !webOnly;
   const startWeb = !apiOnly;
+
+  // The runtime is resolved before anything is started, so a missing runtime
+  // is a sentence instead of a failed child process. The command line speaks
+  // first; `NW_RUNTIME` decides when the command line is silent.
+  let runtimeResolution: RuntimeResolution;
+  try {
+    const request = devRuntimeRequest({
+      args: { runtime, runtimeOption },
+      environment: process.env,
+    });
+    runtimeResolution = resolveRuntime({ request });
+  } catch (cause) {
+    error(
+      cause instanceof Error ? cause.message : "The runtime is not available.",
+    );
+    process.exitCode = 1;
+    return;
+  }
 
   info("No Wave local development\n=========================");
   info(
     `environment  ${loaded ? ".env.local loaded" : "no .env.local (using process env and defaults)"}`,
   );
   info(`persistence  ${config.persistence.description}`);
+  info(`runtime      ${describeRuntime(runtimeResolution)}`);
   if (startApi && config.persistence.external) {
     info(
       "warn   The configured PostgreSQL host is external; API and worker will both write to that database.",
@@ -73,6 +110,13 @@ export async function runDev(): Promise<void> {
     info(
       `warn   ${node.message} Use Node.js 24.x, the runtime pinned by package.json and CI.`,
     );
+  // The differences this chain had to adapt to are printed before the roles
+  // start, not discovered when something behaves oddly. The rest of the
+  // differences are handled by the tools and would only be noise here;
+  // `pnpm runtime:doctor` lists all of them.
+  for (const note of runtimeChainNotes(runtimeResolution.id)) {
+    info(`note   ${note}`);
+  }
   const blocking = config.issues.filter(
     (issue) =>
       startApi ||
@@ -139,10 +183,12 @@ export async function runDev(): Promise<void> {
       info(
         "Preparing first-party fonts before service startup (a cold checkout may take several minutes).",
       );
-      // Cold subsetting is a bounded, cancellable preflight, not Web readiness.
-      // Start no API/worker/Web role until it succeeds; keep their 90s bound.
+      // Font preparation always runs under Node, even when the roles run
+      // under Bun: Bun accepts `--use-system-ca` and ignores it, so a cold
+      // cache would fail to trust the upstream hosts. The capability table
+      // records the measurement; this is its remedy.
       const { stdout, stderr } = await executeFile(
-        process.execPath,
+        nodeBinary(),
         [resolve(repositoryRoot, "scripts/fonts/generate.ts"), "--prepare"],
         {
           cwd: repositoryRoot,
@@ -174,14 +220,18 @@ export async function runDev(): Promise<void> {
         role: "api",
         label: "API",
         cwd: apiPackageDirectory,
-        args: ["--watch", "--watch-preserve-output", "src/service.ts"],
+        // The watch flags differ per runtime: Bun has no
+        // `--watch-preserve-output`, and passing it there fails the start.
+        args: [...runtimeWatchFlags(runtimeResolution.id), "src/service.ts"],
+        executable: runtimeResolution.binary,
         env: { ...shared, SERVICE_ROLE: "api" },
       });
       const worker = supervisor.launch({
         role: "worker",
         label: "Notification worker",
         cwd: apiPackageDirectory,
-        args: ["--watch", "--watch-preserve-output", "src/service.ts"],
+        args: [...runtimeWatchFlags(runtimeResolution.id), "src/service.ts"],
+        executable: runtimeResolution.binary,
         env: {
           ...shared,
           SERVICE_ROLE: "notification-worker",
@@ -222,6 +272,10 @@ export async function runDev(): Promise<void> {
         label: "Web dev server",
         cwd: webPackageDirectory,
         acceptableStopExitCodes: [143],
+        // The Web development server is a Vite process and stays on Node,
+        // whatever the API roles run under: the runtime switch covers this
+        // repository's own services, not the bundler's dev server.
+        executable: nodeBinary(),
         args: [
           resolveWebBuildCli(repositoryRoot),
           "dev",

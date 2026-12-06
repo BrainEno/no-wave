@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   buildLocalEnvFile,
+  devRuntimeRequest,
   buildProbeIdentity,
   envTemplateFile,
   evaluateAuthSecret,
@@ -248,12 +249,14 @@ test("dev and check argument parsing rejects unknown options", () => {
     webOnly: false,
     check: false,
     exit: false,
+    runtime: "auto",
   });
   assert.deepEqual(parseDevArguments(["--api-only", "--check"]).args, {
     apiOnly: true,
     webOnly: false,
     check: true,
     exit: false,
+    runtime: "auto",
   });
   assert.deepEqual(
     parseDevArguments(["--api-only", "--check", "--exit"]).args,
@@ -262,6 +265,7 @@ test("dev and check argument parsing rejects unknown options", () => {
       webOnly: false,
       check: true,
       exit: true,
+      runtime: "auto",
     },
   );
   assert.match(
@@ -270,6 +274,68 @@ test("dev and check argument parsing rejects unknown options", () => {
   );
   assert.match(parseDevArguments(["--exit"]).error ?? "", /requires --check/);
   assert.match(parseDevArguments(["--nope"]).error ?? "", /Unknown option/);
+  // The runtime is a development argument like any other: named on the
+  // command line, refused when it names a runtime nobody has.
+  assert.deepEqual(
+    parseDevArguments(["--runtime", "bun"]).args?.runtime,
+    "bun",
+  );
+  assert.deepEqual(parseDevArguments(["--runtime=bun"]).args?.runtime, "bun");
+  assert.deepEqual(
+    parseDevArguments(["--runtime", "node"]).args?.runtime,
+    "node",
+  );
+  assert.match(parseDevArguments(["--runtime"]).error ?? "", /needs a value/);
+  assert.match(
+    parseDevArguments(["--runtime", "deno"]).error ?? "",
+    /Unknown runtime/,
+  );
+
+  // The raw option value is kept, because the chain needs to know whether
+  // the runtime was *stated*: a stated option beats `NW_RUNTIME`, and the
+  // environment decides only when the command line is silent.
+  assert.equal(
+    parseDevArguments(["--runtime", "bun"]).args?.runtimeOption,
+    "bun",
+  );
+  assert.equal(parseDevArguments(["--runtime=bun"]).args?.runtimeOption, "bun");
+  assert.equal(parseDevArguments([]).args?.runtimeOption, undefined);
+
+  // The chain's runtime decision: the command line speaks first, the
+  // environment decides when the command line is silent, and a typo in the
+  // environment is refused rather than silently ignored.
+  const silent = parseDevArguments([]).args!;
+  const stated = parseDevArguments(["--runtime", "node"]).args!;
+  assert.equal(
+    devRuntimeRequest({ args: silent, environment: { NW_RUNTIME: "bun" } }),
+    "bun",
+  );
+  assert.equal(
+    devRuntimeRequest({ args: stated, environment: { NW_RUNTIME: "bun" } }),
+    "node",
+  );
+  assert.equal(devRuntimeRequest({ args: silent, environment: {} }), "auto");
+  // `auto` is not a runtime name: it does not silence the environment, and it
+  // matches what the launcher does with `--nw-runtime auto`.
+  assert.equal(
+    devRuntimeRequest({
+      args: parseDevArguments(["--runtime", "auto"]).args!,
+      environment: { NW_RUNTIME: "bun" },
+    }),
+    "bun",
+  );
+  assert.equal(
+    devRuntimeRequest({
+      args: parseDevArguments(["--runtime", "auto"]).args!,
+      environment: {},
+    }),
+    "auto",
+  );
+  assert.throws(
+    () =>
+      devRuntimeRequest({ args: silent, environment: { NW_RUNTIME: "deno" } }),
+    /Unknown runtime/,
+  );
 
   const parsed = parseCheckArguments([
     "--api-only",

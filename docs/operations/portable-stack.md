@@ -288,7 +288,7 @@ Two images, both built from the repository's single lockfile, both plain
 
 | Image | File | Build | Serves |
 | --- | --- | --- | --- |
-| API | `apps/api/Dockerfile` | production dependencies only | `node apps/api/src/server.ts` |
+| API | `apps/api/Dockerfile` | production dependencies only | `node apps/api/src/server.ts` (or Bun, see below) |
 | Web | `apps/web-rr/Dockerfile` | two stages: build with devDependencies, then production dependencies only | `node server.ts` |
 
 Both files are built by the `container-image` CI job, which then runs them on one
@@ -297,6 +297,30 @@ API image was called `Dockerfile.vercel` until [ADR 0029](../architecture/decisi
 retired the platform manifest that referenced it; the file never contained
 anything Vercel-specific, and the rename removed the last name that said
 otherwise.
+
+**The API image can serve under either runtime.** The image carries **both**
+runtimes — Node.js from the base image, and Bun installed from the official
+release artifact, pinned by the artifact's SHA256 and verified after download,
+so a changed or truncated download fails the build instead of shipping. The
+deployment chooses with one environment variable:
+
+```sh
+docker run --rm -p 4000:4000 -e RUNTIME=bun no-wave-api
+```
+
+`RUNTIME` defaults to `node`. The **health check runs under the same runtime
+that serves** (`apps/api/healthcheck.mjs`), so the container's health verdict
+comes from the runtime that is actually serving rather than from a second
+process that may disagree. The probe is a file instead of a string in the
+Dockerfile for the same reason: the same file runs in the image and in the
+repository's own guard, which executes it under every runtime the machine
+has.
+
+CI proves the Bun half rather than assuming it: the `container-image` job
+starts the **same image** a second time with `RUNTIME=bun` against the same
+migrated volume, requires the API to report `"runtime":"bun"`, probes `/ready`
+from outside the container, and requires Docker's own health status to reach
+`healthy`.
 
 **Why the Web image has two stages.** The build needs `vite`, `@react-router/dev`
 and — because the application compiles the shared source tree in

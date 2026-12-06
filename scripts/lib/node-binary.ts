@@ -33,9 +33,9 @@ export function isBun(): boolean {
  * 就是 Bun，而调用方要的是 Node。
  */
 export function nodeBinary(
-  environment: Readonly<Record<string, string | undefined>> = process.env,
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): string {
-  const explicit = environment["NW_NODE_BINARY"];
+  const explicit = env["NW_NODE_BINARY"];
   if (explicit) {
     if (!existsSync(explicit)) {
       throw new Error(
@@ -45,7 +45,7 @@ export function nodeBinary(
     return explicit;
   }
   if (!isBun()) return process.execPath;
-  for (const directory of (environment["PATH"] ?? "").split(delimiter)) {
+  for (const directory of (env["PATH"] ?? "").split(delimiter)) {
     if (!directory) continue;
     const candidate = join(directory, "node");
     if (existsSync(candidate)) return candidate;

@@ -18,6 +18,15 @@ type Launch = {
   cwd: string;
   env: NodeJS.ProcessEnv;
   acceptableStopExitCodes?: readonly number[];
+  /**
+   * The binary that starts this role.
+   *
+   * A role may run under a different runtime than the chain that supervises
+   * it: the API and the worker follow the requested runtime, while the Web
+   * development server is a Vite process that stays on Node. The default is
+   * the supervisor's own executable.
+   */
+  executable?: string;
 };
 type Options = {
   info(message: string): void;
@@ -64,7 +73,7 @@ export function createDevSupervisor({
       throw failure ?? new Error("Local development is stopping.");
     if (children.some((item) => item.role === config.role))
       throw new Error(`The ${config.role} process is already supervised.`);
-    const child = spawn(processExecutable, config.args, {
+    const child = spawn(config.executable ?? processExecutable, config.args, {
       cwd: config.cwd,
       env: config.env,
       stdio: ["ignore", "pipe", "pipe"],

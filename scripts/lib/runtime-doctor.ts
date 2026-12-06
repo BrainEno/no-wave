@@ -1,0 +1,217 @@
+/**
+ * What the runtimes can do here, and how to switch between them.
+ *
+ * The runtime switch is only useful if a user can find out what the switch
+ * will do before they flip it. This module is that answer: it reports the
+ * runtime this process runs under, the runtimes that are installed, the
+ * differences that change behaviour, and the exact commands that switch.
+ *
+ * It is deliberately a **report**, not a gate. The doctor never changes
+ * anything and never fails because a runtime is missing; a missing runtime is
+ * one of the facts it reports. The one exception is the exit code: when the
+ * caller asked for a specific runtime and it is not there, the process
+ * exits non-zero, so a script can use the doctor as a precondition check.
+ */
+import {
+  currentRuntimeId,
+  parseRuntimeRequest,
+  readRuntimeEnvironment,
+  resolveRuntime,
+  RUNTIME_BINARY_VARIABLES,
+  RUNTIME_IDS,
+  RUNTIME_OPTION,
+  RUNTIME_VARIABLE,
+  runtimeDisplayName,
+  type RuntimeId,
+  type RuntimeRequest,
+  type RuntimeResolution,
+} from "./runtime-target.ts";
+import {
+  runtimeCapabilityDifferences,
+  type RuntimeCapability,
+} from "./runtime-capabilities.ts";
+
+/** One runtime and whether this machine has it. */
+export type RuntimeAvailability = {
+  /** Which runtime. */
+  readonly id: RuntimeId;
+  /** Where its binary is, when it was found. */
+  readonly binary: string | null;
+  /** Whether it was found at all. */
+  readonly available: boolean;
+};
+
+/** The whole report. */
+export type RuntimeReport = {
+  /** The runtime this process runs under. */
+  readonly current: RuntimeResolution;
+  /** What the user asked for, when they asked for anything. */
+  readonly requested: RuntimeRequest;
+  /** The runtimes this machine can start. */
+  readonly availability: readonly RuntimeAvailability[];
+  /** The capabilities the two runtimes answer differently. */
+  readonly differences: readonly RuntimeCapability[];
+  /** The version of the runtime this process runs under. */
+  readonly currentVersion: string;
+  /** The commands that switch the runtime. */
+  readonly switches: readonly string[];
+  /** Whether the requested runtime is available. */
+  readonly satisfied: boolean;
+};
+
+/** The inputs of a report. Every one of them is injectable for tests. */
+export type RuntimeReportInput = {
+  /** What the user asked for. */
+  readonly request?: RuntimeRequest;
+  /** The environment the request came from. */
+  readonly environment?: Readonly<Record<string, string | undefined>>;
+  /** The binary of the current process. */
+  readonly execPath?: string;
+  /** The `PATH` to search. */
+  readonly searchPath?: string;
+  /** The runtime the current process is. */
+  readonly currentRuntime?: RuntimeId;
+  /** The platform whose executable names apply. */
+  readonly platform?: NodeJS.Platform;
+  /** Whether a path names an executable file. */
+  readonly isExecutable?: (path: string) => boolean;
+};
+
+/**
+ * Look a runtime up without failing.
+ *
+ * The doctor reports absence; it does not raise on it. `resolveRuntime`
+ * raises, and that is what the launcher wants — a launcher that silently
+ * started a different runtime would be lying.
+ */
+function locateRuntime(
+  id: RuntimeId,
+  input: Required<
+    Pick<
+      RuntimeReportInput,
+      "environment" | "execPath" | "searchPath" | "currentRuntime" | "platform"
+    >
+  > &
+    Pick<RuntimeReportInput, "isExecutable">,
+): RuntimeAvailability {
+  try {
+    const resolution = resolveRuntime({ request: id, ...input });
+    return { id, binary: resolution.binary, available: true };
+  } catch {
+    return { id, binary: null, available: false };
+  }
+}
+
+/** Build the report. */
+export function buildRuntimeReport({
+  request = "auto",
+  environment = process.env,
+  execPath = process.execPath,
+  searchPath = environment["PATH"] ?? "",
+  currentRuntime = currentRuntimeId(),
+  platform = process.platform,
+  isExecutable,
+}: RuntimeReportInput = {}): RuntimeReport {
+  const current = resolveRuntime({
+    request: "auto",
+    environment,
+    execPath,
+    currentRuntime,
+  });
+  const availability = RUNTIME_IDS.map((id) =>
+    locateRuntime(id, {
+      environment,
+      execPath,
+      searchPath,
+      currentRuntime,
+      platform,
+      isExecutable,
+    }),
+  );
+  const differences = runtimeCapabilityDifferences();
+  const switches = [
+    `${RUNTIME_OPTION} bun — run the script under Bun (the option wins over the environment).`,
+    `${RUNTIME_OPTION} node — run the script under Node.js.`,
+    `${RUNTIME_VARIABLE}=bun — the same choice for a whole process tree, which is what a deployment uses.`,
+    `${RUNTIME_BINARY_VARIABLES.node} / ${RUNTIME_BINARY_VARIABLES.bun} — point the switch at a specific binary.`,
+  ];
+  const satisfied =
+    request === "auto"
+      ? true
+      : (availability.find((entry) => entry.id === request)?.available ??
+        false);
+  return {
+    current,
+    currentVersion:
+      current.id === "bun"
+        ? ((process.versions as Readonly<Record<string, string | undefined>>)
+            .bun ?? "unknown")
+        : (process.versions.node ?? "unknown"),
+    requested: request,
+    availability,
+    differences,
+    switches,
+    satisfied,
+  };
+}
+
+/**
+ * The report as text.
+ *
+ * The format is a plain, line-oriented list: it is read in a terminal, and
+ * it is also the text a CI job can paste into an annotation.
+ */
+export function formatRuntimeReport(report: RuntimeReport): string {
+  const lines: string[] = [];
+  lines.push("No Wave runtime");
+  lines.push("=================");
+  lines.push(
+    `current      ${runtimeDisplayName(report.current.id)} ${report.currentVersion} (${report.current.binary})`,
+  );
+  for (const entry of report.availability) {
+    const state = entry.available ? (entry.binary ?? "found") : "not installed";
+    lines.push(
+      `available    ${runtimeDisplayName(entry.id).padEnd(7)} ${state}`,
+    );
+  }
+  if (report.requested !== "auto") {
+    const state = report.satisfied ? "available" : "NOT available";
+    lines.push(`requested    ${report.requested} (${state})`);
+  }
+  lines.push("");
+  if (report.differences.length === 0) {
+    lines.push(
+      "The two runtimes behave the same in every way this repository measures.",
+    );
+  } else {
+    lines.push("Where the two runtimes differ:");
+    for (const difference of report.differences) {
+      lines.push(`- ${difference.title}`);
+      lines.push(`    Node.js: ${difference.node.detail}`);
+      lines.push(`    Bun:     ${difference.bun.detail}`);
+      lines.push(`    -> ${difference.remedy}`);
+      lines.push(`    (${difference.evidence})`);
+    }
+  }
+  lines.push("");
+  lines.push("How to switch:");
+  for (const line of report.switches) lines.push(`- ${line}`);
+  return lines.join("\n");
+}
+
+/**
+ * The request the doctor was given.
+ *
+ * The option wins over the environment, exactly as in the launcher: the two
+ * must never disagree about what the user asked for.
+ */
+export function doctorRuntimeRequest({
+  optionValue,
+  environment = process.env,
+}: {
+  readonly optionValue?: string | undefined;
+  readonly environment?: Readonly<Record<string, string | undefined>>;
+}): RuntimeRequest {
+  if (optionValue !== undefined) return parseRuntimeRequest(optionValue);
+  return parseRuntimeRequest(readRuntimeEnvironment(environment).request);
+}

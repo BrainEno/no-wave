@@ -5,6 +5,7 @@ import { configureJsonCollectionOutput, jsonCollectionOutputSettings } from "./t
 import { createApplicationServices } from "./application/services.ts";
 import { assertPersistenceAdapter, type PersistenceAdapterContract } from "./application/persistence-ports.ts";
 import { createPersistenceRuntime, describePersistenceRuntime } from "./infrastructure/persistence-runtime.ts";
+import { describeRuntimeIdentity, runtimeIdentityLogEvent } from "./infrastructure/runtime-identity.ts";
 import { createHttpObservability, writeStructuredLog } from "./infrastructure/http-observability.ts";
 import { redactDiagnostic, secretValues } from "./infrastructure/log-redaction.ts";
 import { createMediaAssetService } from "./application/media-assets.ts";
@@ -291,6 +292,7 @@ export async function runApiProcess(env: NodeJS.ProcessEnv = process.env): Promi
     const address = server.address();
     const actualPort = address && typeof address !== "string" ? address.port : port;
     cancelStartupDeadline();
+    writeStructuredLog(runtimeIdentityLogEvent(describeRuntimeIdentity()));
     writeStructuredLog({ ...describePersistenceRuntime({ provider: acquired.provider }), host, port: actualPort });
     return running;
   } catch (error) {

@@ -17,12 +17,26 @@
  * a name no runtime claims, so the launcher sees the whole request before it
  * decides anything.
  *
+ * The launcher also owns the **runtime choice**, for the same reason: the
+ * runtime a script runs under is configuration, not a property of the
+ * command line that starts it. `--nw-runtime node|bun` names it on the
+ * command line; `NW_RUNTIME` names it in the environment, which is what a
+ * deployment uses. Without either, the launcher keeps the runtime it runs
+ * under — the behaviour every command had before the runtime was selectable.
+ *
  * The grammar is kept here, apart from the process handling, so that the
  * tools which read the package scripts — the destructive local suite and the
  * test inventory — parse exactly what the launcher parses.
  */
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+
+import {
+  parseRuntimeRequest,
+  RUNTIME_OPTION,
+  RUNTIME_VARIABLE,
+  type RuntimeRequest,
+} from "./runtime-target.ts";
 
 export type RunPlan = {
   /** Env files to load, in order; the later file wins over the earlier one. */
@@ -31,6 +45,13 @@ export type RunPlan = {
   readonly runtimeFlags: readonly string[];
   /** The script to run and the arguments it receives. */
   readonly command: readonly string[];
+  /**
+   * Which runtime shall run the script.
+   *
+   * `auto` means "the runtime that runs the launcher", which is what every
+   * command did before the runtime became selectable.
+   */
+  readonly runtime: RuntimeRequest;
 };
 
 /** The paths the launcher is invoked by, relative to the repository root. */
@@ -53,13 +74,14 @@ export function isLauncherPath(token: string): boolean {
  * Pure, so the grammar can be unit tested without starting a process. Every
  * leading option belongs to the launcher: `--nw-env-file` names an env file
  * (in either the `--nw-env-file path` or the `--nw-env-file=path` spelling),
- * any other leading flag belongs to the runtime. The first token that is not
- * an option starts the command, and everything after it belongs to the
- * command.
+ * `--nw-runtime` names the runtime (in either spelling), any other leading
+ * flag belongs to the runtime. The first token that is not an option starts
+ * the command, and everything after it belongs to the command.
  */
 export function parseRunArguments(argv: readonly string[]): RunPlan {
   const envFiles: string[] = [];
   const runtimeFlags: string[] = [];
+  let runtime: RuntimeRequest = "auto";
   let index = 0;
   while (index < argv.length) {
     const token = argv[index]!;
@@ -76,6 +98,19 @@ export function parseRunArguments(argv: readonly string[]): RunPlan {
       index += 1;
       continue;
     }
+    if (token === RUNTIME_OPTION) {
+      const value = argv[index + 1];
+      if (value === undefined)
+        throw new Error(`${RUNTIME_OPTION} needs a value.`);
+      runtime = parseRuntimeRequest(value);
+      index += 2;
+      continue;
+    }
+    if (token.startsWith(`${RUNTIME_OPTION}=`)) {
+      runtime = parseRuntimeRequest(token.slice(RUNTIME_OPTION.length + 1));
+      index += 1;
+      continue;
+    }
     if (token.startsWith("--")) {
       runtimeFlags.push(token);
       index += 1;
@@ -85,7 +120,22 @@ export function parseRunArguments(argv: readonly string[]): RunPlan {
   }
   const command = argv.slice(index);
   if (command.length === 0) throw new Error("No script to run.");
-  return { envFiles, runtimeFlags, command };
+  return { envFiles, runtimeFlags, command, runtime };
+}
+
+/**
+ * The runtime the launcher shall use.
+ *
+ * The option wins over the environment variable: an option that names the
+ * runtime is more specific than a variable a deployment may set for every
+ * process in it. With neither, the launcher keeps the runtime it runs under.
+ */
+export function resolveRunRuntime(
+  plan: RunPlan,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+): RuntimeRequest {
+  if (plan.runtime !== "auto") return plan.runtime;
+  return parseRuntimeRequest(environment[RUNTIME_VARIABLE]);
 }
 
 /**

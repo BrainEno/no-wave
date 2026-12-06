@@ -690,6 +690,45 @@ api.github.com/rate_limit：
 
 **误差与诚实边界**：单机、2 vCPU、共享沙箱；未做多轮统计显著性检验；SSR 受 ~800KB 字体与 gzip 开销支配，波动大（四次 autocannon 的 p50 在 726–1933ms 之间摆动）。**因此我只把「冷启动/内存」与「test runner 墙钟」视为可信差异，吞吐视为等价。**
 
+### J.4b 运行时可切换交付（T5，2026-12-06 实现）
+
+**这一阶段的交付目标**：用户可以在 Node.js 与 Bun 之间**切换**运行时，而不是只能
+在「用 Bun 跑」和「用 Node 跑」两条命令之间二选一。
+
+| 能力 | 接口 | 实测证据 |
+| --- | --- | --- |
+| 单次启动选择运行时 | `pnpm run <script> --nw-runtime node\|bun` | Node→Bun、Bun→Node 双向实测通过；`scripts/runtime-switch.integration.test.ts` 用**真实运行时**验证（7 项） |
+| 整棵进程树声明运行时 | `NW_RUNTIME=node\|bun` | 开发链 API/worker 同时切到 Bun，事件自报 `"runtime":"bun"` |
+| 选项胜过环境变量 | `--nw-runtime` > `NW_RUNTIME` | `scripts/lib/runtime-target.test.ts`（16 项）覆盖优先级 |
+| 指定具体二进制 | `NW_NODE_BINARY` / `NW_BUN_BINARY` | 显式路径优先，其次当前进程（若已是目标运行时），最后 `PATH`；**找不到就报错，绝不静默回退** |
+| 诊断与差异表 | `pnpm runtime:doctor` | 报告两个运行时的安装情况、八条**实测**差异与各自的补救；请求的运行时缺失时**退出 1** |
+| 运行时自报家门 | `api.runtime_identity` 事件 | 两个运行时下**事件名相同**，只有 `runtime`/`runtimeVersion`/`runtimePath` 三个字段不同，因此 parity 的事件名与次数比较仍然逐条一致 |
+| 容器内切换运行时 | API 镜像 `RUNTIME=node\|bun` | 镜像**同时携带两个运行时**（Bun 按官方发布件 SHA256 固定并校验）；CI 用**同一个镜像**在 Bun 下再起一次容器，从容器外探测 `/ready` 与 Docker 健康状态 |
+
+**行为一致性**（同一提交、同一台机器）：
+
+- root 组在 Node 与 Bun 下**同一批用例**：各 3786 total / 3310 pass / 476 skip / **0 fail**；
+- Bun + PostgreSQL：813 pass / 0 fail；
+- parity 双 provider 各 12 probes，**零差异**。
+
+**开发链在 Bun 下的真实行为**（`pnpm dev --api-only --runtime bun`）：
+
+- API 与 worker 都在 Bun 下启动，`api.runtime_identity` 自报 Bun 1.4.5；
+- watch 参数**按运行时选**（Bun `--watch`，Node `--watch --watch-preserve-output`；后者在 Bun 上不存在，传了直接起不来）；
+- 字体准备与 Web Vite **固定跑在 Node 上**（Bun 静默忽略 `--use-system-ca`，冷缓存下会连不上上游字体源）；
+- 启动横幅只打印**本链真正适配过**的两条差异，其余差异由工具消化，由 `pnpm runtime:doctor` 列出。
+
+**镜像与健康检查**：探针从 Dockerfile 里的内联字符串改成**文件**
+（`apps/api/healthcheck.mjs`），因为镜像要能在两个运行时下服务，同一个文件才能在镜像里
+和仓库自己的守卫里跑出同一个答案。守卫用两个运行时各跑一遍（15 项），探针自带 2 秒
+超时、拒绝重定向、拒绝非法端口，且**不回显环境变量的值**。
+
+**代码量**（`docs/audit/runtime-migration-lines.ts`，产物
+`docs/audit/runtime-migration-line-count.json`）：以**迁移开始前**的基线提交
+`a4a8039` 为准，迁移新增**生产代码 2542 行**（净 2530），满足 ≥2000 行的要求。同一工具另给出两个更严格
+的口径作为下限参考：**去重后的可执行新行 840 行**、再扣除与基线已有代码同文的行后
+**732 行**。三个数字都写进了产物文件，不做只报最好口径的选择。
+
 ### J.5 代码证据索引
 
 | 结论 | 位置 |

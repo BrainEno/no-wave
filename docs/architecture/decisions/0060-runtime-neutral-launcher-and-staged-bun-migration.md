@@ -1,7 +1,7 @@
 # ADR 0060: 运行时无关的启动器与分阶段的 Bun 迁移
 
 - Status: Accepted
-- Implementation: Partial — 启动器、API 脚本改造、Bun 工具链验证、整个 root 组在 Bun 下跑通（与 Node 同一批用例、同样 3309 通过 0 失败）、`packages/web-http` 的 Bun test runner 试点与 API 在 SQLite 与 PostgreSQL 上的双运行时并排观测已完成；Windows 上的 `node:sqlite` 验证尚未完成
+- Implementation: Partial — 启动器、API 脚本改造、Bun 工具链验证、整个 root 组在 Bun 下跑通（与 Node 同一批用例、同样 3310 通过 0 失败）、`packages/web-http` 的 Bun test runner 试点与 API 在 SQLite 与 PostgreSQL 上的双运行时并排观测已完成；**运行时可切换**（T5：启动器与开发链按 `--nw-runtime` / `NW_RUNTIME` 选择 Node.js 或 Bun，能力表与 `pnpm runtime:doctor` 如实列出两者差异，API 镜像同时携带两个运行时并由 `RUNTIME` 选择）已完成；Windows 上的 `node:sqlite` 验证尚未完成
 - Date: 2026-12-04
 - 关联：[ADR 0010](0010-sqlite-first-and-online-provider-cutover.md)、[ADR 0029](0029-one-deployment-path.md)、[ADR 0017](0017-nextjs-retired-one-web-application.md)
 
@@ -75,6 +75,26 @@ node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/s
      阈值只会得到一个没有意义的红绿灯；性能有它自己的地方（`pnpm perf:baseline`）。
 
    每个阶段都必须可以在上一阶段失败时单独回退，不与其他阶段耦合。
+
+9. **运行时是配置，不是命令行的偶然。** T1–T4 让 Bun 成为**并行的观察对象**：
+   命令行写死「用 Bun 跑」，可换回来的只有换一条命令。T5 把运行时变成**用户可以
+   声明的选择**：
+
+   - 启动器 `scripts/run.ts` 接受 `--nw-runtime node|bun`；`NW_RUNTIME` 为整棵
+     进程树声明同一个选择（部署用它），`NW_NODE_BINARY` / `NW_BUN_BINARY` 指向
+     具体的二进制。**选项胜过环境变量**：选项更具体。
+   - 解析顺序是**显式路径 → 当前进程（当它已经是那个运行时）→ PATH**；找不到就是
+     **报错**，绝不静默回退到另一个运行时——一个要求 Bun 却悄悄跑在 Node 上的
+     部署，等于对自己的运行时撒谎。
+   - 能力表 `scripts/lib/runtime-capabilities.ts` 记录**实测**差异，并给出各自的
+     补救；`pnpm runtime:doctor` 把这张表连同「怎么切换」一起打印出来。切换不是
+     一句「两者等价」的空话。
+   - API 在启动时用 `api.runtime_identity` 事件**自报家门**。事件**名字**在两个
+     运行时下相同，只有字段不同——parity 检查比较的是事件的名字与次数，名字随
+     运行时变化会被误报成行为差异。运行时也**不进 HTTP 响应体**，同理。
+   - API 镜像**同时携带两个运行时**（Node.js 与按校验和固定的 Bun），由 `RUNTIME`
+     选择；健康检查用**同一个运行时**执行，所以容器的健康结论出自真正在服务的那个
+     运行时。CI 会用**同一个镜像**在 Bun 下再起一次并从容器外探测。
 
 ## 后果与运维边界
 
@@ -172,8 +192,25 @@ node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/s
   的同义报错措辞不同（`Cannot find module` vs `ERR_MODULE_NOT_FOUND`），所以
   Bun 的启动失败会被说成「没分类」。两种措辞现在归到同一个类别。
 
-- **本 ADR 不改变部署路径。** 仓库仍然不携带平台清单（ADR 0029），容器镜像与
-  健康检查契约不变。
+- **可切换不等于等价。** 能力表里的八条差异都是**实测**的，其中两条是**静默失效**
+  （Bun 接受 `--env-file-if-exists` 与 `--use-system-ca` 却什么都不做）。所以切换
+  之后有三件事**不由用户决定**：
+
+  - 字体准备**始终跑在 Node 上**（Bun 忽略 `--use-system-ca`，冷缓存下会连不上
+    上游字体源）；
+  - **Web 开发服务器始终跑在 Node 上**（它是 Vite 进程，不是本仓库的服务）；
+  - watch 参数**按运行时选**（Bun 没有 `--watch-preserve-output`，传了直接起不来）。
+
+  其余的差异对使用者不可见，因为**代码里没有运行时分支**：SQLite 适配器两边
+  同一份，HTTP 层两边同一份。
+
+- **API 镜像现在携带两个运行时。** Bun 按官方发布件的 **SHA256** 固定（musl 版，
+  与 Alpine 基础镜像匹配），下载后校验，不匹配就**构建失败**而不是悄悄装一个别的
+  东西。`RUNTIME` 环境变量选择运行时，默认 `node`；健康检查用同一个运行时执行
+  探针文件，因此容器给出的健康结论出自真正在服务的运行时。
+
+- **本 ADR 不改变部署路径。** 仓库仍然不携带平台清单（ADR 0029）；容器镜像与
+  健康检查契约不变，变的是镜像里**多了一个可选的运行时**。
 
 ## 实施与验收证据
 
@@ -214,4 +251,21 @@ node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/s
   退出码 1 结束——否则「没有差异」这句话没有意义。
 - PostgreSQL 路径同样并排跑过：`--provider=postgres` 让两个运行时各自拥有一个
   schema（数据相同，只有运行时不同），实测也是**零差异**。
+- T5 实测（Node 24.23.0 与 Bun 1.4.5）：
+
+  - **切换本身**：`node scripts/run.ts --nw-runtime bun …` 起 Bun，
+    `bun scripts/run.ts --nw-runtime node …` 起 Node，`NW_RUNTIME=bun` 对整棵
+    进程树生效，选项胜过变量；找不到的运行时**报错并给出补救**（而不是回退）。
+    集成测试 `scripts/runtime-switch.integration.test.ts` 用**真实运行时**双向验证。
+  - **能力表**：八条差异逐条实测（`--env-file` 的缺失文件行为、`--env-file-if-exists`
+    的静默失效、`--watch-preserve-output` 不存在、`--use-system-ca` 静默失效、
+    `node:sqlite` 两边同面、`String.raw` 的非 ASCII 转义、测试运行器的隔离与
+    超时差异）。
+  - **API 自报家门**：`api.runtime_identity` 事件在两个运行时下**名字相同**，
+    只有 `runtime` / `runtimeVersion` / `runtimePath` 三个字段不同，因此 parity 的
+    事件名与次数比较仍然逐条一致。
+  - **镜像**：API 镜像同时携带 Node.js 与按校验和固定的 Bun；`RUNTIME` 选择运行时；
+    健康检查探针是**文件**（`apps/api/healthcheck.mjs`），仓库自己的守卫用两个
+    运行时各跑一遍（15 个用例），CI 再用**同一个镜像**在 Bun 下起一次容器并从
+    容器外探测 `/ready` 与健康状态。
 - 未完成：Windows 上的 `node:sqlite` 句柄缺陷仍未验证。

@@ -608,11 +608,71 @@ jobs:
           test "$(docker inspect --format '{{.State.ExitCode}}' worker)" = "0"
           echo "Both images serve three healthy nonroot roles, deliver one recipient notification for an idempotent message, and stop cleanly."
           echo "::notice title=container-image timing::Web container cold start ${WEB_COLD_MS} ms (docker run -> shared smoke passed); start again from stopped ${WAKE_MS} ms."
+      - name: Serve the same image under Bun
+        run: |
+          set -eu
+          trap 'status=$?; echo "::error title=container runtime switch::Command failed at shell line $LINENO (exit $status)"; exit "$status"' ERR
+          # The image carries both runtimes and the deployment chooses with
+          # RUNTIME. This starts the *same* image under Bun and probes it from
+          # outside the container. The database is its own file, migrated by
+          # the image under Bun: sharing the running Node API's file would
+          # add lock contention that says nothing about the runtime switch.
+          docker run --rm -v nw-ci-db:/var/lib/no-wave \
+            -e DATABASE_PROVIDER=sqlite -e DATABASE_PATH=/var/lib/no-wave/api-bun.sqlite \
+            no-wave-api:ci bun apps/api/src/persistence/migrate.ts
+          docker run -d --network nw-ci --name api-bun \
+            -v nw-ci-db:/var/lib/no-wave \
+            -e RUNTIME=bun \
+            -e HOST=0.0.0.0 -e PORT=4000 \
+            -e DATABASE_PROVIDER=sqlite -e DATABASE_PATH=/var/lib/no-wave/api-bun.sqlite \
+            -e BFF_CLIENT_ADDRESS_SECRET=ci-fixture-only-bff-address-key-not-a-production-secret \
+            -e TRUSTED_PROXY_HOPS=0 \
+            -e AUTH_JWT_SECRET=container-image-ci-secret-0123456789abcdef \
+            -e AUTH_JWT_ISSUER=http://127.0.0.1:4000 -e AUTH_JWT_AUDIENCE=no-wave \
+            -p 4002:4000 no-wave-api:ci
+          # The API states its runtime at startup; the check is that it says
+          # Bun, because the image was asked for Bun.
+          for attempt in $(seq 1 30); do
+            if docker logs api-bun 2>&1 | grep -q '"runtime":"bun"'; then break; fi
+            if [ "$(docker inspect --format '{{.State.Status}}' api-bun)" = exited ]; then break; fi
+            sleep 2
+          done
+          if ! docker logs api-bun 2>&1 | grep -q '"runtime":"bun"'; then
+            echo "::error title=container runtime switch::the API did not report that it runs under Bun"
+            docker logs api-bun 2>&1 | tail -40
+            exit 1
+          fi
+          # Readiness from outside the container, on the published port.
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4002/ready > /dev/null 2>&1; then break; fi
+            if [ "$(docker inspect --format '{{.State.Status}}' api-bun)" = exited ]; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:4002/ready > /dev/null
+          # The image's health check runs under the runtime that serves, so a
+          # healthy verdict here is Bun's own answer about its own server.
+          health=starting
+          for attempt in $(seq 1 30); do
+            health=$(docker inspect --format '{{.State.Health.Status}}' api-bun)
+            [ "$health" = healthy ] && break
+            [ "$health" = unhealthy ] && break
+            sleep 2
+          done
+          if [ "$health" != healthy ]; then
+            echo "::error title=container runtime switch::expected healthy, got $health"
+            docker inspect --format '{{json .State.Health}}' api-bun
+            docker logs api-bun 2>&1 | tail -40
+            exit 1
+          fi
+          docker stop api-bun > /dev/null
+          test "$(docker inspect --format '{{.State.ExitCode}}' api-bun)" = "0"
+          docker rm -f api-bun > /dev/null
+          echo "The same API image serves under Bun: it reports its runtime, answers /ready, and its own health check passes."
       - name: Diagnose failed containers
         if: ${{ failure() }}
         run: |
           # Print only state and logs, not container config or environment.
-          for name in api worker web; do
+          for name in api worker web api-bun; do
             if docker inspect "$name" > /dev/null 2>&1; then
               docker inspect --format '{{.Name}} status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}' "$name" || true
               docker logs --tail 80 "$name" || true
@@ -622,7 +682,7 @@ jobs:
       - name: Stop the containers
         if: ${{ !cancelled() }}
         run: |
-          docker rm -f api worker web > /dev/null 2>&1 || true
+          docker rm -f api worker web api-bun > /dev/null 2>&1 || true
           docker network rm nw-ci > /dev/null 2>&1 || true
           docker volume rm nw-ci-db > /dev/null 2>&1 || true
 
