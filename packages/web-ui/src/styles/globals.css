@@ -105,9 +105,7 @@ main:focus { outline: none; }
   --ink: #f2eee6;
   --t2: #b5aea3;
   position: fixed; z-index: var(--z-panel); top: calc(max(20px, var(--st)) + 62px); max-height: calc(100dvh - max(20px, var(--st)) - 76px); display: flex; flex-direction: column; right: max(32px, env(safe-area-inset-right, 0px)); width: min(380px, calc(100vw - 32px)); background: var(--paper); color: var(--ink); border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent); border-radius: var(--radius-panel); overflow: hidden; box-shadow: 0 30px 60px -20px rgba(0, 0, 0, .55);
-  animation: nw-drop .45s var(--ease-out);
 }
-@keyframes nw-drop { from { opacity: 0; transform: translateY(-8px) scale(.98); } }
 .nw-np[hidden], .nw-menu[hidden] { display: none; }
 .nw-np header { flex: none; display: flex; justify-content: space-between; align-items: center; padding: 6px 6px 6px 18px; border-bottom: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); font: 700 13px var(--f-ss); letter-spacing: .06em; }
 .nw-np header button { min-height: 44px; padding: 0 var(--space-3); border: 0; background: none; font-size: 13px; color: var(--ink); border-radius: var(--radius-pill); }
@@ -125,8 +123,7 @@ main:focus { outline: none; }
 .nw-np .nw-np-time { display: block; margin-bottom: var(--space-2); font: 400 12px/1.5 var(--f-ss); color: var(--t2); }
 .nw-np .nw-np-row button { min-height: 44px; padding: 0 14px; border: 1px solid color-mix(in srgb, var(--ink) 40%, transparent); background: none; color: var(--ink); font: 600 12px var(--f-ss); border-radius: var(--radius-pill); }
 .nw-np .nw-np-row button:disabled { opacity: .5; }
-.nw-menu { position: fixed; inset: 0; z-index: var(--z-menu); background: #141211; color: #f2eee6; padding: calc(96px + var(--st)) var(--space-6) var(--space-8); display: flex; flex-direction: column; gap: 2px; counter-reset: nw-menu; animation: nw-curtain .6s var(--ease-out); }
-@keyframes nw-curtain { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0 0 0 0); } }
+.nw-menu { position: fixed; inset: 0; z-index: var(--z-menu); background: #141211; color: #f2eee6; padding: calc(96px + var(--st)) var(--space-6) var(--space-8); display: flex; flex-direction: column; gap: 2px; counter-reset: nw-menu; }
 .nw-menu { overflow-y: auto; overscroll-behavior: contain; }
 .nw-menu a { display: flex; align-items: baseline; gap: 14px; font: 600 clamp(40px, 12vw, 80px)/1.18 var(--f-zh); letter-spacing: -.01em; counter-increment: nw-menu; }
 .nw-menu a::before { content: counter(nw-menu, decimal-leading-zero); font: 500 13px var(--f-ss); letter-spacing: .1em; color: var(--or); }
@@ -298,6 +295,16 @@ mark { background: var(--or); color: #140f0c; }
 @media (prefers-reduced-motion: no-preference) {
   @keyframes nw-enter { from { opacity: 0; transform: translateY(14px); } }
   @keyframes nw-rule { from { transform: scaleX(0); } }
+  /* 弹层的入场：面板落下、菜单拉开、浮层淡入。这些动效会把表面**淡入**，
+     所以读者要求减少动态时它们必须整个不出现——半途的颜色是混出来的，
+     既不是设计稿上的颜色，也不是无障碍检查该测的颜色。 */
+  @keyframes nw-drop { from { opacity: 0; transform: translateY(-8px) scale(.98); } }
+  @keyframes nw-curtain { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0 0 0 0); } }
+  .nw-np { animation: nw-drop .45s var(--ease-out); }
+  .nw-menu { animation: nw-curtain .6s var(--ease-out); }
+  .nw-desk-help > p, .nw-desk-help > .nw-desk-menu { animation: nw-drop .35s var(--ease-out); }
+  .nw-reader-find form, .nw-reading-options { animation: nw-drop .4s var(--ease-out); }
+  .nw-desk .nw-writing-save-state::before { animation: nw-pulse 1.6s ease-in-out infinite; }
   .nw-rh, .nw-reader-tools, .nw-head > :not(.nw-desk, .nw-acct), .nw-desk-bar, .nw-acct-head { animation: nw-enter .8s var(--ease-out) both; }
   .nw-reader-tools { animation-delay: .1s; }
   .nw-by, .nw-desk-bar, .nw-acct-head { position: relative; }
@@ -780,9 +787,9 @@ header[data-tool] .nw-pill { position: absolute; }
 .nw-desk-import::after { bottom: 6px; }
 .nw-desk-link:disabled { opacity: .45; cursor: not-allowed; }
 .nw-desk-help { position: relative; }
-.nw-desk-help > p { position: absolute; z-index: var(--z-pop); right: 0; top: calc(100% + 6px); width: min(340px, 80vw); margin: 0; padding: var(--space-4) 18px; background: var(--ink); color: var(--paper); font: 400 13px/1.7 var(--f-body); box-shadow: 0 24px 48px -24px rgba(0, 0, 0, .5); animation: nw-drop .35s var(--ease-out); }
+.nw-desk-help > p { position: absolute; z-index: var(--z-pop); right: 0; top: calc(100% + 6px); width: min(340px, 80vw); margin: 0; padding: var(--space-4) 18px; background: var(--ink); color: var(--paper); font: 400 13px/1.7 var(--f-body); box-shadow: 0 24px 48px -24px rgba(0, 0, 0, .5); }
 /* 写作工具: the same dark card as 存储说明, holding links instead of prose. */
-.nw-desk-help > .nw-desk-menu { position: absolute; z-index: var(--z-pop); right: 0; top: calc(100% + 6px); width: min(360px, 86vw); padding: var(--space-3) 0 var(--space-2); background: var(--ink); color: var(--paper); box-shadow: 0 24px 48px -24px rgba(0, 0, 0, .5); animation: nw-drop .35s var(--ease-out); }
+.nw-desk-help > .nw-desk-menu { position: absolute; z-index: var(--z-pop); right: 0; top: calc(100% + 6px); width: min(360px, 86vw); padding: var(--space-3) 0 var(--space-2); background: var(--ink); color: var(--paper); box-shadow: 0 24px 48px -24px rgba(0, 0, 0, .5); }
 .nw-desk-menu-note { margin: 0 18px 6px; font: 600 11px/1.5 var(--f-ss); letter-spacing: .06em; color: color-mix(in srgb, var(--paper) 62%, transparent); }
 .nw-desk-menu ul { margin: 0; padding: 0; list-style: none; }
 .nw-desk-menu a { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 48px; padding: 6px 18px; color: var(--paper); transition: background-color .2s, color .2s; }
@@ -821,7 +828,7 @@ header[data-tool] .nw-pill { position: absolute; }
 .nw-desk .nw-article-title input::placeholder { color: var(--t2); opacity: .45; }
 .nw-desk .nw-article-title input:focus-visible { outline: none; border-bottom-color: var(--or); }
 .nw-desk .nw-writing-save-state { display: inline-flex; align-items: center; gap: var(--space-2); margin: var(--space-3) 0 0; font: 500 12px var(--f-ss); color: var(--accent-text); }
-.nw-desk .nw-writing-save-state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: nw-pulse 1.6s ease-in-out infinite; }
+.nw-desk .nw-writing-save-state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .nw-lexical-toolbar { position: sticky; top: 0; z-index: var(--z-bar); display: flex; flex-wrap: wrap; align-items: center; gap: 0; margin-top: var(--space-4); padding: 2px var(--space-1); border: 1px solid var(--ink); background: var(--paper); overflow: visible; }
 .nw-lexical-toolbar button { flex: 0 0 auto; display: inline-grid; place-items: center; min-height: 44px; min-width: 44px; padding: 0 6px; border: 0; background: transparent; font: 600 14px/1 var(--f-ss); color: var(--ink); transition: background-color .2s, color .2s; }
 .nw-lexical-toolbar button:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
@@ -1320,7 +1327,7 @@ header[data-tool] .nw-pill { position: absolute; }
 /* 本机清单与正文定位；所有颜色复用阅读器的纸/墨/强调色。 */
 .nw-reading-entry, .nw-reader-find { min-width: 0; margin: 0; padding: 0; }
 .nw-reading-entry { flex: 0 1 auto; }
-.nw-reader-find form, .nw-reading-options { flex-basis: 100%; padding: 18px; border: 1px solid var(--line); background: var(--field); animation: nw-drop .4s var(--ease-out); }
+.nw-reader-find form, .nw-reading-options { flex-basis: 100%; padding: 18px; border: 1px solid var(--line); background: var(--field); }
 .nw-reading-actions, .nw-reading-options, .nw-shelf-filters, .nw-shelf-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .nw-reading-actions button, .nw-reading-options button, .nw-shelf-bulk button, .nw-reading-list button, .nw-reader-find button { min-height: 44px; }
 .nw-reading-options { margin-top: var(--space-2); }
