@@ -15,6 +15,7 @@ import {
 } from "../apps/api/src/persistence/sqlite.ts";
 import { createIsolatedPostgresTestSchema } from "../apps/api/src/persistence/test-support/isolated-postgres-schema.ts";
 import { runNotificationDeliverySmoke } from "./notification-delivery-smoke.ts";
+import { nodeBinary } from "./lib/node-binary.ts";
 
 // Hold the whole tuple so the kernel cannot reissue one role's port to another.
 // The later handoff to the real processes can still race an unrelated listener.
@@ -148,7 +149,11 @@ for (const provider of ["sqlite", "postgres"] as const) {
         workerUrl = `http://127.0.0.1:${workerPort}`,
         webUrl = `http://127.0.0.1:${webPort}`;
       const child = spawn(
-        process.execPath,
+        // The dev chain is a Node tool: it supervises the roles with Node's
+        // `--watch`, and it checks the Node version before it starts. This
+        // test asserts that chain's behaviour, so it runs that chain under
+        // Node even when the test itself is hosted by another runtime.
+        nodeBinary(),
         [fileURLToPath(new URL("./dev.ts", import.meta.url))],
         {
           env: {
@@ -275,7 +280,11 @@ for (const fault of ["api", "worker", "web", "worker-stalled"] as const) {
       db.close();
       const [apiPort, workerPort, webPort] = await freeServicePorts();
       const child = spawn(
-        process.execPath,
+        // The dev chain is a Node tool: it supervises the roles with Node's
+        // `--watch`, and it checks the Node version before it starts. This
+        // test asserts that chain's behaviour, so it runs that chain under
+        // Node even when the test itself is hosted by another runtime.
+        nodeBinary(),
         [fileURLToPath(new URL("./dev.ts", import.meta.url))],
         {
           env: {

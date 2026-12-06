@@ -6,6 +6,7 @@ export const TEST_GROUPS = [
   "api-unit",
   "api-integration",
   "web",
+  "web-http",
 ] as const;
 export type TestGroup = (typeof TEST_GROUPS)[number];
 const excluded = new Set([
@@ -57,6 +58,7 @@ export function discoverTests(group: TestGroup, root: string): string[] {
     ])
       walk(root, directory, files);
   else if (group === "web") walk(root, "apps/web-rr/test", files);
+  else if (group === "web-http") walk(root, "packages/web-http/test", files);
   else {
     walk(root, "apps/api/src", files);
     const selected = files.filter((file) =>

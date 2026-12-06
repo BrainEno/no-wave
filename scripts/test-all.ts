@@ -16,6 +16,11 @@ import {
   TEST_GROUPS,
   type TestGroup,
 } from "./lib/test-discovery.ts";
+import {
+  isLauncherPath,
+  parseRunArguments,
+  runCommand,
+} from "./lib/run-launcher.ts";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 export type CommandResult = { code: number; stdout: string; stderr: string };
@@ -56,9 +61,13 @@ export function testArguments(script: string): string[] {
   const tokens = inventory.split(/\s+/);
   if (tokens.shift() !== "node")
     throw new Error("Test script must start with node.");
-  const args = tokens.filter(
-    (token) => !token.startsWith("--env-file-if-exists="),
-  );
+  // A script that goes through the launcher keeps its env files in the
+  // launcher's own options; the destructive suite drops them, so a developer's
+  // `.env.local` still cannot point this suite at a real database. The
+  // runtime's own flags are kept: the suite runs them with the same runtime.
+  const args = isLauncherPath(tokens[0] ?? "")
+    ? runCommand(parseRunArguments(tokens.slice(1)), [])
+    : tokens.filter((token) => !token.startsWith("--env-file-if-exists="));
   const discovery =
     args.length === 2 &&
     ["scripts/test.ts", "../../scripts/test.ts"].includes(args[0]!);

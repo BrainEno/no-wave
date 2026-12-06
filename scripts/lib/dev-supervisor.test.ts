@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { createDevSupervisor, type DevRole } from "./dev-supervisor.ts";
+import { nodeBinary } from "./node-binary.ts";
 
 const env = { PATH: process.env.PATH, NODE_NO_WARNINGS: "1" };
 const alive =
@@ -66,7 +67,10 @@ test("Node watch mode cannot hide a crashed application behind a live watcher", 
     entry,
     "setTimeout(() => { throw new Error('fixture failure'); }, 80);\n",
   );
-  const f = fixture();
+  // Node's watcher, explicitly: `--watch` and `--watch-preserve-output` are
+  // Node's flags and the assertions are about Node's watcher, so this test
+  // asks for Node rather than for whatever runtime is hosting it.
+  const f = fixture({ processExecutable: nodeBinary() });
   const peer = f.launch("worker");
   const watched = f.supervisor.launch({
     role: "api",
@@ -101,7 +105,8 @@ test(
       entry,
       "process.on('SIGTERM',()=>{});console.log('started '+process.pid);setInterval(()=>{},1000);\n",
     );
-    const f = fixture();
+    // Node's watcher again, for the same reason as the test above.
+    const f = fixture({ processExecutable: nodeBinary() });
     const item = f.supervisor.launch({
       role: "worker",
       label: "Stuck worker",

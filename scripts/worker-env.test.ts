@@ -13,6 +13,7 @@ import {
   createSqliteClient,
   runSqliteMigrations,
 } from "../apps/api/src/persistence/sqlite.ts";
+import { isLauncherPath, parseRunArguments } from "./lib/run-launcher.ts";
 
 const execute = promisify(execFile);
 test(
@@ -46,12 +47,25 @@ test(
         "utf8",
       ),
     ) as { scripts: Record<string, string> };
+    // The documented command goes through the workspace launcher, so the test
+    // reads it with the launcher's own grammar: the launcher path becomes the
+    // repository's real script, the env files stay relative to this
+    // temporary working directory, and the script it runs becomes absolute.
     const args = (name: string) => {
-      const [executable, ...tokens] = manifest.scripts[name]!.split(" ");
+      const [executable, launcher, ...tokens] =
+        manifest.scripts[name]!.split(" ");
       assert.equal(executable, "node");
-      const entry = tokens.pop()!;
+      assert.ok(
+        isLauncherPath(launcher!),
+        `${name} must go through the launcher`,
+      );
+      const plan = parseRunArguments(tokens);
+      assert.equal(plan.runtimeFlags.length, 0);
+      const entry = plan.command[plan.command.length - 1]!;
+      assert.equal(plan.command.length, 1);
       return [
-        ...tokens,
+        fileURLToPath(new URL("../scripts/run.ts", import.meta.url)),
+        ...plan.envFiles.flatMap((file) => ["--nw-env-file", file]),
         fileURLToPath(new URL(`../apps/api/${entry}`, import.meta.url)),
       ];
     };

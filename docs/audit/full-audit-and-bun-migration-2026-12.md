@@ -8,6 +8,45 @@ Status: active
 
 > **后续（同一分支，2026-12-04）。** 本报告提出的三个 P1 已在同一分支内实施：`§D.2.1` 的无 body 判定、`§A` 的 `DELETE` 契约漂移，以及 ADR 0026 的审核链（默认关闭、无 UI；ADR 0026 仍标为 `Partial`，`§9` 的 owner / 法律 / 隐私 / 运维门禁仍然开放）。正文保持审计当时的只读观察，不随后续实施改写；实施细节见同一 PR 的各个 commit 与 `docs/operations/moderation-review.md`。
 
+> **Bun 迁移的后续（同一分支，2026-12-04）。** 用户随后指示开始迁移到 Bun，于是按 [ADR 0060](../architecture/decisions/0060-runtime-neutral-launcher-and-staged-bun-migration.md) 分阶段实施。实施过程中**实测推翻了本报告的两条结论**，正文因此保持原样，修正记录在此：
+>
+> 1. **`§F.5`「Bun 安装依赖：可行，但 `patchedDependencies` 语义缺失」与 `§F.4` 的对应行不成立。** Bun 1.4.5 在仓库带着 `pnpm-lock.yaml` 时会迁移该锁文件，三个 pnpm patch（`playwright`、`prettier`、`vite`）**全部被应用**，补丁后的 `prettier` 可运行、`vite` 可构建。真正的限制是另一件事：Bun **不能独立解析**这个仓库的依赖——没有 `pnpm-lock.yaml` 时，pnpm 的 `overrides: picomatch: workspace:@no-wave/glob-match@*` 会让 `bun install` 失败。因此结论改为：**pnpm 保留锁文件发布权**，Bun 消费它。
+> 2. **`§F.2.1`/`§F.2.3`「Bun 跑测试不可行」不成立。** 报告当时用的是 `bun --test`（错误的形式），正确的形式是 `bun test`。在 Bun 1.4.5 上，`packages/web-http` 的 **564/564** 与 Node 完全一致，`apps/api` 的 `api-unit` 组为 **899/899**。Bun 与 Node 的**默认值**不同（进程隔离模型、5 秒默认超时），试点用 `--isolate` 与提高超时来对齐，**没有削弱任何断言**。
+>
+> 另有一条实测发现值得记下：**Node 会校验命令行中任何位置的 `--env-file`**（包括脚本路径之后），因此启动器自身的选项不能叫 `--env-file`，否则缺失文件会在启动器有机会跳过它之前就让 Node 以退出码 9 结束。启动器因此使用 `--nw-env-file`。
+>
+> 3. **`§F.6`「API 需要在 Bun 下重做一遍」的估计过于悲观。** ADR 0060 的 T4 阶段实测：
+>    `pnpm runtime:parity` 起两个**真的** API 进程（Node 与 Bun），打同一串 12 条请求
+>    （成功路径 + 401 + 404 + 405 + 被拒的 body），比对状态码、响应体、关键响应头与
+>    结构化日志的事件名与次数——**两个运行时逐条一致，零差异**。SQLite 与 PostgreSQL
+>    两条路径都是零差异。API 的 TypeScript 源码**一行都没有为 Bun 改过**。
+>
+> 一条方法论上的记录，与 Bun 无关但同样重要：写这个比对工具时，第一版把**所有**
+> 数字都换成了占位符，于是「`{"value":1}` 对 `{"value":2}`」这种货真价实的行为差异
+> 被抹掉了；而第一版的负向对照（人为制造一个差异）因为改的是**两个进程共用的同一份
+> 源码**，所以两边一起变、工具报「零差异」——一个只会说「没差异」的检查，在它自己
+> 坏了的时候也是绿的。两个错误都被抓到了，代价是各自的反向对照各做一遍。
+>
+> 4. **`§F.7`「Bun 下跑测试要改很多代码」的估计过高。** 扩展到**整个 root 组**
+>    （425 个文件、3785 个用例）后实测：**3309 通过、0 失败**。第一次跑是 10 个
+>    失败，逐个查清之后分成两类：
+>    - **9 个**是用 `process.execPath` 起子进程、而 `process.execPath` 在 Bun 下是
+>      Bun。那些测试断言的是 **Node 自己的行为**（`node --test` 的发现规则、
+>      `node --watch` 的崩溃处理、`preflight` 的版本要求、`pnpm dev` 的三角色链）。
+>      它们现在通过 `scripts/lib/node-binary.ts` 显式地要 Node，找不到 Node 时
+>      大声失败而不是静默跳过。
+>    - **1 个**是 Bun 自己的缺陷：**Bun 1.4.5 的 `String.raw` 会把非 ASCII 字符
+>      转义成字面的 `\uXXXX` 文本**（普通模板不受影响）。上游
+>      [oven-sh/bun#8745](https://github.com/oven-sh/bun/issues/8745) 已关闭，但修复
+>      只进了 `1.4.6-canary`，**还没进稳定版**（1.4.5 是当前最新稳定版）。本仓库的
+>      生产代码暴露面为**零**，只有一处测试夹具受影响，已改成把反斜杠直接写出来，
+>      字符串与 Node 下逐字节相同，断言没动。
+>
+>    **没有一条断言被削弱。** 两个运行时的跳过用例数在**两个运行时都在 `PATH`
+>    上**时**逐条一致**（都是 476 个）；只有在 Node 下跑、Bun 没装时才会差 3 个——
+>    差的那 3 个是启动器的双运行时集成测试（Node 的运行跳过 Bun 那一半，
+>    Bun 的运行有 Node 可用，于是两半都跑）。已逐条比对清楚，没有别的差异。
+
 ---
 
 ## A. Executive Summary
@@ -678,6 +717,133 @@ api.github.com/rate_limit：
 7. **目录查询的索引与执行计划、连接池上限**——未做 `EXPLAIN`。
 8. **`bun install` 下 3 个 patch 是否生效**——只观察到「无 `bun.lock` 生成」，未逐字节比对 patch 后文件。
 9. **Bun 的 15 处 `worker_threads` 用法全量验证**——只验证了最小往返。
+
+### J.7 Bun 门禁在 CI 上的失败：根因与修复
+
+`bun-pilot` 作业第一次跑完整套件时失败了，**头三类失败里有两类其实是同一个根因**，
+而且都不是 Bun 的缺陷。修复前逐条查清如下。
+
+修复之后本地重跑两个门禁，**数字完全一致**：
+
+| 门禁 | 命令 | 用例 | 通过 | 跳过 | 失败 | 耗时 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Bun | `bun scripts/test-bun.ts root` | 3786 | 3310 | 476 | **0** | 297.14s |
+| Node | `node scripts/test.ts root` | 3786 | 3310 | 476 | **0** | 451.20s |
+
+（两次都在 Node 与 Bun 都在 `PATH` 上的环境里跑，所以启动器集成测试的两个运行时
+各跑一半，两边的跳过数因此一致。）
+
+#### (1) 字体资产缺失 —— `font-assets.test.ts:623`
+
+**报错**：`Missing or unowned font assets in the generated directory.`
+
+**根因**：`.woff2` 是 **gitignored 的构建产物**（`.gitignore:42`），仓库只提交 receipts
+（`fonts/manifest.json`、`fonts.css`、OFL 许可证）。clean checkout 里**一个字体面都没有**。
+Node 门禁的 `pnpm test` 本身就是 `pnpm fonts:prepare && node scripts/test.ts root`，
+会先生成；而 `bun-pilot` 作业**没有这一步**，于是校验器读到一个从未构建过的目录。
+
+**修复**：`bun-pilot` 作业在 `pnpm install` 之后补 `pnpm fonts:prepare`，与 Node 门禁一致。
+
+#### (2) dev chain 40 秒没有 `Ready.` —— `dev-notifications.test.ts:197/329`
+
+**报错**：`the real default dev orchestrator must finish startup; diagnostics:`（诊断为空）。
+
+**根因**：**和 (1) 是同一个缺失的字体 bundle。** `apps/web-rr/package.json` 的 `dev`
+脚本是 `node ../../scripts/fonts/generate.ts --prepare && react-router dev`，所以
+**Web 角色启动时会自己生成整套字体**（2887 个面：下载上游字体 + 逐面子集化）。
+冷缓存下这一步要好几分钟，而测试的启动预算是 40 秒——dev chain 于是把整个预算都花在
+生成字体上，永远打印不出 `Ready.`。
+
+**证据**：
+
+- CI 里**唯一**跑 Bun 测试的作业就是缺这一步的作业；而跑 `pnpm test:all` 的
+  `full-local-suite` 作业**通过**了（它经由 `pnpm test` 先准备了字体）。
+- 把 2887 个 `.woff2` 移走、但**保留本机字体缓存**时，本机 dev chain 仍在
+  **14.8s** 内就绪（缓存命中 → 快速还原）。CI 上缓存是冷的，走的是完整下载 + 子集化。
+- 诊断输出**没有任何 `error` / `failed` / `exited` 行**——说明角色没有崩溃，只是没就绪。
+
+**修复**：同一个 `pnpm fonts:prepare`。字体提前备好之后，Web 角色启动时的
+`--prepare` 变成一次离线校验，不再重新生成。
+
+#### (3) SQLite migration 清单顺序 —— `sqlite-schema.test.ts:20`
+
+**报错**：`Expected values to be strictly deep-equal`（同一个清单，两边顺序不同）。
+
+**根因**：`readdir` 的返回顺序。**Node 24 返回排序后的结果；Bun 1.4.5 返回创建顺序。**
+探针（40 个文件 `f00.txt … f39.txt`）：Node 返回 `f00, f01, …`；Bun 返回创建顺序，
+首项是 `f23.txt`。测试用 `deepEqual` 比较磁盘清单与预期的顺序清单，于是只在 Bun 下失败。
+
+**修复**：`apps/api/src/persistence/sqlite-schema.test.ts` 对磁盘清单显式 `.sort()`。
+生产侧的 migration runner（`apps/api/src/persistence/sqlite.ts`）**本来就是排序的**，
+所以这次只影响测试断言，没有影响行为。
+
+**方法论**：这一条是**平台差异，不是 Bun 的缺陷**——凡是拿磁盘清单做 `deepEqual`
+的测试，在两个运行时下都必须显式排序，否则断言的是运行时的目录实现细节。
+
+#### (4) PostgreSQL 集成组需要先构建 Web 产物 —— `refresh-shared-web.test.ts`
+
+前三条修好之后，Bun 门禁**第一次跑到** PostgreSQL 集成组（上一轮 CI 在它之前就
+失败了），于是暴露出第四个问题。
+
+**报错**：生产 Web 进程在回答 `/healthz` 之前就退出了
+（`Production test process exited ...`）。
+
+**根因**：**不是 Bun，是这个作业从来没构建过 Web 产物。** `refresh-shared-web`
+用的是**生产** Web 服务器（`apps/web-rr/server.ts`），它服务的是编译后的 bundle
+（`build/server/index.js`）。Node 门禁的 `postgres-integration` 作业因此有一行
+`pnpm --filter @no-wave/web-rr build`，而 `bun-pilot` 作业里没有——于是
+`bun server.ts` 直接以 `Cannot find module '.../build/server/index.js'` 退出。
+
+**修复**：`bun-pilot` 也在跑集成组之前构建 Web 产物，与 Node 门禁一致。
+
+**一个附带发现**：诊断分类表里只有 Node 的错误码，而 Bun 的同义报错措辞不同
+（`Cannot find module` vs `ERR_MODULE_NOT_FOUND`），所以真出问题时这一类会显示成
+`unclassified`——**分类器自己把 Bun 的失败说成了「没分类」**。现在两种措辞都归到
+同一个类别，并有断言守着。
+
+#### (5) 队列的队头由随机 UUID 决定 —— `notion-durable-jobs.integration.test.ts:103`
+
+前四类修好之后，Bun 门禁**第一次跑完**整个 root 组，于是暴露出第五个问题——
+这次是**测试自己**的缺陷，而且它解释了为什么同一个提交在 Node 下几乎不复现。
+
+**报错**：`'queued' !== 'failed'`。
+
+**根因**：这个用例连续排了两个任务
+
+```ts
+const bad = await f.enqueue();
+const good = await f.enqueue();
+```
+
+然后**假定**队头一定是被排在前面的 `bad`。而队列（SQLite 与 PostgreSQL 两个
+适配器一样）取下一个任务时按 `(created_at, id)` 排序，`created_at` 又是**毫秒
+时钟**：两个任务落在同一毫秒时，队头就由**随机 UUID** 决定——一半概率先领到
+`good`，于是 `bad` 仍是 `queued`，断言就炸。
+
+Node 慢一点，两个入队常常跨过毫秒边界，所以同样的代码在 Node 下几乎碰不到；
+Bun 更快，同毫秒入队是常事，于是 Bun 门禁稳定复现。
+
+**证据**：把两个任务的 `created_at` 强制成同一毫秒后，**旧代码**在 Bun 下 12 次
+里失败 9 次，SQLite 与 PostgreSQL 两个 provider 一起挂；这正是 CI 报错的那一行。
+
+**修复**：用例自己点名队头——把畸形任务的时间戳提前一秒
+
+```sql
+UPDATE notion_import_jobs SET created_at = created_at - 1000 WHERE id = ?
+```
+
+`created_at` 在 SQLite 是 `INTEGER`、在 PostgreSQL 是 `bigint`，两个 provider 通用。
+断言与超时一个字没改。
+
+**方法论**：**队列的排序键有并列（tie）时，"先入队"不等于"先出队"。** 任何断言
+"我排的第一个任务会被先领走"的测试，都必须**显式地说出**谁在队头，否则它断言的
+是运行时的时间粒度，而不是被测系统的行为。
+
+#### (6) 一个必须记住的坑：`NODE_OPTIONS=--use-system-ca` 在 Bun 下无效
+
+字体下载需要 `--use-system-ca`（见 §F.2.5、§BUN-04）。**Bun 会静默忽略这个旗标**，
+所以准备字体必须用 **Node**。`pnpm fonts:prepare` 跑的正是 `node scripts/fonts/generate.ts`。
+本沙箱的 CA 不完整，命令行上写 `node --use-system-ca …`（而不是环境变量）才生效。
 
 ---
 
