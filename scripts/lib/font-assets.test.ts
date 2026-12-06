@@ -369,11 +369,20 @@ test("the dev supervisor awaits a cancellable bounded font preflight before any 
     .replace(/\s+/g, " ")
     .replace(/([([{]) /g, "$1")
     .replace(/,? ([)\]}])/g, "$1");
+  // The preparation runs under Node **explicitly**, not under whatever
+  // runtime the chain selected: Bun accepts `--use-system-ca` and ignores it,
+  // so a cold font cache would fail to trust the upstream hosts. Asking for
+  // Node by name is the property the guard protects.
   const preparation = dev.indexOf(
-    'await executeFile(process.execPath, [resolve(repositoryRoot, "scripts/fonts/generate.ts"), "--prepare"]',
+    'await executeFile(nodeBinary(), [resolve(repositoryRoot, "scripts/fonts/generate.ts"), "--prepare"]',
   );
   assert.ok(
     preparation >= 0 && preparation < dev.indexOf("supervisor.launch("),
+  );
+  assert.match(
+    dev,
+    /nodeBinary\(\), \[resolve\(repositoryRoot, "scripts\/fonts\/generate\.ts"\), "--prepare"\]/,
+    "the font preflight names Node instead of inheriting the selected runtime",
   );
   assert.match(
     dev,

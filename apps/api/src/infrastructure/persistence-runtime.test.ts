@@ -133,7 +133,14 @@ test("provider factory results must include a close function", async () => {
 });
 
 test("SQLite startup notice identifies experimental Node 24 minors and the release-candidate floor", () => {
-  const oldNode24 = describePersistenceRuntime({ provider: "sqlite", nodeVersion: "v24.11.0" });
+  // The runtime is stated, because the stability levels below describe
+  // **Node's** Release Candidate API: under Bun the same call reports the
+  // runtime's own compatibility layer instead.
+  const oldNode24 = describePersistenceRuntime({
+    provider: "sqlite",
+    nodeVersion: "v24.11.0",
+    runtime: "node",
+  });
   assert.equal(oldNode24.event, "api.runtime_compatibility");
   assert.equal(oldNode24.level, "warn");
   assert.equal(oldNode24.sqliteApiStability, "experimental");
@@ -141,13 +148,36 @@ test("SQLite startup notice identifies experimental Node 24 minors and the relea
   assert.match(oldNode24.message, /experimental/i);
   assert.match(oldNode24.message, /24\.15\.0/);
 
-  const releaseCandidate = describePersistenceRuntime({ provider: "sqlite", nodeVersion: "v24.15.0" });
+  const releaseCandidate = describePersistenceRuntime({
+    provider: "sqlite",
+    nodeVersion: "v24.15.0",
+    runtime: "node",
+  });
   assert.equal(releaseCandidate.sqliteApiStability, "release-candidate");
   assert.match(releaseCandidate.message, /not a stable API/i);
   assert.equal(
-    describePersistenceRuntime({ provider: "sqlite", nodeVersion: "v24.22.1" }).sqliteApiStability,
+    describePersistenceRuntime({
+      provider: "sqlite",
+      nodeVersion: "v24.22.1",
+      runtime: "node",
+    }).sqliteApiStability,
     "release-candidate",
   );
+});
+
+test("a process under Bun does not claim a Node.js stability level", () => {
+  // Bun implements `node:sqlite` in its own compatibility layer, so Node's
+  // Release Candidate status describes a runtime that is not serving.
+  const notice = describePersistenceRuntime({
+    provider: "sqlite",
+    runtime: "bun",
+    nodeVersion: "v26.3.0",
+  });
+  assert.equal(notice.level, "info");
+  assert.equal(notice.sqliteApiStability, "runtime-provided");
+  assert.equal("nodeVersion" in notice, false);
+  assert.match(notice.message, /compatibility layer/);
+  assert.doesNotMatch(notice.message, /experimental/i);
 });
 
 test("PostgreSQL startup notice recommends the production deployment profile without SQLite warnings", () => {

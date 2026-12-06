@@ -163,8 +163,16 @@ test("API image and CI require an unprivileged user and working readiness probe"
   assert.match(dockerfile, /chown node:node \/var\/lib\/no-wave/);
   assert.match(dockerfile, /^USER node$/m);
   assert.match(dockerfile, /^HEALTHCHECK\b/m);
-  assert.match(dockerfile, /127\.0\.0\.1:.*\/ready/);
-  assert.match(dockerfile, /AbortSignal\.timeout/);
+  assert.match(dockerfile, /apps\/api\/healthcheck\.mjs/);
+  // The probe itself is a file both runtimes execute, so its rules are
+  // checked here rather than read out of the Dockerfile.
+  const probe = await readFile(
+    new URL("../apps/api/healthcheck.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.match(probe, /127\.0\.0\.1:/);
+  assert.match(probe, /\/ready/);
+  assert.match(probe, /AbortSignal\.timeout/);
   assert.match(
     workflow,
     /docker image inspect --format '\{\{\.Config.User\}\}' no-wave-api:ci/,
@@ -200,6 +208,40 @@ test("the required image smoke runs a separate worker from the API image against
   assert.match(workflow, /docker stop worker/);
   assert.match(workflow, /docker start worker/);
   assert.match(workflow, /docker rm -f api worker web/);
+});
+
+test("the API image can serve under either runtime, and CI proves the Bun half", async () => {
+  const dockerfile = await readFile(
+    new URL("../apps/api/Dockerfile", import.meta.url),
+    "utf8",
+  );
+  const workflow = await readFile(
+    new URL("../.github/workflows/ci.yml", import.meta.url),
+    "utf8",
+  );
+  // The image carries both runtimes and the deployment chooses one.
+  assert.match(dockerfile, /^ENV RUNTIME=node$/m);
+  assert.match(dockerfile, /bun-linux-x64-musl\.zip/);
+  assert.match(dockerfile, /bun-linux-aarch64-musl\.zip/);
+  // The download is pinned by the checksum of the official release artifact.
+  assert.match(dockerfile, /sha256sum -c -/);
+  assert.match(
+    dockerfile,
+    /9b6bdba1fa0914b6adfe48e4438212e2c106d9199b77ba642a9b8a3968a49a59/,
+  );
+  assert.match(
+    dockerfile,
+    /d655765d3a0c0fdf707e27c7aa1a4f2c84f1bbc1f759db7e6e3d3c5be414396c/,
+  );
+  // The same image is started under Bun in CI, and the run is checked rather
+  // than assumed: the API has to say it runs under Bun, has to answer
+  // /ready, and the image's own health check has to pass.
+  assert.match(workflow, /--name api-bun/);
+  assert.match(workflow, /-e RUNTIME=bun/);
+  assert.match(workflow, /no-wave-api:ci/);
+  assert.match(workflow, /"runtime":"bun"/);
+  assert.match(workflow, /127\.0\.0\.1:4002\/ready/);
+  assert.match(workflow, /\{\{\.State\.Health\.Status\}\}'? api-bun/);
 });
 
 test("the Web runtime image declares a bounded dependency-free healthcheck", async () => {

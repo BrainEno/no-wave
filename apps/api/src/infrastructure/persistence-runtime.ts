@@ -6,6 +6,7 @@ import {
   type PersistenceAdapterMethods,
 } from "../application/persistence-ports.ts";
 import { resolveDatabaseProvider, resolvePostgresMigrationUrl, resolveSqliteDatabasePath } from "./database-config.ts";
+import { describeRuntimeIdentity, type ApiRuntime } from "./runtime-identity.ts";
 
 const builtInProviders = Object.freeze({
   sqlite: async ({ env }: { env: NodeJS.ProcessEnv }) => {
@@ -75,20 +76,40 @@ const builtInProviders = Object.freeze({
 export function describePersistenceRuntime({
   provider,
   nodeVersion = process.version,
+  runtime = describeRuntimeIdentity().runtime,
 }: {
   provider: string;
   nodeVersion?: string;
+  runtime?: ApiRuntime;
 }) {
   if (provider !== "sqlite") {
     return Object.freeze({
       event: "api.runtime_compatibility",
       level: "info",
       provider,
+      runtime,
       nodeVersion,
       deploymentProfile: provider === "postgres" ? "production-recommended" : "provider-specific",
       message: provider === "postgres"
         ? "PostgreSQL is the recommended provider for production/server deployments; SQLite remains intended for local or single-host use."
         : "Review the configured persistence provider's operational and compatibility requirements before production use.",
+    });
+  }
+
+  // Bun implements `node:sqlite` in its own Node compatibility layer, so the
+  // stability of *Node's* Release Candidate API says nothing about this
+  // process. Reporting a Node version and an "experimental" warning here would
+  // describe a runtime that is not the one serving the request.
+  if (runtime === "bun") {
+    return Object.freeze({
+      event: "api.runtime_compatibility",
+      level: "info",
+      provider,
+      runtime,
+      sqliteApiStability: "runtime-provided",
+      deploymentProfile: "local-single-host",
+      message:
+        "node:sqlite is provided by this runtime's own Node compatibility layer, so the Node.js Release Candidate status of that API does not apply to this process. Prefer PostgreSQL for production/server deployments.",
     });
   }
 

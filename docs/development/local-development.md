@@ -180,6 +180,8 @@ or deleting `apps/api/data/` (SQLite) is the documented reset.
 | `pnpm db:migrate` | Apply migrations for `DATABASE_PROVIDER` (explicit step, no auto-migrate). |
 | `pnpm dev` | API + independent worker (`node --watch`) + Web dev server, readiness-gated and supervised. |
 | `pnpm dev --api-only` / `--web-only` | API + worker only / Web only (external API/worker). |
+| `pnpm dev --runtime node` / `--runtime bun` | Run the API and the worker under that runtime (see §3.2). |
+| `pnpm runtime:doctor` | Report the installed runtimes, their differences and how to switch. |
 | `pnpm dev --check` | Run the connectivity probe once all selected roles are ready. |
 | `pnpm dev --check --exit` | Probe, then stop all supervised processes and exit with the probe result (CI, scripts). |
 | `pnpm check:local` | Probe an already running chain. |
@@ -213,6 +215,54 @@ Two rules govern the pilot:
 
 Bun is not yet the package manager: `bun install` can consume the pnpm lockfile (and applies the three repository patches), but it cannot resolve this repository's dependencies on its own, so pnpm keeps publishing the lockfile and CI still installs with pnpm.
 
+### 3.2 Choosing the runtime
+
+The runtime is **configuration**, not a property of the command line that
+happens to start a service. The launcher (`scripts/run.ts`) accepts
+`--nw-runtime node|bun`, the environment variable `NW_RUNTIME` names the
+same choice for a whole process tree, and `NW_NODE_BINARY` / `NW_BUN_BINARY`
+point at a specific binary when the runtimes are not on `PATH`.
+
+| Command | Effect |
+| --- | --- |
+| `pnpm dev --runtime bun` | The API and the notification worker run under Bun. |
+| `NW_RUNTIME=bun pnpm dev` | The same, for the whole process tree. |
+| `node scripts/run.ts --nw-runtime bun apps/api/src/server.ts` | Start one script under the other runtime. |
+| `bun scripts/run.ts --nw-runtime node apps/api/src/server.ts` | The other direction. |
+| `pnpm runtime:doctor` | What is installed, where it came from, and what differs. |
+| `pnpm runtime:doctor --runtime bun` | The same, with the requested runtime checked (exit code 1 when it is missing). |
+
+Resolution order for an explicit request: the explicit binary path, then the
+current process when it already *is* that runtime, then `PATH`. A runtime
+that cannot be found is an **error**, never a silent fallback to the other
+one — a deployment that asked for Bun and quietly got Node would be lying
+about what it runs.
+
+The switch does **not** claim that the two runtimes are identical. They are
+not, and the differences are listed in `scripts/lib/runtime-capabilities.ts`
+with the remedy for each:
+
+| Capability | Node.js | Bun | What this repository does |
+| --- | --- | --- | --- |
+| `--env-file` | refuses a missing file | tolerates it | The launcher decides which files exist and hands only those to the runtime. |
+| `--env-file-if-exists` | honoured | **silently ignored** | No script uses that spelling; the launcher's own option is `--nw-env-file`. |
+| `--watch-preserve-output` | supported | does not exist | The watch flags are chosen per runtime. |
+| `--use-system-ca` | supported | **silently ignored** | Font preparation always runs under Node. |
+| `node:sqlite` | available | available | The same adapter code runs on both. |
+| `String.raw` with non-ASCII | correct | escapes to `\uXXXX` | No production code puts non-ASCII text inside `String.raw`. |
+| Test runner | one process per file | one process, 5s timeout | The Bun runner restores Node's isolation and timeout. |
+
+Two roles are **not** switched, and say so:
+
+- the **Web development server** is a Vite process and stays on Node.js;
+- **font preparation** runs under Node.js, because Bun ignores
+  `--use-system-ca` and a cold font cache would not trust its upstream hosts.
+
+The API states its runtime once at startup, in the structured event
+`api.runtime_identity` (`runtime`, `runtimeVersion`, `runtimePath`). The
+event's *name* is the same under both runtimes, so the parity check still
+compares like with like.
+
 Environment knobs: `HOST`, `PORT`, `WEB_HOST`, `WEB_PORT`, `DATABASE_PROVIDER`,
 `DATABASE_URL`, `DATABASE_PATH`, `DATABASE_AUTO_MIGRATE`, `AUTH_JWT_*`,
 `AUTH_REGISTER_IP_LIMIT`, `ARTICLE_TOMBSTONE_RETENTION_DAYS`, `API_BASE_URL`,
@@ -220,7 +270,8 @@ Environment knobs: `HOST`, `PORT`, `WEB_HOST`, `WEB_PORT`, `DATABASE_PROVIDER`,
 `SHUTDOWN_GRACE_MS`, `SHUTDOWN_CLEANUP_MS`, `API_TIMEOUT_MS` (see
 [upstream timeouts](../architecture/web-upstream-timeouts.md)),
 `WEB_DEV_ALLOWED_ORIGINS`, `TEST_DATABASE_URL`, `POSTGRES_PORT` (compose host
-port). Every one is documented in `.env.example`.
+port), `NW_RUNTIME`, `NW_NODE_BINARY`, `NW_BUN_BINARY`. Every one is
+documented in `.env.example`.
 
 ## 4. What the probe asserts
 

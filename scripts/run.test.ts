@@ -15,6 +15,7 @@ import test from "node:test";
 import {
   existingEnvFiles,
   parseRunArguments,
+  resolveRunRuntime,
   runCommand,
 } from "./lib/run-launcher.ts";
 
@@ -56,6 +57,44 @@ test("the command starts at the first token that is not an option", () => {
 
 test("an option without a value is refused instead of guessed", () => {
   assert.throws(() => parseRunArguments(["--nw-env-file"]), /needs a value/);
+});
+
+test("the launcher reads the runtime it is asked for", () => {
+  const plan = parseRunArguments(["--nw-runtime", "bun", "src/server.ts"]);
+  assert.equal(plan.runtime, "bun");
+  assert.deepEqual(plan.command, ["src/server.ts"]);
+});
+
+test("the runtime may also be named with an equals sign", () => {
+  const plan = parseRunArguments(["--nw-runtime=node", "src/server.ts"]);
+  assert.equal(plan.runtime, "node");
+});
+
+test("the runtime defaults to the one that runs the launcher", () => {
+  const plan = parseRunArguments(["src/server.ts"]);
+  assert.equal(plan.runtime, "auto");
+  assert.equal(resolveRunRuntime(plan, {}), "auto");
+});
+
+test("the runtime variable applies when the command line says nothing", () => {
+  const plan = parseRunArguments(["src/server.ts"]);
+  assert.equal(resolveRunRuntime(plan, { NW_RUNTIME: "bun" }), "bun");
+});
+
+test("the runtime option wins over the runtime variable", () => {
+  const plan = parseRunArguments(["--nw-runtime", "node", "src/server.ts"]);
+  assert.equal(resolveRunRuntime(plan, { NW_RUNTIME: "bun" }), "node");
+});
+
+test("an unknown runtime is refused instead of falling back", () => {
+  assert.throws(
+    () => parseRunArguments(["--nw-runtime", "deno", "src/server.ts"]),
+    /Unknown runtime "deno"/,
+  );
+  assert.throws(
+    () => parseRunArguments(["--nw-runtime"]),
+    /--nw-runtime needs a value/,
+  );
 });
 
 test("a launcher without a script is refused", () => {

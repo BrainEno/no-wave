@@ -14,6 +14,12 @@
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  parseRuntimeRequest,
+  RUNTIME_VARIABLE,
+  type RuntimeRequest,
+} from "./runtime-target.ts";
+
 const thisDirectory = dirname(fileURLToPath(import.meta.url));
 
 export const repositoryRoot = resolve(thisDirectory, "../..");
@@ -462,7 +468,48 @@ export type DevArguments = {
   webOnly: boolean;
   check: boolean;
   exit: boolean;
+  /**
+   * Which runtime the API and the worker run under.
+   *
+   * `auto` keeps the runtime that runs the development chain, which is what
+   * every command did before the runtime became selectable.
+   */
+  runtime: RuntimeRequest;
+  /**
+   * The raw value of `--runtime`, when the option was given.
+   *
+   * The development chain needs to know whether the runtime was *stated* or
+   * merely defaulted, because a stated option is more specific than the
+   * environment: `NW_RUNTIME` decides the runtime when the command line is
+   * silent, and the command line decides it when it speaks.
+   */
+  runtimeOption?: string;
 };
+
+/**
+ * The runtime the development chain should use.
+ *
+ * The command line speaks first; `NW_RUNTIME` decides when the command line
+ * is silent. `auto` is not a runtime name, so it does not silence the
+ * environment: it means "whatever the configuration says, and if the
+ * configuration says nothing, the runtime that runs this chain".
+ *
+ * The value is validated here, so a typo in the environment is a sentence
+ * rather than a silent fallback to the runtime that happens to be running.
+ */
+export function devRuntimeRequest({
+  args,
+  environment = process.env,
+}: {
+  readonly args: Pick<DevArguments, "runtime" | "runtimeOption">;
+  readonly environment?: Readonly<Record<string, string | undefined>>;
+}): RuntimeRequest {
+  if (args.runtimeOption !== undefined) {
+    const stated = parseRuntimeRequest(args.runtimeOption);
+    if (stated !== "auto") return stated;
+  }
+  return parseRuntimeRequest(environment[RUNTIME_VARIABLE]);
+}
 
 export function parseDevArguments(argv: readonly string[]): {
   args?: DevArguments;
@@ -473,15 +520,35 @@ export function parseDevArguments(argv: readonly string[]): {
     webOnly: false,
     check: false,
     exit: false,
+    runtime: "auto",
   };
-  for (const argument of argv) {
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = argv[index]!;
     if (argument === "--api-only") args.apiOnly = true;
     else if (argument === "--web-only") args.webOnly = true;
     else if (argument === "--check") args.check = true;
     else if (argument === "--exit") args.exit = true;
-    else
+    else if (argument === "--runtime" || argument.startsWith("--runtime=")) {
+      const value = argument.startsWith("--runtime=")
+        ? argument.slice("--runtime=".length)
+        : argv[index + 1];
+      if (value === undefined) {
+        return {
+          error: "--runtime needs a value: --runtime node or --runtime bun.",
+        };
+      }
+      try {
+        args.runtime = parseRuntimeRequest(value);
+        args.runtimeOption = value;
+      } catch (cause) {
+        return {
+          error: cause instanceof Error ? cause.message : "Unknown runtime.",
+        };
+      }
+      if (!argument.startsWith("--runtime=")) index += 1;
+    } else
       return {
-        error: `Unknown option "${argument}". Supported: --api-only, --web-only, --check, --exit.`,
+        error: `Unknown option "${argument}". Supported: --api-only, --web-only, --check, --exit, --runtime.`,
       };
   }
   if (args.apiOnly && args.webOnly) {
