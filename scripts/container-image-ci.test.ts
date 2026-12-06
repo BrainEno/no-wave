@@ -256,6 +256,18 @@ test("the Web runtime image declares a bounded dependency-free healthcheck", asy
   assert.match(dockerfile, /exec "\$\{RUNTIME:-node\}" healthcheck\.mjs/);
 });
 
+test("the Web image fetches over TLS with a CA bundle the slim base lacks", async () => {
+  const dockerfile = await readFile(
+    new URL("../apps/web-rr/Dockerfile", import.meta.url),
+    "utf8",
+  );
+  // The slim Debian base ships no CA bundle, and curl does not depend on
+  // ca-certificates there: without it the download of the Bun release fails
+  // with "error setting certificate file" before it reaches the network.
+  // The failure is silent in the source and only shows up as a build error.
+  assert.match(dockerfile, /apt-get install[^\n]*ca-certificates/);
+});
+
 test("the Web image can serve under either runtime, and CI proves the Bun half", async () => {
   const dockerfile = await readFile(
     new URL("../apps/web-rr/Dockerfile", import.meta.url),

@@ -114,7 +114,10 @@ RUN set -eux; \
       *) echo "unsupported architecture: $arch" >&2; exit 1 ;; \
     esac; \
     apt-get update; \
-    apt-get install -y --no-install-recommends curl unzip; \
+    # ca-certificates is not a dependency of curl on Debian, and the slim
+    # base image ships without a CA bundle at all: without it curl fails
+    # with "error setting certificate file" before it reaches the network.
+    apt-get install -y --no-install-recommends ca-certificates curl unzip; \
     curl -fsSL -o /tmp/bun.zip "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${asset}"; \
     echo "${digest}  /tmp/bun.zip" | sha256sum -c -; \
     unzip -j -q /tmp/bun.zip -d /tmp/bun; \
