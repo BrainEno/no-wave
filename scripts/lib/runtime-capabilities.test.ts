@@ -77,11 +77,29 @@ test("only Node.js trusts the system certificate store", () => {
   assert.equal(runtimeTrustsSystemCertificates("bun"), false);
 });
 
-test("the SQLite driver is available on both runtimes", () => {
-  // The persistence adapter has no runtime-specific branch; that is only
-  // true as long as both runtimes answer `node:sqlite`.
-  assert.equal(capabilityIsUsable("node", "sqlite-driver"), true);
-  assert.equal(capabilityIsUsable("bun", "sqlite-driver"), true);
+test("the SQLite driver answers under both runtimes, and the one difference is named", () => {
+  // The persistence adapter has no runtime-specific branch. That is only true
+  // because the two drivers agree on everything the adapter uses — and
+  // because the one difference (`statement.close`) is never called.
+  assert.equal(capabilityAnswer("node", "sqlite-driver").support, "supported");
+  assert.equal(capabilityAnswer("bun", "sqlite-driver").support, "different");
+  assert.match(
+    capabilityAnswer("bun", "sqlite-driver").detail,
+    /`statement\.close\(\)` does not exist/,
+  );
+  // The one combination that is refused outright rather than adapted to.
+  assert.equal(
+    capabilityAnswer("bun", "sqlite-close-under-windows").support,
+    "unsupported",
+  );
+  assert.equal(
+    capabilityAnswer("node", "sqlite-close-under-windows").support,
+    "supported",
+  );
+  assert.match(
+    capabilityAnswer("bun", "sqlite-close-under-windows").detail,
+    /EBUSY/,
+  );
 });
 
 test("the differences are the ones the repository has measured", () => {
@@ -96,6 +114,7 @@ test("the differences are the ones the repository has measured", () => {
     "use-system-ca",
     "string-raw-non-ascii",
     "test-runner",
+    "sqlite-close-under-windows",
   ] as CapabilityId[]) {
     assert.ok(
       differences.includes(expected),

@@ -216,6 +216,28 @@ test("a token in the query string never reaches a log line", async () => {
   }
 });
 
+test("the stop handlers are installed before the setup that takes time", async () => {
+  // A host that stops a container while it is still starting sends SIGTERM
+  // into the window before this module's body runs. Until a handler is
+  // installed, the runtime's default disposition applies and the process
+  // dies of the signal — the container reports a signal death (143) rather
+  // than a clean stop, and everything the process had built is dropped.
+  //
+  // The window is the module's own body, and the body starts with a
+  // top-level await that takes real time. The handlers therefore have to be
+  // installed before it, and the check is positional: the registration must
+  // appear before the first `await` in the file.
+  const source = await readFile(`${packageDir}server.ts`, "utf8");
+  const registration = source.indexOf('process.on(signal,');
+  assert.ok(registration > 0, "the server installs no signal handler");
+  const firstAwait = source.indexOf("await ");
+  assert.ok(firstAwait > 0, "the server has no asynchronous setup to race against");
+  assert.ok(
+    registration < firstAwait,
+    "the signal handlers are installed after the asynchronous setup, so a stop during startup kills the process",
+  );
+});
+
 test("SIGTERM lets an accepted request finish and then exits cleanly", async () => {
   // An upstream that takes its time, so the Web tier has a request genuinely in
   // flight: accepted, proxied, not answered yet. That is the state a host

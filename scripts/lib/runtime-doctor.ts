@@ -30,6 +30,12 @@ import {
   runtimeCapabilityDifferences,
   type RuntimeCapability,
 } from "./runtime-capabilities.ts";
+import {
+  sqliteHazards,
+  sqlitePlatform,
+  type SqliteHazard,
+  type SqlitePlatform,
+} from "../../apps/api/src/infrastructure/runtime-sqlite.ts";
 
 /** One runtime and whether this machine has it. */
 export type RuntimeAvailability = {
@@ -57,6 +63,10 @@ export type RuntimeReport = {
   readonly switches: readonly string[];
   /** Whether the requested runtime is available. */
   readonly satisfied: boolean;
+  /** The platform this machine runs on, in the vocabulary the hazards use. */
+  readonly platform: SqlitePlatform;
+  /** The known runtime/platform combinations that are refused. */
+  readonly hazards: readonly SqliteHazard[];
 };
 
 /** The inputs of a report. Every one of them is injectable for tests. */
@@ -112,6 +122,7 @@ export function buildRuntimeReport({
   platform = process.platform,
   isExecutable,
 }: RuntimeReportInput = {}): RuntimeReport {
+  const sqlitePlatformName = sqlitePlatform(platform);
   const current = resolveRuntime({
     request: "auto",
     environment,
@@ -140,6 +151,13 @@ export function buildRuntimeReport({
       ? true
       : (availability.find((entry) => entry.id === request)?.available ??
         false);
+  // The hazards are asked of **every** runtime, not only the requested one:
+  // a user who asks for Node on Windows still wants to know that Bun is
+  // refused here, because that is what decides whether the switch is worth
+  // making at all.
+  const hazards = RUNTIME_IDS.flatMap((id) =>
+    sqliteHazards({ runtime: id, platform: sqlitePlatformName }),
+  );
   return {
     current,
     currentVersion:
@@ -152,6 +170,8 @@ export function buildRuntimeReport({
     differences,
     switches,
     satisfied,
+    platform: sqlitePlatformName,
+    hazards,
   };
 }
 
@@ -194,9 +214,74 @@ export function formatRuntimeReport(report: RuntimeReport): string {
     }
   }
   lines.push("");
+  const applying = report.hazards.filter((hazard) => hazard.applies);
+  const elsewhere = report.hazards.filter((hazard) => !hazard.applies);
+  if (applying.length > 0) {
+    lines.push(
+      `Refused on ${report.platform} (a known defect, not a preference):`,
+    );
+    for (const hazard of applying) {
+      lines.push(`- ${hazard.id}: ${hazard.symptom}`);
+      lines.push(`    -> ${hazard.remedy}`);
+    }
+  } else if (report.hazards.length === 0) {
+    lines.push("No runtime defect is known for this repository.");
+  } else {
+    lines.push(
+      `No runtime is refused on ${report.platform}. The defects known elsewhere:`,
+    );
+    for (const hazard of elsewhere) {
+      lines.push(`- ${hazard.id}: ${hazard.symptom}`);
+      lines.push(`    -> ${hazard.remedy}`);
+    }
+  }
+  lines.push("");
   lines.push("How to switch:");
   for (const line of report.switches) lines.push(`- ${line}`);
   return lines.join("\n");
+}
+
+/**
+ * The report as JSON.
+ *
+ * The doctor is read by people, but a deployment reads it with a script:
+ * "does this image have the runtime it was asked for, and is that runtime
+ * refused here?". The JSON form answers both without parsing prose.
+ */
+export function formatRuntimeReportJson(report: RuntimeReport): string {
+  return JSON.stringify(
+    {
+      current: {
+        runtime: report.current.id,
+        version: report.currentVersion,
+        binary: report.current.binary,
+      },
+      requested: report.requested,
+      satisfied: report.satisfied,
+      platform: report.platform,
+      availability: report.availability.map((entry) => ({
+        runtime: entry.id,
+        available: entry.available,
+        binary: entry.binary,
+      })),
+      differences: report.differences.map((difference) => ({
+        capability: difference.id,
+        title: difference.title,
+        node: difference.node.detail,
+        bun: difference.bun.detail,
+        remedy: difference.remedy,
+      })),
+      hazards: report.hazards.map((hazard) => ({
+        id: hazard.id,
+        applies: hazard.applies,
+        symptom: hazard.symptom,
+        remedy: hazard.remedy,
+      })),
+      switches: report.switches,
+    },
+    null,
+    2,
+  );
 }
 
 /**

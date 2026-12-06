@@ -6,6 +6,7 @@ import { createApplicationServices } from "./application/services.ts";
 import { assertPersistenceAdapter, type PersistenceAdapterContract } from "./application/persistence-ports.ts";
 import { createPersistenceRuntime, describePersistenceRuntime } from "./infrastructure/persistence-runtime.ts";
 import { describeRuntimeIdentity, runtimeIdentityLogEvent } from "./infrastructure/runtime-identity.ts";
+import { sqliteRuntimeLogEvent } from "./infrastructure/runtime-sqlite.ts";
 import { createHttpObservability, writeStructuredLog } from "./infrastructure/http-observability.ts";
 import { redactDiagnostic, secretValues } from "./infrastructure/log-redaction.ts";
 import { createMediaAssetService } from "./application/media-assets.ts";
@@ -293,6 +294,11 @@ export async function runApiProcess(env: NodeJS.ProcessEnv = process.env): Promi
     const actualPort = address && typeof address !== "string" ? address.port : port;
     cancelStartupDeadline();
     writeStructuredLog(runtimeIdentityLogEvent(describeRuntimeIdentity()));
+    // What this runtime's SQLite driver offers, measured at startup. The
+    // event name is the same under both runtimes; only its fields differ.
+    if (acquired.sqliteCapabilities) {
+      writeStructuredLog(sqliteRuntimeLogEvent(acquired.sqliteCapabilities));
+    }
     writeStructuredLog({ ...describePersistenceRuntime({ provider: acquired.provider }), host, port: actualPort });
     return running;
   } catch (error) {

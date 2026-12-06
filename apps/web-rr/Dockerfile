@@ -9,6 +9,9 @@
 # ADR 0012 asks for, the base image is upstream Node, and every input is an
 # environment variable. Any host that can run a container can run this.
 #
+# The runtime is now a *choice* rather than a property of the image: the
+# image carries Node.js and Bun, and `RUNTIME` says which one serves.
+#
 # The base image is `node:24-slim` (glibc) rather than `-alpine` (musl) on
 # purpose: the lockfile records esbuild's glibc build, and pnpm selects optional
 # platform packages by the running libc, so a musl image installs esbuild without
@@ -65,6 +68,12 @@ FROM node:24-slim AS runtime
 ENV NODE_ENV=production
 ENV HOST=0.0.0.0
 ENV PORT=3100
+# Which runtime serves the Web tier: `node` or `bun`. The image carries
+# both, so a deployment switches runtime with an environment variable
+# instead of a different image. The health check runs the same runtime, so
+# the container's own verdict comes from the runtime that is actually
+# serving.
+ENV RUNTIME=node
 
 WORKDIR /app
 RUN corepack enable
@@ -89,6 +98,35 @@ COPY apps/web-rr/refresh ./apps/web-rr/refresh
 COPY apps/web-rr/upstream ./apps/web-rr/upstream
 COPY apps/web-rr/operations ./apps/web-rr/operations
 COPY --from=build /app/apps/web-rr/build ./apps/web-rr/build
+# The readiness probe is a file so that the same file runs under both
+# runtimes, in the image and in the repository's own guard.
+COPY apps/web-rr/healthcheck.mjs ./apps/web-rr/healthcheck.mjs
+
+# Bun, pinned by the checksum of the official release artifact. The glibc
+# build is the one that matches this base; the digest is checked, so a
+# changed or truncated download fails the build instead of shipping.
+ARG BUN_VERSION=1.4.5
+RUN set -eux; \
+    arch="$(uname -m)"; \
+    case "$arch" in \
+      x86_64) asset="bun-linux-x64.zip"; digest="94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb" ;; \
+      aarch64) asset="bun-linux-aarch64.zip"; digest="18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84" ;; \
+      *) echo "unsupported architecture: $arch" >&2; exit 1 ;; \
+    esac; \
+    apt-get update; \
+    # ca-certificates is not a dependency of curl on Debian, and the slim
+    # base image ships without a CA bundle at all: without it curl fails
+    # with "error setting certificate file" before it reaches the network.
+    apt-get install -y --no-install-recommends ca-certificates curl unzip; \
+    curl -fsSL -o /tmp/bun.zip "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${asset}"; \
+    echo "${digest}  /tmp/bun.zip" | sha256sum -c -; \
+    unzip -j -q /tmp/bun.zip -d /tmp/bun; \
+    install -m 0755 /tmp/bun/bun /usr/local/bin/bun; \
+    rm -rf /tmp/bun /tmp/bun.zip; \
+    apt-get purge -y curl unzip; \
+    apt-get autoremove -y; \
+    rm -rf /var/lib/apt/lists/*; \
+    /usr/local/bin/bun --version
 
 # `server.ts` resolves `RR_BUILD_DIR` / `RR_SERVER_BUILD_DIR` relative to the
 # working directory — that is how `pnpm --filter @no-wave/web-rr start` runs it
@@ -99,11 +137,17 @@ WORKDIR /app/apps/web-rr
 USER node
 
 # Local process liveness only: no API dependency, redirects or external tools.
+# The probe runs under the same runtime that serves, so the container's
+# verdict comes from the runtime that is actually serving.
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || '3100') + '/healthz', {signal: AbortSignal.timeout(2000), redirect: 'manual'}).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+  CMD exec "${RUNTIME:-node}" healthcheck.mjs
 
 EXPOSE 3100
 
 # The only entry a deployment needs to know. `PORT` and `HOST` come from the
-# environment; the client build comes from the build stage.
-CMD ["node", "server.ts"]
+# environment; the client build comes from the build stage. The runtime is
+# chosen per deployment: `docker run -e RUNTIME=bun ...` serves the same
+# image under Bun. `exec` keeps the runtime in the foreground, so the
+# container's signals reach it. An unknown runtime is refused with a
+# sentence instead of a "not found" from the shell.
+CMD ["sh", "-c", "runtime=\"${RUNTIME:-node}\"; case \"$runtime\" in node|bun) ;; *) echo \"RUNTIME must be node or bun, not $runtime\" >&2; exit 64 ;; esac; exec \"$runtime\" server.ts"]

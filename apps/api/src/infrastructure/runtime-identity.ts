@@ -95,3 +95,28 @@ export function runtimeIdentityLogEvent(
         : "This API process runs under Node.js. The SQLite adapter and the HTTP surface are the same code as under Bun; the differences between the two runtimes are listed in docs/architecture/decisions/0060-runtime-neutral-launcher-and-staged-bun-migration.md.",
   };
 }
+
+/**
+ * The log fields that state the runtime.
+ *
+ * They are named after the runtime, not after Node.js: a field called `node`
+ * that carries Bun's emulated Node version is exactly the confusion the
+ * identity event exists to remove.
+ */
+export function runtimeIdentityFields(
+  identity: RuntimeIdentity = describeRuntimeIdentity(),
+): {
+  readonly runtime: ApiRuntime;
+  readonly runtimeVersion: string;
+  readonly runtimePath: string;
+  readonly nodeCompatVersion: string;
+} {
+  return {
+    runtime: identity.runtime,
+    runtimeVersion: identity.version,
+    runtimePath: identity.execPath,
+    // The Node.js version this runtime *emulates*, which is not the same
+    // thing as the runtime's own version and is labelled as such.
+    nodeCompatVersion: process.version,
+  };
+}

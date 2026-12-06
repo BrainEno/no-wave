@@ -47,6 +47,8 @@ jobs:
       # config in knip.jsonc names each reviewed false positive; anything else
       # is a real finding.
       - run: pnpm knip:deps
+      - run: pnpm patches:check
+      - run: pnpm runtime:inventory
       # The full knip report (files, exports, types) is published to the job
       # summary for review. It is not gated: its file and export findings are
       # still being triaged, so failing on them would only train people to
@@ -668,11 +670,86 @@ jobs:
           test "$(docker inspect --format '{{.State.ExitCode}}' api-bun)" = "0"
           docker rm -f api-bun > /dev/null
           echo "The same API image serves under Bun: it reports its runtime, answers /ready, and its own health check passes."
+      - name: Serve the Web image under Bun
+        run: |
+          set -eu
+          trap 'status=$?; echo "::error title=web runtime switch::Command failed at shell line $LINENO (exit $status)"; exit "$status"' ERR
+          # The Web tier is a service of this repository, so it belongs on the
+          # same switchable surface as the API: the image carries both
+          # runtimes and RUNTIME chooses one. The SSR path needs an API
+          # behind it, so a second API instance is started for this check —
+          # otherwise the Web would render its "upstream unavailable" page
+          # and the probe would prove nothing.
+          docker run -d --network nw-ci --name api-for-web-bun \
+            -v nw-ci-db:/var/lib/no-wave \
+            -e HOST=0.0.0.0 -e PORT=4000 \
+            -e DATABASE_PROVIDER=sqlite -e DATABASE_PATH=/var/lib/no-wave/api.sqlite \
+            -e BFF_CLIENT_ADDRESS_SECRET=ci-fixture-only-bff-address-key-not-a-production-secret \
+            -e TRUSTED_PROXY_HOPS=0 \
+            -e AUTH_JWT_SECRET=container-image-ci-secret-0123456789abcdef \
+            -e AUTH_JWT_ISSUER=http://127.0.0.1:4000 -e AUTH_JWT_AUDIENCE=no-wave \
+            no-wave-api:ci
+          docker run -d --network nw-ci --name web-bun \
+            -e RUNTIME=bun \
+            -e HOST=0.0.0.0 -e PORT=3100 \
+            -e API_BASE_URL=http://api-for-web-bun:4000 \
+            -e BFF_CLIENT_ADDRESS_SECRET=ci-fixture-only-bff-address-key-not-a-production-secret \
+            -e WEB_TRUSTED_PROXY_HOPS=0 \
+            -e SITE_URL=http://127.0.0.1:3100 \
+            -p 3102:3100 no-wave-web-rr:ci
+          # The Web states its runtime at startup; the check is that it says
+          # Bun, because the image was asked for Bun.
+          for attempt in $(seq 1 30); do
+            if docker logs web-bun 2>&1 | grep -q '"runtime":"bun"'; then break; fi
+            if [ "$(docker inspect --format '{{.State.Status}}' web-bun)" = exited ]; then break; fi
+            sleep 2
+          done
+          if ! docker logs web-bun 2>&1 | grep -q '"runtime":"bun"'; then
+            echo "::error title=web runtime switch::the Web tier did not report that it runs under Bun"
+            docker logs web-bun 2>&1 | tail -40
+            exit 1
+          fi
+          # Liveness first: it does not depend on the API, so it separates a
+          # broken Web from an unreachable upstream.
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3102/healthz > /dev/null 2>&1; then break; fi
+            if [ "$(docker inspect --format '{{.State.Status}}' web-bun)" = exited ]; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:3102/healthz > /dev/null
+          # The rendered page, with the API behind it.
+          for attempt in $(seq 1 30); do
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3102/)" = "200" ]; then break; fi
+            sleep 2
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3102/)" = "200"
+          # An unknown route is still a 404 under Bun.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3102/no-such-route-9f3c)" = "404"
+          # The image's health check runs under the runtime that serves, so a
+          # healthy verdict here is Bun's own answer about its own server.
+          health=starting
+          for attempt in $(seq 1 30); do
+            health=$(docker inspect --format '{{.State.Health.Status}}' web-bun)
+            [ "$health" = healthy ] && break
+            [ "$health" = unhealthy ] && break
+            sleep 2
+          done
+          if [ "$health" != healthy ]; then
+            echo "::error title=web runtime switch::expected healthy, got $health"
+            docker inspect --format '{{json .State.Health}}' web-bun
+            docker logs web-bun 2>&1 | tail -40
+            exit 1
+          fi
+          docker stop web-bun api-for-web-bun > /dev/null
+          test "$(docker inspect --format '{{.State.ExitCode}}' web-bun)" = "0"
+          docker rm -f web-bun api-for-web-bun > /dev/null
+          echo "The same Web image serves under Bun: it reports its runtime, renders the page with an API behind it, answers 404, and its own health check passes."
+
       - name: Diagnose failed containers
         if: ${{ failure() }}
         run: |
           # Print only state and logs, not container config or environment.
-          for name in api worker web api-bun; do
+          for name in api worker web api-bun web-bun api-for-web-bun; do
             if docker inspect "$name" > /dev/null 2>&1; then
               docker inspect --format '{{.Name}} status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}' "$name" || true
               docker logs --tail 80 "$name" || true
@@ -682,7 +759,7 @@ jobs:
       - name: Stop the containers
         if: ${{ !cancelled() }}
         run: |
-          docker rm -f api worker web api-bun > /dev/null 2>&1 || true
+          docker rm -f api worker web api-bun web-bun api-for-web-bun > /dev/null 2>&1 || true
           docker network rm nw-ci > /dev/null 2>&1 || true
           docker volume rm nw-ci-db > /dev/null 2>&1 || true
 

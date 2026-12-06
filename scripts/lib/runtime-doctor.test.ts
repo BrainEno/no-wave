@@ -10,6 +10,7 @@ import test from "node:test";
 
 import {
   buildRuntimeReport,
+  formatRuntimeReportJson,
   doctorRuntimeRequest,
   formatRuntimeReport,
 } from "./runtime-doctor.ts";
@@ -82,6 +83,64 @@ test("the formatted report is readable and complete", () => {
   assert.match(text, /Node\.js:/);
   assert.match(text, /Bun {5}/);
   assert.match(text, /How to switch:/);
+});
+
+test("the report names the platform and the combinations that are refused there", () => {
+  const linux = buildRuntimeReport({ platform: "linux" });
+  assert.equal(linux.platform, "linux");
+  // Linux is not affected by the Windows-only defect, so nothing is refused.
+  assert.deepEqual(
+    linux.hazards.filter((hazard) => hazard.applies).map((hazard) => hazard.id),
+    [],
+  );
+
+  const windows = buildRuntimeReport({ platform: "win32" });
+  assert.equal(windows.platform, "win32");
+  const refused = windows.hazards.filter((hazard) => hazard.applies);
+  assert.equal(refused.length, 1);
+  assert.equal(refused[0]!.id, "bun-windows-close-ebusy");
+  assert.match(refused[0]!.remedy, /PostgreSQL/);
+});
+
+test("the report says which combinations are refused, even when they do not apply here", () => {
+  const report = buildRuntimeReport({ platform: "linux" });
+  // The user still learns that Bun is refused on Windows: that is what
+  // decides whether the switch is worth making at all.
+  const ids = report.hazards.map((hazard) => hazard.id);
+  assert.ok(ids.includes("bun-windows-close-ebusy"));
+  const text = formatRuntimeReport(report);
+  assert.match(text, /No runtime is refused on linux/);
+});
+
+test("the refused combinations are named in the readable report", () => {
+  const text = formatRuntimeReport(buildRuntimeReport({ platform: "win32" }));
+  assert.match(text, /Refused on win32/);
+  assert.match(text, /bun-windows-close-ebusy/);
+  assert.match(text, /EBUSY/);
+});
+
+test("the JSON report answers the questions a deployment asks", () => {
+  const report = buildRuntimeReport({ request: "bun", platform: "linux" });
+  const parsed = JSON.parse(formatRuntimeReportJson(report)) as {
+    current: { runtime: string; version: string };
+    requested: string;
+    satisfied: boolean;
+    platform: string;
+    availability: { runtime: string; available: boolean }[];
+    differences: { capability: string; remedy: string }[];
+    hazards: { id: string; applies: boolean }[];
+    switches: string[];
+  };
+  assert.ok(["node", "bun"].includes(parsed.current.runtime));
+  assert.ok(parsed.current.version.length > 0);
+  assert.equal(parsed.requested, "bun");
+  assert.equal(typeof parsed.satisfied, "boolean");
+  assert.equal(parsed.platform, "linux");
+  assert.equal(parsed.availability.length, 2);
+  assert.ok(parsed.differences.length > 0);
+  assert.ok(parsed.differences.every((entry) => entry.remedy.length > 0));
+  assert.ok(parsed.hazards.length > 0);
+  assert.ok(parsed.switches.length > 0);
 });
 
 test("the doctor's request follows the same precedence as the launcher's", () => {

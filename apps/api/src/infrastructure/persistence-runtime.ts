@@ -7,9 +7,27 @@ import {
 } from "../application/persistence-ports.ts";
 import { resolveDatabaseProvider, resolvePostgresMigrationUrl, resolveSqliteDatabasePath } from "./database-config.ts";
 import { describeRuntimeIdentity, type ApiRuntime } from "./runtime-identity.ts";
+import {
+  inspectSqliteRuntime,
+  sqlitePlatform,
+  type SqliteRuntimeCapabilities,
+} from "./runtime-sqlite.ts";
+import { closeSqliteDatabase } from "../persistence/sqlite-lifecycle.ts";
 
 const builtInProviders = Object.freeze({
   sqlite: async ({ env }: { env: NodeJS.ProcessEnv }) => {
+    // The driver's surface is measured before the database is opened, and a
+    // runtime/platform combination that is known to be broken is refused
+    // here rather than at shutdown. See ADR 0061.
+    const identity = describeRuntimeIdentity();
+    const runtime = identity.runtime;
+    const platform = sqlitePlatform();
+    const capabilities = inspectSqliteRuntime({ runtime, platform });
+    if (!capabilities.usable) {
+      throw new Error(
+        capabilities.refusal ?? "This runtime's SQLite driver cannot be used here.",
+      );
+    }
     const filename = resolveSqliteDatabasePath({ env });
     if (filename !== ":memory:") await mkdir(dirname(filename), { recursive: true });
     const { createSqliteClient, getSqliteMigrationStatus, runSqliteMigrations } = await import("../persistence/sqlite.ts");
@@ -23,9 +41,19 @@ const builtInProviders = Object.freeze({
           `SQLite schema is not current. Run "pnpm --filter @no-wave/api migrate" before starting the API. Pending: ${status.pending.join(", ")}.`,
         );
       }
-      return { adapter: createSqliteStore(db), close: () => db.close() };
+      return {
+        adapter: createSqliteStore(db),
+        close: () => closeSqliteDatabase({ database: db, runtime, platform }),
+        sqliteCapabilities: capabilities,
+      };
     } catch (error) {
-      db.close();
+      // The original failure is the one that matters; a failure to close
+      // the half-open database must not replace it.
+      try {
+        closeSqliteDatabase({ database: db, runtime, platform });
+      } catch {
+        // The startup error below already says what went wrong.
+      }
       throw error;
     }
   },
@@ -146,6 +174,8 @@ export type PersistenceRuntimeFactory = (args: { env: NodeJS.ProcessEnv }) => Pr
 type PersistenceRuntime = {
   adapter: PersistenceAdapterMethods;
   close: (...args: never[]) => unknown;
+  /** Present for SQLite: what this runtime's driver offers, measured. */
+  sqliteCapabilities?: SqliteRuntimeCapabilities;
 };
 
 /**
@@ -163,9 +193,19 @@ function checkedAdapter(adapter: PersistenceAdapterMethods): PersistenceAdapterC
 
 function isPersistenceRuntime(value: unknown): value is PersistenceRuntime {
   if (!value || typeof value !== "object") return false;
-  const candidate = value as { adapter?: unknown; close?: unknown };
-  return typeof candidate.adapter === "object" && candidate.adapter !== null
-    && typeof candidate.close === "function";
+  const candidate = value as {
+    adapter?: unknown;
+    close?: unknown;
+    sqliteCapabilities?: unknown;
+  };
+  if (typeof candidate.adapter !== "object" || candidate.adapter === null) return false;
+  if (typeof candidate.close !== "function") return false;
+  // The capabilities are optional, but when they are there they have to be
+  // the shape the reporter reads. An untrusted factory that returns
+  // something else is refused here instead of at the log line.
+  if (candidate.sqliteCapabilities === undefined) return true;
+  return typeof candidate.sqliteCapabilities === "object"
+    && candidate.sqliteCapabilities !== null;
 }
 
 /**
@@ -200,5 +240,10 @@ export async function createPersistenceRuntime({
   // explicit type argument is what keeps `adapter` typed as the domain contract
   // instead of the loose "some methods" shape the guard can prove.
   const adapter = checkedAdapter(runtime.adapter);
-  return Object.freeze({ provider: selectedProvider, adapter, close: runtime.close });
+  return Object.freeze({
+    provider: selectedProvider,
+    adapter,
+    close: runtime.close,
+    sqliteCapabilities: runtime.sqliteCapabilities,
+  });
 }

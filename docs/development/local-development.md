@@ -248,7 +248,8 @@ with the remedy for each:
 | `--env-file-if-exists` | honoured | **silently ignored** | No script uses that spelling; the launcher's own option is `--nw-env-file`. |
 | `--watch-preserve-output` | supported | does not exist | The watch flags are chosen per runtime. |
 | `--use-system-ca` | supported | **silently ignored** | Font preparation always runs under Node. |
-| `node:sqlite` | available | available | The same adapter code runs on both. |
+| `node:sqlite` | available, `statement.close()` included | available, **`statement.close()` missing** | The adapter never calls it: statements are released by closing the database. |
+| `node:sqlite` on Windows | closes | **refuses to close with `EBUSY`** | The API measures the driver at startup and **refuses to start** under Bun on Windows, naming Node.js and PostgreSQL as the ways out. |
 | `String.raw` with non-ASCII | correct | escapes to `\uXXXX` | No production code puts non-ASCII text inside `String.raw`. |
 | Test runner | one process per file | one process, 5s timeout | The Bun runner restores Node's isolation and timeout. |
 
@@ -258,10 +259,48 @@ Two roles are **not** switched, and say so:
 - **font preparation** runs under Node.js, because Bun ignores
   `--use-system-ca` and a cold font cache would not trust its upstream hosts.
 
-The API states its runtime once at startup, in the structured event
-`api.runtime_identity` (`runtime`, `runtimeVersion`, `runtimePath`). The
-event's *name* is the same under both runtimes, so the parity check still
-compares like with like.
+The Web **production** server is switched like every other service: the image
+carries both runtimes and `RUNTIME` chooses one (see
+[portable stack](../operations/portable-stack.md)).
+
+### 3.3 The runtime declaration, and how it is checked
+
+`pnpm runtime:inventory` prints the declaration — every process in this
+repository that runs under a runtime, whether the deployment chooses that
+runtime, the event it announces itself with, and the fields that event
+carries:
+
+```text
+The HTTP API — switchable (RUNTIME=node|bun)
+    entry point   apps/api/src/server.ts
+    announces     api.runtime_identity
+    fields        runtime, runtimeVersion, runtimePath
+```
+
+The command also **checks** it: a role whose event name is no longer in the
+file it names has drifted, and the command says so and exits non-zero. A
+declaration nobody checks is a comment.
+
+`pnpm runtime:doctor --json` prints the same kind of report for the machine
+rather than for the repository: which runtimes are installed, which
+combinations are refused on this platform, and whether the requested runtime
+is usable.
+
+Every process states its runtime once at startup, in a structured event whose
+*name* is the same under both runtimes, so the parity check still compares
+like with like:
+
+| Process | Event | Fields |
+| --- | --- | --- |
+| API | `api.runtime_identity` | `runtime`, `runtimeVersion`, `runtimePath` |
+| API (SQLite) | `api.sqlite_runtime` | `runtime`, `platform`, `usable`, `missingCapabilities` |
+| Notification worker | `worker_started` | `runtime`, `runtimeVersion`, `runtimePath` |
+| Web | `server_listening` | `runtime`, `runtimeVersion`, `runtimePath` |
+
+The Web used to log `node: process.version`, which under Bun carries Bun's
+*emulated* Node.js version — a log line naming the wrong runtime. The field
+is now called `runtime`, and the emulated version is kept beside it as
+`nodeCompatVersion`.
 
 Environment knobs: `HOST`, `PORT`, `WEB_HOST`, `WEB_PORT`, `DATABASE_PROVIDER`,
 `DATABASE_URL`, `DATABASE_PATH`, `DATABASE_AUTO_MIGRATE`, `AUTH_JWT_*`,
