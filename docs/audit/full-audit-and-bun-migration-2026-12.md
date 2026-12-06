@@ -862,10 +862,10 @@ CI 的 `verify` job 会跑它。
 
 | 检查 | 结果 |
 | --- | --- |
-| 新增测试 | SQLite 能力探测 9 项、关闭生命周期 6 项、patch 完整性 8 项、Web 探针 9 项、Web 运行时 5 项、运行时清单 17 项、危险组合 5 项、doctor 命令行 8 项 |
+| 新增测试 | SQLite 能力探测 9 项、关闭生命周期 6 项、patch 完整性 10 项、Web 探针 9 项、Web 运行时 5 项、运行时清单 17 项、危险组合 5 项、doctor 命令行 8 项、容器镜像守卫 9 项、Web 生命周期 10 项 |
 | Web 运行时自报 | Bun → `"runtime":"bun","runtimeVersion":"1.4.5"`；Node → `"runtime":"node","runtimeVersion":"24.23.0"`（事件名相同） |
 | 新增命令 | `pnpm patches:check`（3 个 patch 全部确认落树）、`pnpm runtime:inventory`（6 个角色，0 漂移）、`pnpm runtime:doctor --json` |
-| 全量测试 | Node root：**3907 用例、3424 通过、0 失败**；Bun root：**3918 用例、3442 通过、0 失败** |
+| 全量测试 | Node root：**3921 用例、3445 通过、0 失败**；Bun root：**3921 用例、3445 通过、0 失败**（同一份文件，两个 runner） |
 | 运行时一致性 | `pnpm runtime:parity`：12 个探针在 Node 与 Bun 下**逐条相同** |
 | 代码量 | 生产新增 **4047 行**（净 4026）；去重后的可执行新行 **1270 行**；保守口径 **1132 行**——三个口径都 ≥1000 |
 
