@@ -718,17 +718,17 @@ api.github.com/rate_limit：
 8. **`bun install` 下 3 个 patch 是否生效**——只观察到「无 `bun.lock` 生成」，未逐字节比对 patch 后文件。
 9. **Bun 的 15 处 `worker_threads` 用法全量验证**——只验证了最小往返。
 
-### J.7 Bun 门禁在 CI 上的三类失败：根因与修复
+### J.7 Bun 门禁在 CI 上的失败：根因与修复
 
-`bun-pilot` 作业第一次跑完整套件时失败了，**三类失败里有两类其实是同一个根因**，
+`bun-pilot` 作业第一次跑完整套件时失败了，**头三类失败里有两类其实是同一个根因**，
 而且都不是 Bun 的缺陷。修复前逐条查清如下。
 
 修复之后本地重跑两个门禁，**数字完全一致**：
 
 | 门禁 | 命令 | 用例 | 通过 | 跳过 | 失败 | 耗时 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Bun | `bun scripts/test-bun.ts root` | 3785 | 3309 | 476 | **0** | 297.13s |
-| Node | `node scripts/test.ts root` | 3785 | 3309 | 476 | **0** | 437.34s |
+| Bun | `bun scripts/test-bun.ts root` | 3786 | 3310 | 476 | **0** | 297.14s |
+| Node | `node scripts/test.ts root` | 3786 | 3310 | 476 | **0** | 451.20s |
 
 （两次都在 Node 与 Bun 都在 `PATH` 上的环境里跑，所以启动器集成测试的两个运行时
 各跑一半，两边的跳过数因此一致。）
@@ -801,7 +801,45 @@ Node 门禁的 `pnpm test` 本身就是 `pnpm fonts:prepare && node scripts/test
 `unclassified`——**分类器自己把 Bun 的失败说成了「没分类」**。现在两种措辞都归到
 同一个类别，并有断言守着。
 
-#### (5) 一个必须记住的坑：`NODE_OPTIONS=--use-system-ca` 在 Bun 下无效
+#### (5) 队列的队头由随机 UUID 决定 —— `notion-durable-jobs.integration.test.ts:103`
+
+前四类修好之后，Bun 门禁**第一次跑完**整个 root 组，于是暴露出第五个问题——
+这次是**测试自己**的缺陷，而且它解释了为什么同一个提交在 Node 下几乎不复现。
+
+**报错**：`'queued' !== 'failed'`。
+
+**根因**：这个用例连续排了两个任务
+
+```ts
+const bad = await f.enqueue();
+const good = await f.enqueue();
+```
+
+然后**假定**队头一定是被排在前面的 `bad`。而队列（SQLite 与 PostgreSQL 两个
+适配器一样）取下一个任务时按 `(created_at, id)` 排序，`created_at` 又是**毫秒
+时钟**：两个任务落在同一毫秒时，队头就由**随机 UUID** 决定——一半概率先领到
+`good`，于是 `bad` 仍是 `queued`，断言就炸。
+
+Node 慢一点，两个入队常常跨过毫秒边界，所以同样的代码在 Node 下几乎碰不到；
+Bun 更快，同毫秒入队是常事，于是 Bun 门禁稳定复现。
+
+**证据**：把两个任务的 `created_at` 强制成同一毫秒后，**旧代码**在 Bun 下 12 次
+里失败 9 次，SQLite 与 PostgreSQL 两个 provider 一起挂；这正是 CI 报错的那一行。
+
+**修复**：用例自己点名队头——把畸形任务的时间戳提前一秒
+
+```sql
+UPDATE notion_import_jobs SET created_at = created_at - 1000 WHERE id = ?
+```
+
+`created_at` 在 SQLite 是 `INTEGER`、在 PostgreSQL 是 `bigint`，两个 provider 通用。
+断言与超时一个字没改。
+
+**方法论**：**队列的排序键有并列（tie）时，"先入队"不等于"先出队"。** 任何断言
+"我排的第一个任务会被先领走"的测试，都必须**显式地说出**谁在队头，否则它断言的
+是运行时的时间粒度，而不是被测系统的行为。
+
+#### (6) 一个必须记住的坑：`NODE_OPTIONS=--use-system-ca` 在 Bun 下无效
 
 字体下载需要 `--use-system-ca`（见 §F.2.5、§BUN-04）。**Bun 会静默忽略这个旗标**，
 所以准备字体必须用 **Node**。`pnpm fonts:prepare` 跑的正是 `node scripts/fonts/generate.ts`。
