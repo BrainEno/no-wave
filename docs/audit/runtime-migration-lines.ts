@@ -31,6 +31,18 @@ const git = (...args: string[]) =>
     stdio: ["ignore", "pipe", "pipe"],
   });
 
+// The baseline has to be in the clone. A shallow checkout does not have it,
+// and the failure that follows — `fatal: not a tree object` from the middle
+// of a diff — says nothing about what to do about it. Say it here instead.
+try {
+  git("cat-file", "-e", `${base}^{commit}`);
+} catch {
+  throw new Error(
+    `The baseline commit ${base} is not in this clone. The count is measured against it, ` +
+      `so it cannot be produced without it. Fetch the full history (git fetch --unshallow).`,
+  );
+}
+
 /**
  * The production sources the migration added or changed.
  *

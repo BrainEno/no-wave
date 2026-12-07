@@ -925,7 +925,7 @@ T6 把运行时变成了可声明的选择，但**没有回答**「切换之后�
 
 | 检查 | 结果 |
 | --- | --- |
-| 新增测试 | 连接纪律 11 项、连接生命周期契约 12 项、Web 连接生命周期 5 项、Web 运行时对照 12 项、审计计数规则 8 项 + 3 项守卫 |
+| 新增测试 | 连接纪律 11 项、连接生命周期契约 12 项、Web 连接生命周期 5 项、Web 运行时对照 12 项、审计计数规则 8 项 + 3 项守卫、CI 策略 13 项 |
 | **Bun `web` 组** | **318 → 323 用例；305 通过 / 18 跳过 / 0 失败**（修复前 293/18/**7**） |
 | **Node `web` 组** | 323 用例；**305 通过 / 0 失败**——与 Bun **逐条相同** |
 | 全量测试 | Node root：**3969 用例、3493 通过、0 失败**；Bun root：**3969 用例、3493 通过、0 失败**（同一份文件，两个 runner） |
@@ -957,11 +957,28 @@ lifecycle:crawl resource refuses a write
   the response promised a reusable connection and the server closed it anyway
 ```
 
-#### 6. 本轮自己的闸门抓到了两道**新**缺陷
+#### 6. 本轮自己的闸门抓到了三道**新**缺陷
 
 把 `web` 组放进 Bun 门禁之后，闸门立刻开始还债——它抓到的第一件事不是生产代码
-的缺陷，而是**本轮自己的测量代码**的缺陷。这两处都值得写下来，因为它们的形状
+的缺陷，而是**本轮自己的测量代码**的缺陷。这几处都值得写下来，因为它们的形状
 和 BUN-02 一模一样：**一份报告如果偶尔说错话，它就什么也没说。**
+
+**6.0 门禁在 CI 里第一次运行就失败了——因为它测量的基线不在检出里。**
+新加的守卫要重跑审计工具，而工具是**对着基线提交 `a4a8039` 量差异**的。
+`actions/checkout` 默认是**浅克隆**，那个提交根本不在里面，于是工具在
+`git ls-tree` 处崩掉，`verify` 作业——**唯一的 required check**——红了。
+三处修法：
+
+1. 跑 root 组的作业（`verify`、`bun-pilot`、`full-local-suite`）改为
+   `fetch-depth: 0`（仓库的 `.git` 只有 9.2 MB，全历史很便宜），于是守卫在 CI
+   里**真的跑**。
+2. 工具在基线缺失时抛出**能读懂的错误**（「基线提交不在这个 clone 里，先
+   `git fetch --unshallow`」），而不是从 diff 中途抛出 `fatal: not a tree object`。
+3. 守卫在基线缺失时**带理由地跳过**（和没有数据库时跳过 PostgreSQL 用例是同一个
+   形状），并且 `scripts/ci-policy.test.ts` 里另有一道守卫盯着那三处
+   `fetch-depth: 0`——**一道可以被悄悄关掉的守卫不是守卫**。
+
+这三处合起来是同一句话：**「检查跑过了」必须能被验证，而不是被假定。**
 
 **6.1 探针在关闭到达之前就采样了连接状态。**
 响应与随后的关闭是**两个事件**，后一个晚大约一毫秒到达。探针却在「响应刚被
@@ -978,12 +995,14 @@ Node 下几乎不复现，Bun 下**间歇性**失败——被 Bun 全量测试�
 数字**，小的那一个被发布。现改为：基线不存在该路径时按文件全量计入，修正后
 **未提交态与已提交态给出完全相同的数字**（5215 = 5215）。
 
-两处现在都有**回归守卫**：计数规则有 8 项单元测试；审计产物与工具输出的一致性
-有 3 项守卫，产物一旦对不上工具就**构建失败**，而不是悄悄发布一个对不上的数字。
+这三处现在都有**回归守卫**：计数规则有 8 项单元测试；审计产物与工具输出的一致性
+有 3 项守卫，产物一旦对不上工具就**构建失败**，而不是悄悄发布一个对不上的数字；
+那三处 `fetch-depth: 0` 由 `scripts/ci-policy.test.ts` 盯着，撤掉任何一处都会
+让 CI 失败。
 
-这两道缺陷合起来说明同一件事：**门禁的价值不在于它抓到了多少，而在于它抓到的
-是不是你本来会漏掉的东西。** BUN-02 藏在「Bun 从不跑 `web` 组」后面；这两道藏在
-「Bun 跑 `web` 组」后面。
+这几道缺陷合起来说明同一件事：**门禁的价值不在于它抓到了多少，而在于它抓到的
+是不是你本来会漏掉的东西。** BUN-02 藏在「Bun 从不跑 `web` 组」后面；这几道藏在
+「Bun 跑 `web` 组」后面——而其中一道，是门禁自己第一次运行就撞上的。
 
 ### J.5 代码证据索引
 
@@ -1005,6 +1024,7 @@ Node 下几乎不复现，Bun 下**间歇性**失败——被 Bun 全量测试�
 | `web` 组曾不在 Bun 门禁内 | `.github/workflows/ci.yml`（`bun-pilot` 作业）、`scripts/test-bun.ts`、`scripts/lib/test-discovery.ts` |
 | 探针在关闭到达前采样 | `packages/web-http/src/connection-lifecycle.node.ts`（`closeGraceMs`）、`packages/web-http/test/connection-lifecycle.test.ts`（延迟关闭的服务器） |
 | 代码量统计漏算新建文件 | `scripts/lib/migration-line-count.ts`（`rawMovement`）、`scripts/lib/migration-line-count.test.ts`、`scripts/runtime-migration-lines.test.ts` |
+| 守卫需要基线提交 | `docs/audit/runtime-migration-lines.ts`（基线检查）、`.github/workflows/ci.yml`（`fetch-depth: 0`）、`scripts/ci-policy.test.ts` |
 
 ### J.6 未验证事项（不做推断）
 

@@ -21,6 +21,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The full history, so the audit's line count can be measured
+          # against the commit the migration started from. A shallow clone
+          # does not have that commit, and the check that keeps the published
+          # count honest would step aside without saying why.
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
         with:
           version: "10.20.0"
@@ -300,6 +306,11 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The full history, for the same reason as the `verify` job: this job
+          # runs the root group, and the root group checks the published audit
+          # count against the commit the migration started from.
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
         with:
           version: "10.20.0"
@@ -787,6 +798,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The full history, for the same reason as the `verify` job: this job
+          # runs every group, and the root group checks the published audit
+          # count against the commit the migration started from.
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
         with:
           version: "10.20.0"

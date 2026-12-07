@@ -187,6 +187,27 @@ test("the Bun gate is not a merge blocker, and the Node gate is", () => {
   assert.match(gate, /^      - verify$/m);
 });
 
+test("every job that runs the root group checks out the full history", () => {
+  // The root group checks the published audit count against the commit the
+  // migration started from, and that commit is not in a shallow clone. The
+  // check steps aside when the history is missing — so a checkout that lost
+  // its history would switch the guard off **without failing anything**.
+  //
+  // A guard that can be switched off by accident is not a guard, so the
+  // history requirement is itself checked here.
+  for (const job of ["verify", "bun-pilot", "full-local-suite"]) {
+    const start = workflow.indexOf(`  ${job}:`);
+    assert.ok(start >= 0, `the ${job} job must exist`);
+    const end = workflow.indexOf("\n  [a-z-]+:\n", start + 1);
+    const body = workflow.slice(start, end < 0 ? workflow.length : end);
+    assert.match(
+      body,
+      /fetch-depth: 0/,
+      `the ${job} job runs the root group and needs the full history`,
+    );
+  }
+});
+
 test("security reporting guidance is reachable from the main README", () => {
   const readme = readFileSync(new URL("README.md", root), "utf8");
   const policy = readFileSync(new URL("SECURITY.md", root), "utf8");
