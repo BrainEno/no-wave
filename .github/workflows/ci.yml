@@ -21,6 +21,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The full history, so the audit's line count can be measured
+          # against the commit the migration started from. A shallow clone
+          # does not have that commit, and the check that keeps the published
+          # count honest would step aside without saying why.
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
         with:
           version: "10.20.0"
@@ -300,6 +306,11 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The full history, for the same reason as the `verify` job: this job
+          # runs the root group, and the root group checks the published audit
+          # count against the commit the migration started from.
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
         with:
           version: "10.20.0"
@@ -340,6 +351,15 @@ jobs:
       # behaviour, in the dev chain, and in the shared discovery.
       - name: Run the whole test suite with Bun's test runner
         run: pnpm test:bun:full
+      # The Web group under Bun: the same `apps/web-rr/test` files the Node
+      # gate runs. This group was **missing** from the Bun gate, and that is
+      # how seven Web tests could fail under Bun while every Bun job was
+      # green: the failures were real, but nothing ran the group that
+      # contained them. The Web tier is the tier whose transport behaviour
+      # differs between the runtimes, so it is the group that must not be
+      # left out.
+      - name: Run the Web suite with Bun's test runner
+        run: bun scripts/test-bun.ts web
       # The PostgreSQL group under Bun, against a real PostgreSQL. The Node
       # gate runs the same group in the `postgres-integration` job.
       - name: Run the PostgreSQL integration group with Bun's test runner
@@ -351,6 +371,15 @@ jobs:
       # matter and the structured log events (ADR 0060, phase T4).
       - name: Compare the API's behaviour under Node and Bun
         run: pnpm runtime:parity
+      # The Web tier under both runtimes, side by side. The API parity check
+      # above compares the API; this compares the tier that sits in front of
+      # it, including the **connection lifecycle** — whether a server's
+      # `Connection` declaration matches what it then does on the socket. That
+      # is the check that catches the class of bug where a server promises a
+      # reusable connection and closes it anyway: Node's client survives it
+      # and Bun's does not, so only a side-by-side comparison sees it.
+      - name: Compare the Web tier's behaviour under Node and Bun
+        run: pnpm runtime:web-parity
       # The same comparison on the PostgreSQL path: the two runtimes each get
       # their own schema, so the data is the same and only the runtime differs.
       - name: Compare the API's behaviour under Node and Bun on PostgreSQL
@@ -769,6 +798,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The full history, for the same reason as the `verify` job: this job
+          # runs every group, and the root group checks the published audit
+          # count against the commit the migration started from.
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
         with:
           version: "10.20.0"

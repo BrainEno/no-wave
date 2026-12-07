@@ -36,6 +36,7 @@ export type CapabilityId =
   | "sqlite-driver"
   | "sqlite-close-under-windows"
   | "string-raw-non-ascii"
+  | "connection-reuse"
   | "test-runner";
 
 /** How a runtime treats one capability. */
@@ -210,6 +211,24 @@ export const RUNTIME_CAPABILITIES: readonly RuntimeCapability[] = Object.freeze(
         "Production code contains no non-ASCII text inside `String.raw`. The one fixture that did was rewritten to spell the escape out, which yields byte-identical output under both runtimes.",
       evidence:
         "Upstream issue oven-sh/bun#8745; fixed only in 1.4.6-canary at the time of writing.",
+    },
+    {
+      id: "connection-reuse",
+      title: "Reusing a connection after the server closed it",
+      node: {
+        support: "different",
+        detail:
+          "`fetch` recovers from a pooled connection that the server closed: the request is retried on a fresh connection, so the failure does not reach the caller.",
+      },
+      bun: {
+        support: "different",
+        detail:
+          "`fetch` returns the pooled connection to its pool and the **next** request on it fails with `ECONNRESET` instead of being answered.",
+      },
+      remedy:
+        "The server never closes a connection it promised to keep. A response whose request body was left unread carries `Connection: close` and says so, so no client pools a connection that is about to die. The comparison is measured on a raw socket by `pnpm runtime:web-parity`.",
+      evidence:
+        "ADR 0062; audit §F.2.2 (measured: seven Web tests failed under Bun with `ECONNRESET` and passed under Node).",
     },
     {
       id: "test-runner",

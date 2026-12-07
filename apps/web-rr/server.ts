@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { safeLogPath, writeLogLine } from "@no-wave/web-http/log";
 import { runtimeIdentityFields } from "@no-wave/web-http/runtime";
+import { closeConnectionAfterUnreadBody } from "@no-wave/web-http/connection";
 import { createRequestListener } from "@react-router/node";
 import { compressResponse } from "./compression.ts";
 import { createWebClientAddressBridge } from "@no-wave/web-http/client-address";
@@ -184,6 +185,13 @@ function serveHealthCheck(response: ServerResponse): void {
 }
 
 const server = createServer(intake.httpOptions, (request: IncomingMessage, response: ServerResponse) => {
+  // A refused write answers while the request body is still unread. The bytes
+  // of that body are still in the socket, so the connection cannot be reused:
+  // the next request on it would start in the middle of the last one. The
+  // connection is closed, and the response says so — the same discipline the
+  // API follows (ADR 0058), and the reason a Bun client sees a 403 rather
+  // than a reset.
+  closeConnectionAfterUnreadBody(request, response);
   // Establish the fail-closed baseline before health, shutdown, malformed URL,
   // static-file or framework handling. HTML replaces only the resource CSP with
   // its sealed script hashes; media/feed resource policies remain intact.
