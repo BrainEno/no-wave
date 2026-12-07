@@ -6,6 +6,12 @@ import { DomainError, RateLimitError } from "../../domain/errors.ts";
 import { AuthenticationConfigurationError, createAuthContext } from "../../security/authentication.ts";
 import { isRecord } from "../../domain/validation.ts";
 import type { ApplicationServices } from "../../application/services.ts";
+import { markBodyRead, requestHasBody } from "./protocol.ts";
+
+// The transport contract decides whether a request carries a body; the routes
+// ask the same question, so it is answered in one place and re-exported here
+// for the callers that already import the rest of the transport from here.
+export { requestHasBody };
 
 export const JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
@@ -39,31 +45,6 @@ export function sendJson(response: ServerResponse, status: number, body: unknown
 
 export function sendBadInput(response: ServerResponse, message = "Invalid query parameters."): void {
   sendJson(response, 400, { error: { code: "BAD_USER_INPUT", message } });
-}
-
-/**
- * Whether the request carries a body that the handler would have to read.
- *
- * `content-length: 0` is a *declaration that there is no body*, not a body.
- * Reverse proxies, API gateways and some HTTP clients add that header to
- * bodyless requests, so testing whether the header is *present* — rather than
- * whether the declared length is greater than zero — made every such request
- * answer 400 on endpoints that take no body at all: ending a device session
- * and deleting an uploaded image became impossible behind a gateway that
- * normalises the header.
- *
- * `transfer-encoding` still counts as a body: a chunked request may carry
- * bytes, and the handler will not read them.
- *
- * This is the one place that decides it. `readJsonObject` and
- * `readRawImageBody` use it to decide whether they must close the connection
- * instead of draining, and the routes that take no body use it to decide
- * whether they must refuse the request.
- */
-export function requestHasBody(request: IncomingMessage): boolean {
-  const declaredLength = request.headers["content-length"];
-  return request.headers["transfer-encoding"] !== undefined ||
-    (typeof declaredLength === "string" && /^\d+$/.test(declaredLength) && BigInt(declaredLength) > 0n);
 }
 
 /**
@@ -371,6 +352,10 @@ export async function readJsonObject(request: IncomingMessage, maxBytes = MAX_JS
     };
 
     const onEnd = () => {
+      // The body arrived whole, so the socket holds nothing that the next
+      // request could start in the middle of: the connection may be kept —
+      // whether or not the bytes turn out to be JSON.
+      markBodyRead(request);
       let parsed: unknown;
       try {
         parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
@@ -574,7 +559,12 @@ export function readRawImageBody(request: IncomingMessage, maxBytes = MAX_IMAGE_
       }
       chunks.push(buffer);
     };
-    const onEnd = () => finish({ ok: true, bytes: Buffer.concat(chunks, size) });
+    const onEnd = () => {
+      // The upload arrived whole, so the socket holds nothing that the next
+      // request could start in the middle of: the connection may be kept.
+      markBodyRead(request);
+      finish({ ok: true, bytes: Buffer.concat(chunks, size) });
+    };
     const onError = () => finish({ ok: false, status: 400, code: "BAD_USER_INPUT", message: "The image request body could not be read.", closeConnection: true }, true);
     const onAborted = () => finish({ ok: false, status: 400, code: "BAD_USER_INPUT", message: "The image request body was interrupted.", closeConnection: true }, true);
     request.on("data", onData);

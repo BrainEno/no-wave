@@ -380,6 +380,17 @@ jobs:
       # and Bun's does not, so only a side-by-side comparison sees it.
       - name: Compare the Web tier's behaviour under Node and Bun
         run: pnpm runtime:web-parity
+      # The API's **transport** under both runtimes, side by side, over raw
+      # sockets: the requests the parser rejects (a malformed chunk, an
+      # unknown transfer encoding, the asterisk-form target) and the promises
+      # the transport makes about the connection. The API parity check above
+      # compares the API's *answers*; this compares the layer beneath them,
+      # where the two runtimes' HTTP parsers disagree. Before ADR 0063 the
+      # same malformed request got a bodyless `400` under Node and the
+      # application's `401` under Bun — and under Bun a client that sent more
+      # bytes than it declared got **two** answers on one connection.
+      - name: Compare the API's transport under Node and Bun
+        run: pnpm runtime:api-wire-parity
       # The same comparison on the PostgreSQL path: the two runtimes each get
       # their own schema, so the data is the same and only the runtime differs.
       - name: Compare the API's behaviour under Node and Bun on PostgreSQL
