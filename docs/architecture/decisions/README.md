@@ -69,6 +69,7 @@ which of two `0011`s meant what.
 | [0059](0059-identity-mail-through-a-private-outbox.md) | 身份邮件通过加密 outbox 异步投递 | Accepted | Done | 2026-12-03 |
 | [0060](0060-runtime-neutral-launcher-and-staged-bun-migration.md) | 运行时无关的启动器与分阶段的 Bun 迁移 | Accepted | Partial | 2026-12-04 |
 | [0061](0061-runtime-migration-phase-6-data-layer-web-tier-and-install-integrity.md) | 把迁移做到底：数据层能力对齐、第二个服务可切换与安装完整性 | Accepted | Done | 2026-12-06 |
+| [0062](0062-runtime-migration-phase-7-connection-lifecycle-and-web-tier-parity.md) | 连接的生命周期由声明与行为共同决定，Web 层也纳入运行时对照 | Accepted | Done | 2026-12-06 |
 
 The status column carries the leading word of each file's `- Status:` line —
 read the file for the qualifier ("Superseded by ADR 0012", "Accepted as the

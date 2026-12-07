@@ -358,6 +358,18 @@ TypeError: ECONNRESET: The socket connection was closed unexpectedly.
 
 同样文件在 Node 下 24/24 通过。这不仅是测试问题：**任何用 Bun 写的 BFF 客户端访问这个 API 都会踩到**。
 
+> **结论（2026-12-06，T7）：已关闭，见 [ADR 0062](../architecture/decisions/0062-runtime-migration-phase-7-connection-lifecycle-and-web-tier-parity.md) 与 §J.4d。**
+>
+> 根因**不在 Bun 的客户端**，而在**服务端在说谎**：被拒绝的写入没有读请求体，
+> 那些字节仍在 socket 里，于是连接不能复用；但响应照旧声明 `Connection:
+> keep-alive`，随后 socket 被关掉。Node 的客户端能扛住这种死连接，Bun 的不能
+> ——它把死连接放回池里，下一条请求于是 `ECONNRESET`。
+>
+> 修复是**让声明与行为一致**：请求体未被读完时，响应带 `Connection: close`。
+> 这条纪律在 Node 与 Bun 下是同一段代码（两个运行时的 `readableDidRead` /
+> `readableEnded` 语义逐条相同），且只作用于「拒绝且没读 body」的路径——真正读了
+> body 的写入仍然复用连接。
+
 #### F.2.3 `bun --test` 不能替代 `node --test`
 
 ```
@@ -608,16 +620,16 @@ api.github.com/rate_limit：
 
 ### Bun 兼容性专项（若迁移）
 
-| # | 问题 | 证据 | 等级 |
-| --- | --- | --- | --- |
-| **BUN-01** | `fetch` 注入 `content-length: 0` | §F.2.1 | 阻塞 |
-| **BUN-02** | 早 4xx 不读 body 时客户端 `ECONNRESET` | §F.2.2 | 阻塞 |
-| **BUN-03** | `--env-file-if-exists=` 静默失效 | §F.2.4 | 阻塞（静默） |
-| **BUN-04** | `NODE_OPTIONS=--use-system-ca` 静默失效 | §F.2.5 | 阻塞（静默） |
-| **BUN-05** | `--test` 不兼容 `node:test`；`bun test` 46 失败 | §F.2.3 | 阻塞 |
-| **BUN-06** | Windows `node:sqlite` close 句柄（EBUSY） | oven-sh/bun#40001；本仓库 121 处 `.prepare` | 未验证的高风险 |
-| **BUN-07** | CJS/TS 导出形状差异 | §F.2.6 | 低 |
-| **BUN-08** | `patchedDependencies`（3 个 patch，含 `vite`）语义缺失 | `pnpm-workspace.yaml:20-23` | 中 |
+| # | 问题 | 证据 | 等级 | 状态 |
+| --- | --- | --- | --- | --- |
+| **BUN-01** | `fetch` 注入 `content-length: 0` | §F.2.1 | 阻塞 | **已关**（ADR 0060） |
+| **BUN-02** | 早 4xx 不读 body 时客户端 `ECONNRESET` | §F.2.2、§J.5 | 阻塞 | **已关**（ADR 0062） |
+| **BUN-03** | `--env-file-if-exists=` 静默失效 | §F.2.4 | 阻塞（静默） | **已关**（ADR 0060） |
+| **BUN-04** | `NODE_OPTIONS=--use-system-ca` 静默失效 | §F.2.5 | 阻塞（静默） | **已关**（ADR 0060） |
+| **BUN-05** | `--test` 不兼容 `node:test`；`bun test` 46 失败 | §F.2.3 | 阻塞 | **已关**（ADR 0060/0062） |
+| **BUN-06** | Windows `node:sqlite` close 句柄（EBUSY） | oven-sh/bun#40001；本仓库 121 处 `.prepare` | 未验证的高风险 | **已降级**（ADR 0061：Bun+Windows 拒绝启动） |
+| **BUN-07** | CJS/TS 导出形状差异 | §F.2.6 | 低 | 已记录 |
+| **BUN-08** | `patchedDependencies`（3 个 patch，含 `vite`）语义缺失 | `pnpm-workspace.yaml:20-23` | 中 | **已关**（ADR 0061：`pnpm patches:check`） |
 
 ---
 
@@ -725,9 +737,15 @@ api.github.com/rate_limit：
 
 **代码量**（`docs/audit/runtime-migration-lines.ts`，产物
 `docs/audit/runtime-migration-line-count.json`）：以**迁移开始前**的基线提交
-`a4a8039` 为准，迁移新增**生产代码 4047 行**（净 4026），满足 ≥2000 行的要求。同一工具另给出两个更严格
-的口径作为下限参考：**去重后的可执行新行 1270 行**、再扣除与基线已有代码同文的行后
-**1132 行**。三个数字都写进了产物文件，不做只报最好口径的选择。
+`a4a8039` 为准，迁移新增**生产代码 5215 行**（净 5194），满足 ≥2000 行的要求。同一工具另给出两个更严格
+的口径作为下限参考：**去重后的可执行新行 1576 行**、再扣除与基线已有代码同文的行后
+**1404 行**。三个数字都写进了产物文件，不做只报最好口径的选择。
+
+> 口径修正（第七轮）：`rawMovement` 原先只用 `git diff --numstat <base> -- <file>` 读取
+> 行数，而 git 的 diff **只认索引里已知的路径**——迁移新建的生产文件在提交前完全不被计入，
+> 于是「新增行数」被系统性低估（本轮 4 个新生产文件共 1112 行未计）。现改为：基线不存在该
+> 路径时按文件全量计入新增行。修正后 **fallback 口径与 git 索引口径给出完全相同的数字**
+> （5215 = 5215），计数不再随文件是否已提交而漂移。
 
 ### J.4c 第二轮迁移：数据层、第二个服务与安装完整性（T6，2026-12-06 实现）
 
@@ -867,7 +885,105 @@ CI 的 `verify` job 会跑它。
 | 新增命令 | `pnpm patches:check`（3 个 patch 全部确认落树）、`pnpm runtime:inventory`（6 个角色，0 漂移）、`pnpm runtime:doctor --json` |
 | 全量测试 | Node root：**3921 用例、3445 通过、0 失败**；Bun root：**3921 用例、3445 通过、0 失败**（同一份文件，两个 runner） |
 | 运行时一致性 | `pnpm runtime:parity`：12 个探针在 Node 与 Bun 下**逐条相同** |
-| 代码量 | 生产新增 **4047 行**（净 4026）；去重后的可执行新行 **1270 行**；保守口径 **1132 行**——三个口径都 ≥1000 |
+| 代码量 | 生产新增 **4047 行**（净 4026）；去重后的可执行新行 **1270 行**；保守口径 **1132 行**——三个口径都 ≥1000（**该轮收尾时的计数**；第七轮修正了新增行的统计口径，见 §J.4d） |
+
+### J.4d 第三轮迁移：连接生命周期与 Web 层运行时对照（T7，2026-12-06 实现）
+
+T6 把运行时变成了可声明的选择，但**没有回答**「切换之后是安全的吗」。T7 的起点
+是一个被 Bun 门禁漏掉的失败：`bun scripts/test-bun.ts web` 给出 **293 通过 /
+18 跳过 / 7 失败**，七个失败全是 `ECONNRESET`；同样这批用例在 Node 下全绿。
+
+#### 1. 根因：服务端在说谎
+
+用裸 socket 抓原始响应（`/tmp/bun02/raw2.mjs`）可以看到：**Node 与 Bun 的 Web
+服务都回答 `Connection: keep-alive`，随后 socket 被关掉**。
+
+关掉它的是 Web 自己的 intake 层（`apps/web-rr/upstream/intake.ts`）：响应先结束，
+而请求体**没人读**，于是 intake 必须销毁请求（否则那些字节会变成下一条请求）。
+**销毁是对的，说 keep-alive 是错的。** 客户端把这条连接放回池里，下一条请求于是
+`ECONNRESET`。
+
+四组对照实验把因果链钉死（每一步只改一个变量）：
+
+| 实验 | 结果 | 结论 |
+| --- | --- | --- |
+| 修掉「说谎」，其余不动 | 声明变 `connection: close`，socket 仍被关 | **声明与行为一致**，客户端不再复用 |
+| 只关掉 intake 的 `request.destroy()` | socket **不再**被关（仍是 keep-alive） | 关闭确实来自 intake 的销毁 |
+| 两者都关 | socket 不再被关，但 body 仍在 socket 里 | 「不销毁」不是答案——字节会变成下一条请求 |
+| 生产 Web 进程内、写响应头的那一刻 | `{"didRead":false,"ended":false,"complete":false}` | body **确实**没被读，判据成立 |
+
+真正读了 body 的写入路由（`POST /api/auth/login`）在两个运行时下都回答
+`keep-alive`，连接照旧复用——这条纪律**只**作用于「拒绝且没读 body」的路径。
+
+#### 2. 两个运行时在判据上完全一致
+
+`readableDidRead` / `readableEnded` 的语义在 Node 24.23.0 与 Bun 1.4.5 下**逐条
+相同**（实测：未读 → `false/false`；读到末尾 → `true/true`；读了一半 →
+`false/false`）。所以连接纪律**不依赖运行时**，不需要任何运行时分支。
+
+#### 3. 本轮的证据
+
+| 检查 | 结果 |
+| --- | --- |
+| 新增测试 | 连接纪律 11 项、连接生命周期契约 12 项、Web 连接生命周期 5 项、Web 运行时对照 12 项、审计计数规则 8 项 + 3 项守卫 |
+| **Bun `web` 组** | **318 → 323 用例；305 通过 / 18 跳过 / 0 失败**（修复前 293/18/**7**） |
+| **Node `web` 组** | 323 用例；**305 通过 / 0 失败**——与 Bun **逐条相同** |
+| 全量测试 | Node root：**3969 用例、3493 通过、0 失败**；Bun root：**3969 用例、3493 通过、0 失败**（同一份文件，两个 runner） |
+| `web-http` 组 | 592 用例；592 通过 / 0 失败（Node 与 Bun 同） |
+| 新增命令 | `pnpm runtime:web-parity`——两个生产 Web 进程并排对照 |
+| 并排对照 | 3 个连接生命周期探针 + 6 个回答探针，**0 差异**（修复后） |
+| 对照的**反证** | 撤掉修复后同一命令报 **4 条差异**，并以退出码 1 退出 |
+| CI 闸门 | Bun 的 `bun-pilot` 作业新增 `bun scripts/test-bun.ts web`；新增 `pnpm runtime:web-parity` 步骤 |
+| 代码量 | 生产新增 **5215 行**（净 5194）；去重后的可执行新行 **1576 行**；保守口径 **1404 行**——三个口径都 ≥1000 |
+| 计数口径修正 | 新增行的统计从「git diff 索引内路径」改为「基线不存在的路径按全量计入」，修正后**未提交态与已提交态给出同一组数字**（5215 = 5215） |
+
+#### 4. 为什么这道缺陷能活一整轮
+
+两个原因，都已修：
+
+1. **服务端在说谎**（根因）——已由 ADR 0062 的连接纪律关闭。
+2. **`web` 组从未在 Bun 下跑过**——Bun 的 pilot 只跑 `packages/web-http` 与
+   `root`。七个真实失败因此从未出现在任何一份 CI 报告里。现在 `web` 组进入 Bun
+   门禁，与 Node 门禁跑**同一批**文件。
+
+#### 5. 新增的对照闸门能抓住这一类
+
+`pnpm runtime:web-parity` 在**裸 socket** 上测连接生命周期（`fetch` 的连接池会
+把要测的东西藏起来，而连接池正是两个运行时的差异所在）。撤掉修复后它报出的
+四条差异**逐条指名**了违约：
+
+```
+lifecycle:crawl resource refuses a write
+  the response promised a reusable connection and the server closed it anyway
+```
+
+#### 6. 本轮自己的闸门抓到了两道**新**缺陷
+
+把 `web` 组放进 Bun 门禁之后，闸门立刻开始还债——它抓到的第一件事不是生产代码
+的缺陷，而是**本轮自己的测量代码**的缺陷。这两处都值得写下来，因为它们的形状
+和 BUN-02 一模一样：**一份报告如果偶尔说错话，它就什么也没说。**
+
+**6.1 探针在关闭到达之前就采样了连接状态。**
+响应与随后的关闭是**两个事件**，后一个晚大约一毫秒到达。探针却在「响应刚被
+解析出来」的那一刻采样，于是把一个**正确关闭**的服务器报告成「保留了连接」。
+Node 下几乎不复现，Bun 下**间歇性**失败——被 Bun 全量测试抓到（12 次里中 2 次）。
+修法是：采样之前先给关闭一个**宽限期**（60 毫秒，关闭一旦到达就立刻返回）。
+回归测试用一台**延迟关闭**的服务器把间隔拉宽，于是「撤销修复 → 每次都失败」
+（实测 8/8），而不是「偶尔失败」。
+
+**6.2 审计的代码量统计漏算了本轮新建的生产文件。**
+`rawMovement` 只读 `git diff --numstat`，而 **git 的 diff 只认索引里已知的路径**——
+迁移**新建**的生产文件在提交前完全不被计入。于是「新增行数」被系统性低估
+（本轮 4 个新生产文件共 1112 行未计），而且**同一份交付会随是否已提交给出两个
+数字**，小的那一个被发布。现改为：基线不存在该路径时按文件全量计入，修正后
+**未提交态与已提交态给出完全相同的数字**（5215 = 5215）。
+
+两处现在都有**回归守卫**：计数规则有 8 项单元测试；审计产物与工具输出的一致性
+有 3 项守卫，产物一旦对不上工具就**构建失败**，而不是悄悄发布一个对不上的数字。
+
+这两道缺陷合起来说明同一件事：**门禁的价值不在于它抓到了多少，而在于它抓到的
+是不是你本来会漏掉的东西。** BUN-02 藏在「Bun 从不跑 `web` 组」后面；这两道藏在
+「Bun 跑 `web` 组」后面。
 
 ### J.5 代码证据索引
 
@@ -884,6 +1000,11 @@ CI 的 `verify` job 会跑它。
 | 审核链未实现 | `docs/architecture/decisions/0026-*.md` |
 | TS7 是原生编译器 | `node_modules/typescript/lib/tsc.js`（`execve` 原生 exe） |
 | patch 依赖 | `pnpm-workspace.yaml:20-23` |
+| 连接声明与行为必须一致 | `packages/web-http/src/connection-lifecycle.node.ts`（契约与探针）、`packages/web-http/src/connection.node.ts`（纪律）、ADR 0062 |
+| Web 层未读 body 即拒绝 | `apps/web-rr/app/lib/crawl-response.server.ts`（405 路径）、`apps/web-rr/upstream/intake.ts`（销毁未读请求） |
+| `web` 组曾不在 Bun 门禁内 | `.github/workflows/ci.yml`（`bun-pilot` 作业）、`scripts/test-bun.ts`、`scripts/lib/test-discovery.ts` |
+| 探针在关闭到达前采样 | `packages/web-http/src/connection-lifecycle.node.ts`（`closeGraceMs`）、`packages/web-http/test/connection-lifecycle.test.ts`（延迟关闭的服务器） |
+| 代码量统计漏算新建文件 | `scripts/lib/migration-line-count.ts`（`rawMovement`）、`scripts/lib/migration-line-count.test.ts`、`scripts/runtime-migration-lines.test.ts` |
 
 ### J.6 未验证事项（不做推断）
 

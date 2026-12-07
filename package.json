@@ -38,6 +38,7 @@
     "test:bun": "bun scripts/test-bun.ts web-http",
     "test:bun:full": "bun scripts/test-bun.ts root",
     "runtime:parity": "node scripts/runtime-parity.ts",
+    "runtime:web-parity": "node scripts/runtime-web-parity.ts",
     "runtime:doctor": "node scripts/runtime-doctor.ts",
     "patches:check": "node scripts/check-patches.ts",
     "runtime:inventory": "node scripts/runtime-inventory.ts",

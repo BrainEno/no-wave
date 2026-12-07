@@ -3,6 +3,13 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { parse } from "@babel/parser";
 
+import {
+  changedLines,
+  rawMovement,
+  type GitRunner,
+  type SourceReader,
+} from "../../scripts/lib/migration-line-count.ts";
+
 /**
  * The executable-line count for the Node.js/Bun runtime migration.
  *
@@ -40,6 +47,8 @@ const scope = [
   "apps/api/src/server.ts",
   "apps/web-rr/healthcheck.mjs",
   "apps/web-rr/server.ts",
+  "packages/web-http/src/connection-lifecycle.node.ts",
+  "packages/web-http/src/connection.node.ts",
   "packages/web-http/src/runtime.ts",
   "scripts/check-patches.ts",
   "scripts/dev.ts",
@@ -52,11 +61,13 @@ const scope = [
   "scripts/lib/runtime-hazards.ts",
   "scripts/lib/runtime-inventory.ts",
   "scripts/lib/runtime-parity.ts",
+  "scripts/lib/web-parity.ts",
   "scripts/lib/runtime-target.ts",
   "scripts/run.ts",
   "scripts/runtime-doctor.ts",
   "scripts/runtime-inventory.ts",
   "scripts/runtime-parity.ts",
+  "scripts/runtime-web-parity.ts",
 ];
 
 /**
@@ -125,7 +136,11 @@ function executableLines(source: string): Set<number> {
       excluded.some(([start, end]) => t.start >= start && t.end <= end)
     )
       continue;
-    if (["{", "}", "(", ")", "[", "]", ";", ",", ":", ".", "eof"].includes(t.type.label ?? ""))
+    if (
+      ["{", "}", "(", ")", "[", "]", ";", ",", ":", ".", "eof"].includes(
+        t.type.label ?? "",
+      )
+    )
       continue;
     for (let line = t.loc.start.line; line <= t.loc.end.line; line++)
       lines.add(line);
@@ -155,13 +170,13 @@ for (const file of baselineFiles) {
  * the delivery is measured against: production source lines the migration
  * added. Tests, documentation, configuration and generated artifacts are not
  * production sources and are not in the scope list at all.
+ *
+ * The rules live in `scripts/lib/migration-line-count.ts` so that the
+ * compiler, the linter and the test runner can reach them; `docs/audit/` is
+ * outside every TypeScript project.
  */
-function rawMovement(file: string): { added: number; deleted: number } {
-  const output = git("diff", "--numstat", base, "--", file).trim();
-  if (!output) return { added: 0, deleted: 0 };
-  const [added, deleted] = output.split("\t");
-  return { added: Number(added), deleted: Number(deleted) };
-}
+const runGit: GitRunner = (args) => git(...args);
+const readSource: SourceReader = (file) => readFileSync(file, "utf8");
 
 const seenNew = new Set<string>();
 const results: {
@@ -185,29 +200,12 @@ for (const file of scope) {
     /* A file that did not exist at the baseline is entirely new. */
   }
   const oldText = new Set(original.split("\n").map(normalize));
-  const changed = new Set<number>();
-  if (!original) {
-    for (let n = 1; n <= source.split("\n").length; n++) changed.add(n);
-  } else {
-    const diff = git("diff", "--unified=0", "--ignore-all-space", base, "--", file);
-    let line = 0;
-    for (const row of diff.split("\n")) {
-      const hunk = /^@@ .* \+(\d+)/.exec(row);
-      if (hunk) {
-        line = Number(hunk[1]);
-        continue;
-      }
-      if (row.startsWith("+++") || row.startsWith("---")) continue;
-      if (row.startsWith("+")) {
-        changed.add(line);
-        line += 1;
-      } else if (row.startsWith(" ")) line += 1;
-    }
-  }
+  const changed = changedLines(file, base, runGit, readSource);
   const executable = executableLines(source);
   const content = source.split("\n");
   const executableChanged = [...changed].filter(
-    (line) => executable.has(line) && !oldText.has(normalize(content[line - 1])),
+    (line) =>
+      executable.has(line) && !oldText.has(normalize(content[line - 1])),
   );
   const unique = executableChanged.filter((line) => {
     const text = normalize(content[line - 1]);
@@ -221,7 +219,7 @@ for (const file of scope) {
   const conservative = unique.filter(
     (line) => !baselineLines.has(normalize(content[line - 1])),
   );
-  const movement = rawMovement(file);
+  const movement = rawMovement(file, base, runGit, readSource);
   results.push({
     file,
     sha256: createHash("sha256").update(source).digest("hex"),

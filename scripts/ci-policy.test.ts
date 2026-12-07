@@ -160,6 +160,33 @@ test("repository publishes the Apache 2.0 license and links it from both READMEs
   }
 });
 
+test("the Bun gate runs the Web group, so a Web-only incompatibility cannot hide", () => {
+  // The `web` group was **missing** from the Bun gate for a whole round, and
+  // seven real failures lived in it the entire time: nothing ran those files
+  // under Bun, so nothing reported them. The group is the Web tier's
+  // transport behaviour, which is exactly where the two runtimes differ.
+  const job = workflow.slice(
+    workflow.indexOf("  bun-pilot:"),
+    workflow.indexOf("^  [a-z-]+:$", workflow.indexOf("  bun-pilot:") + 20),
+  );
+  assert.ok(job.length > 0, "the bun-pilot job must exist");
+  assert.match(job, /bun scripts\/test-bun\.ts web\b/);
+  // And the side-by-side comparison of the Web tier's two runtimes.
+  assert.match(job, /runtime:web-parity/);
+});
+
+test("the Bun gate is not a merge blocker, and the Node gate is", () => {
+  // A Bun upgrade must not be able to block a merge, and the gate must not
+  // quietly grow a second pipeline that only half the repository runs.
+  const gate = workflow.slice(workflow.indexOf("  required-checks:"));
+  assert.equal(
+    /bun-pilot/.test(gate),
+    false,
+    "the Bun pilot is observed on every push, not required for a merge",
+  );
+  assert.match(gate, /^      - verify$/m);
+});
+
 test("security reporting guidance is reachable from the main README", () => {
   const readme = readFileSync(new URL("README.md", root), "utf8");
   const policy = readFileSync(new URL("SECURITY.md", root), "utf8");
