@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createRestHandler } from "./transport/rest/handler.ts";
+import { createProtocolGuard, sendProtocolError } from "./transport/rest/protocol.ts";
 import { collectionReadTimeout } from "./transport/rest/collection-read-budget.ts";
 import { configureJsonCollectionOutput, jsonCollectionOutputSettings } from "./transport/rest/json-collection-budget.ts";
 import { createApplicationServices } from "./application/services.ts";
@@ -79,6 +80,11 @@ export function createApiServer({
   const readiness = createApiReadiness({ services, env });
   const http = apiHttpSettings(env);
   const collectionOutput = jsonCollectionOutputSettings(env);
+  // The transport contract: an answer for a request whose body nobody read
+  // closes the connection, and a request the parser rejected is answered with
+  // the API's own protocol error rather than with the runtime's. See
+  // `transport/rest/protocol.ts`.
+  const protocol = createProtocolGuard();
   const handleRequest = async (request: IncomingMessage, response: ServerResponse) => {
     const startedAt = process.hrtime.bigint();
     const observation = observability.beginRequest(request, response);
@@ -96,6 +102,17 @@ export function createApiServer({
     });
     if (!lifecycle.admit(request, response)) return;
     try {
+      // The asterisk-form target asks for the server's capabilities, and this
+      // API has none to advertise: it answers the same canonical protocol
+      // error the transport writes for a request the parser rejects. It has
+      // to be answered here rather than left to the router, because the two
+      // runtimes disagree about the target itself — Node's parser accepts it
+      // and hands it over, Bun's parser rejects it — and the answer must not
+      // depend on which runtime is deployed.
+      if (request.url === "*") {
+        sendProtocolError(response);
+        return;
+      }
       const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
       const probeMethod = request.method === "GET" || request.method === "HEAD";
       if (probeMethod && pathname === "/health") {
@@ -166,6 +183,7 @@ export function createApiServer({
   // would be an unhandled rejection, which ends the whole process. The last
   // resort is local instead: log it and drop only this connection.
   const server = createServer({ ...http, connectionsCheckingInterval: Math.min(1000, http.headersTimeout, http.requestTimeout) }, (request, response) => {
+    protocol.begin(request, response);
     handleRequest(request, response).catch((error: unknown) => {
       logger({
         level: "error",
@@ -174,6 +192,15 @@ export function createApiServer({
       });
       response.destroy();
     });
+  });
+  // The transport owns the answer for a request the parser rejected. Without
+  // this handler the runtime owns it, and the two runtimes own it differently:
+  // Node writes a bodyless `400` and drops the connection, Bun writes nothing
+  // and lets the application's answer through. The same malformed request
+  // would then get two different contracts depending on the runtime — and,
+  // under Bun, a second answer on a connection that already had one.
+  server.on("clientError", (error, socket) => {
+    protocol.clientError(error, socket as unknown as import("node:net").Socket);
   });
   const lifecycle = createHttpLifecycle(server, { env, log: logger });
   apiRuntimes.set(server, { lifecycle, readiness, collections, closeImportRequests: handleRest.close, drainImportRequests: handleRest.drain });

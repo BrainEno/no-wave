@@ -410,6 +410,13 @@ api.github.com/rate_limit：
 
 两者都能工作，但**导出形状不同**。构建工具（prettier/playwright 的 patch 依赖它）在 Bun 下属于未验证路径。
 
+#### F.2.7（实测补充）API 传输层的协议错误由运行时给出
+
+本轮（T8）在裸 socket 上实测：API **没有**接管 `clientError`，于是「解析器拒绝
+了这个请求」的答案由**运行时**给出，而两个运行时给出的方式不同——Node 写一个
+没有 body 的 `400`，Bun 什么都不写、让应用的 `401` 走到线上。同一串畸形字节，两
+种契约，且两个运行时**谁先到**的顺序也不同。详见 §J.4e 与 ADR 0063。
+
 ### F.3 迁移收益：实测（不是官方 benchmark）
 
 | 指标 | Node 24.23.0 | Bun 1.4.5 | 差异 | 对本项目的实际意义 |
@@ -630,6 +637,8 @@ api.github.com/rate_limit：
 | **BUN-06** | Windows `node:sqlite` close 句柄（EBUSY） | oven-sh/bun#40001；本仓库 121 处 `.prepare` | 未验证的高风险 | **已降级**（ADR 0061：Bun+Windows 拒绝启动） |
 | **BUN-07** | CJS/TS 导出形状差异 | §F.2.6 | 低 | 已记录 |
 | **BUN-08** | `patchedDependencies`（3 个 patch，含 `vite`）语义缺失 | `pnpm-workspace.yaml:20-23` | 中 | **已关**（ADR 0061：`pnpm patches:check`） |
+| **BUN-09** | API 的协议错误由运行时给出，两边不同 | §F.2.6、§J.4e | 中 | **已关**（ADR 0063） |
+| **BUN-10** | 同一连接上出现**两个** HTTP 答案（只有 Bun）：解析错误与应用答案都上线 | §J.4e | 中 | **已关**（ADR 0063 规则 22、23） |
 
 ---
 
@@ -737,9 +746,9 @@ api.github.com/rate_limit：
 
 **代码量**（`docs/audit/runtime-migration-lines.ts`，产物
 `docs/audit/runtime-migration-line-count.json`）：以**迁移开始前**的基线提交
-`a4a8039` 为准，迁移新增**生产代码 5215 行**（净 5194），满足 ≥2000 行的要求。同一工具另给出两个更严格
-的口径作为下限参考：**去重后的可执行新行 1576 行**、再扣除与基线已有代码同文的行后
-**1404 行**。三个数字都写进了产物文件，不做只报最好口径的选择。
+`a4a8039` 为准，迁移新增**生产代码 5240 行**（净 5219），满足 ≥2000 行的要求。同一工具另给出两个更严格
+的口径作为下限参考：**去重后的可执行新行 1582 行**、再扣除与基线已有代码同文的行后
+**1410 行**。三个数字都写进了产物文件，不做只报最好口径的选择。
 
 > 口径修正（第七轮）：`rawMovement` 原先只用 `git diff --numstat <base> -- <file>` 读取
 > 行数，而 git 的 diff **只认索引里已知的路径**——迁移新建的生产文件在提交前完全不被计入，
@@ -934,7 +943,7 @@ T6 把运行时变成了可声明的选择，但**没有回答**「切换之后�
 | 并排对照 | 3 个连接生命周期探针 + 6 个回答探针，**0 差异**（修复后） |
 | 对照的**反证** | 撤掉修复后同一命令报 **4 条差异**，并以退出码 1 退出 |
 | CI 闸门 | Bun 的 `bun-pilot` 作业新增 `bun scripts/test-bun.ts web`；新增 `pnpm runtime:web-parity` 步骤 |
-| 代码量 | 生产新增 **5215 行**（净 5194）；去重后的可执行新行 **1576 行**；保守口径 **1404 行**——三个口径都 ≥1000 |
+| 代码量 | 生产新增 **5240 行**（净 5219）；去重后的可执行新行 **1582 行**；保守口径 **1410 行**——三个口径都 ≥1000 |
 | 计数口径修正 | 新增行的统计从「git diff 索引内路径」改为「基线不存在的路径按全量计入」，修正后**未提交态与已提交态给出同一组数字**（5215 = 5215） |
 
 #### 4. 为什么这道缺陷能活一整轮
@@ -1004,6 +1013,173 @@ Node 下几乎不复现，Bun 下**间歇性**失败——被 Bun 全量测试�
 是不是你本来会漏掉的东西。** BUN-02 藏在「Bun 从不跑 `web` 组」后面；这几道藏在
 「Bun 跑 `web` 组」后面——而其中一道，是门禁自己第一次运行就撞上的。
 
+### J.4e 第四轮迁移：API 的传输层契约（T8，2026-12-07 实现）
+
+T7 让 **Web 层**的连接生命周期变成「声明与行为一致」。**API 层**的同一个问题一直
+没有被问过，而 API 才是那个先拒绝、不读 body 的服务。T8 的起点是同一个方法：
+**裸 socket**。
+
+#### 1. 先量出来：4 处差异，而且是确定的
+
+`pnpm runtime:parity` 比较 API 的**答案**，不比较**到不了应用的请求**，也不比较
+传输层对连接的承诺。16 个原始字节请求，两个运行时有 **4 处不同**：
+
+| 请求 | Node | Bun |
+| --- | --- | --- |
+| `OPTIONS *` | `404` + JSON 信封，`keep-alive` | `400`，**无 body**，`close` |
+| `OPTIONS *` 带 body | 同上 | 同上 |
+| 畸形 chunk | `400`，**无 body** | `401` + JSON 信封 |
+| 未知 `Transfer-Encoding` | `400`，**无 body** | `401` + JSON 信封 |
+
+两个运行时**各自**连续 5 次结果完全一致，所以这不是抖动，是**确定性的**契约差异。
+
+#### 2. 根因：API 没有接管 `clientError`，于是运行时拥有协议错误
+
+`clientError` 是 `node:http` 里「解析器拒绝了这个请求」的标准出口。API 从来没有
+监听它，于是这个答案由运行时给出，而两个运行时给出的方式不同：Node 的默认行为
+写一个**没有 body** 的 `400` 然后关连接；Bun 的默认行为**什么都不写**，让应用
+的答案（`401`）走到线上。
+
+更糟的是**谁先到**也不一样：
+
+```
+Node: app:start async → clientError → app:answer(401)   // 线上：一个答案都没有
+Bun:  app:start async → app:answer(401) → clientError   // 线上：401
+```
+
+Node 在应用那条异步链跑完之前就抛出解析错误，应用随后写出的 `401` 被丢弃，客户
+端收到的是一个**没有响应**的连接。
+
+#### 3. 传输层对连接的承诺，在没有读 body 的路径上是空的
+
+API 的「没读 body 就关连接」纪律（ADR 0058）只挂在**会看 body** 的路径上。
+`/health`、`/metrics`、`/ready`、404、405、因缺凭证被拒的**读**请求——这些路径
+从不读 body，却照旧回答 `Connection: keep-alive`。这与 ADR 0062 在 Web 层找到的
+**是同一条缺陷**：服务器声称会复用连接，而连接上留着没人读的字节。
+
+#### 4. 修法：传输层拥有协议错误的答案（ADR 0063）
+
+- **协议错误由传输层写**：`400` + API 自己的错误信封 + `connection: close` +
+  `x-request-id`。星号形式的目标由**应用**回答同一个错误——因为它在 Node 的解析
+  器里合法、在 Bun 的解析器里非法，答案不能取决于解析器放不放行。
+- **超时不是解析错误**：`408 Request Timeout`，无 body——两个运行时默认就写同样
+  的字节，API 保留这个既有契约。
+- **一个连接最多一个答案**：超时之后解析器还会再报一次解析错误，两个答案就是
+  协议违规。
+- **没读 body 就关连接**由传输层统一执行，挂在 `writeHead` 与 `end` 上，而不是
+  挂在各个回答点上。
+
+#### 5. 新增的对照闸门，以及它真的能抓住
+
+`pnpm runtime:api-wire-parity`（ADR 0063）起两个 API 进程，用裸 socket 打 12 个
+探针，比对**线上字节**：状态行、header **集合**（顺序不是契约）、body、连接是否
+关闭。
+
+| 状态 | 差异数 |
+| --- | ---: |
+| 修复前 | **20** |
+| 修复后 | **0** |
+
+修复前的 20 处差异覆盖：星号形式（状态、4 个 header、body、连接行为）、畸形 chunk
+（状态、4 个 header、body）、未知 transfer-encoding（同）。也就是说，**撤掉修复，
+同一道闸门会红**。
+
+#### 6. 这一轮自己发现的回归：超时契约被顺手改掉
+
+第一版实现把 `clientError` 一律写成协议错误，`api-unit` 组立刻抓到一个回归：
+`service-operations.test.ts` 断言接收期限到了要得到 `408 Request Timeout`，而新
+实现给了 `400`。
+
+根因是**超时也走 `clientError`**（`code = ERR_HTTP_REQUEST_TIMEOUT`），两个运行时
+的默认行为都认这个码并写 `408`。于是超时被单独分出来，保留既有字节。顺带发现
+**超时之后解析器还会再报一次解析错误**（`HPE_INVALID_EOF_STATE`），所以还需要
+「一个连接最多一个答案」这条规则。
+
+#### 7. 第五轮补上的那一处：Bun 的**两个答案**
+
+本节以上是第四轮（T8）的结论。第五轮在同一道闸门上又抓到一处**只在 Bun 下**出现
+的差异：
+
+| 请求 | Node | Bun（修复前） |
+| --- | --- | --- |
+| 声明 7 字节却发 8 字节 | 一个答案 | **两个答案**（应用的 `400` + 传输层的 `400`） |
+
+根因：客户端多发的那个字节被解析器当成了**下一个请求**的开头，于是解析器报错。
+Node 在应用的答案**之前**报错（传输层不写，应用的答案上线）；Bun 在应用的答案
+**之后**报错，于是传输层又写了一个——同一条连接上两个 HTTP 答案。
+
+顺着这条线量下去，发现**上一轮那条规则本身不够**：
+
+```
+Node: request → clientError → 应用答案
+Bun:  request → 应用答案 → clientError
+```
+
+「谁欠着答案」这条规则在 Bun 下**判错了**：Bun 报错的时候应用已经不欠答案了。
+而畸形 chunk 与未知 transfer-encoding 在两个运行时下拿到的是**应用的 `401`**——
+一个关于**根本没到**的请求的答案。
+
+规则改成「**解析器拒绝了什么**」，判据是**请求本身**的状态，两个运行时一致：
+
+| 请求 | `complete` | `destroyed` | 谁写 |
+| --- | --- | --- | --- |
+| 普通读 / 带了 body 的读 | true | false | 应用 |
+| 畸形 chunk / 未知 transfer-encoding | **false** | **true** | **传输层** |
+| body 比声明的长 | true | true | 应用 |
+
+只看 `complete` 不够：「body 还没到」也是 `complete === false`，而那种请求应用**正
+当**先答（`401`）。必须一起看 `destroyed`——那是「解析器放弃了它」。
+
+Bun 的解析错误比应用的答案**晚**到，所以传输层把「消息没到齐」的请求的答案**压
+后一轮事件循环**（`setImmediate`）：Bun 的解析错误在微任务队列排空之后、
+`setImmediate` 之前到，正好赶上；Node 的解析错误在解析的当下就到，压后不影响结
+果。普通请求的 `complete` 已经是 true，答案**不压后**。
+
+结果：畸形 chunk 与未知 transfer-encoding 在**两个运行时**下都得到 API 自己的
+`400 BAD_REQUEST`（带错误信封），**不是**应用的 `401`；多发字节的请求在两个运行
+时下都**只有一个**答案，而且那条被解析器弄坏的连接**都被关掉**（它已经不同步，
+不能复用）。
+
+#### 8. 这一轮的证据
+
+- `apps/api/src/transport/rest/protocol.test.ts`：**21 项**（传输层契约的单元测试）
+- `apps/api/src/transport/rest/protocol-wire.test.ts`：**8 项**（裸 socket 的线上
+  行为；撤掉「传输层顶掉应用答案」这条修复后 **2 项**失败）
+- `scripts/lib/api-wire-parity.test.ts`：**14 项**（比较逻辑，每一项断言**具体的**
+  差异）
+- `apps/api/src/infrastructure/service-operations.test.ts`：**5 项**（既有超时契约）
+- `pnpm runtime:api-wire-parity`：**12 个探针**，Node 与 Bun **0 处差异**
+- `api-unit` 组：**944 项全绿**（Node 与 Bun 逐条相同）
+- 全量测试：Node root 与 Bun root **各 4013 用例、3537 通过、476 跳过、0 失败**
+  （两次运行的 `PATH` 相同，见下文第 9 条）
+- 代码量：生产新增 **6411 行**（净 6384）；去重后的可执行新行 **1844 行**；保守口径
+  **1658 行**——三个口径都 ≥1000，产物 `satisfied=true`
+
+**撤掉修复时闸门会红**（两条都验过）：
+
+| 撤掉什么 | 谁抓到 |
+| --- | --- |
+| 传输层不再顶掉应用的答案 | 裸 socket 线上测试 **2 项失败**（两个运行时都是） |
+| 传输层不再关掉被解析器弄坏的连接 | `runtime:api-wire-parity` 报 **1 处**差异（连接开/关不同） |
+
+#### 9. 一条测量纪律：两边的 `PATH` 必须一样
+
+本轮第一次量「Node root 与 Bun root 是否逐条一致」时，两边差 **11 个用例**：Node
+3959/3476/483 跳过，Bun 3970/3494/476 跳过。追下去发现**不是 runner 的差异**，而是
+**环境的差异**：Node 那次运行的 `PATH` 上**没有 Bun**，于是
+`Bun starts a script under Node.js when it is asked to` 这一条按设计跳过
+（`# Bun is not installed`），另有几条同类的用例一起跳过。
+
+把 `PATH` 变成两边一样之后，两边**逐条相同**：
+
+| 运行 | 用例 | 通过 | 跳过 | 失败 |
+| --- | ---: | ---: | ---: | ---: |
+| `node scripts/test.ts root` | **4013** | **3537** | **476** | **0** |
+| `bun scripts/test-bun.ts root` | **4013** | **3537** | **476** | **0** |
+
+这条纪律要写下来，否则下一次「两个 runner 不一致」的结论可能只是**环境不一致**。
+审计里记录的用例数，只有在两次运行的 `PATH` 相同时才可比。
+
 ### J.5 代码证据索引
 
 | 结论 | 位置 |
@@ -1025,6 +1201,11 @@ Node 下几乎不复现，Bun 下**间歇性**失败——被 Bun 全量测试�
 | 探针在关闭到达前采样 | `packages/web-http/src/connection-lifecycle.node.ts`（`closeGraceMs`）、`packages/web-http/test/connection-lifecycle.test.ts`（延迟关闭的服务器） |
 | 代码量统计漏算新建文件 | `scripts/lib/migration-line-count.ts`（`rawMovement`）、`scripts/lib/migration-line-count.test.ts`、`scripts/runtime-migration-lines.test.ts` |
 | 守卫需要基线提交 | `docs/audit/runtime-migration-lines.ts`（基线检查）、`.github/workflows/ci.yml`（`fetch-depth: 0`）、`scripts/ci-policy.test.ts` |
+| 协议错误由传输层拥有 | `apps/api/src/transport/rest/protocol.ts`（纪律与协议错误）、`apps/api/src/server.ts`（`clientError` 接线）、ADR 0063 |
+| 没读 body 的路径仍在复用连接 | `apps/api/src/transport/rest/protocol.ts`（`closeAfterUnreadBody`）、`apps/api/src/transport/rest/http.ts`（`markBodyRead`）、ADR 0063 |
+| API 传输层此前从未被对照 | `scripts/runtime-api-wire-parity.ts`、`scripts/lib/api-wire-parity.ts`、`.github/workflows/ci.yml`（`runtime:api-wire-parity`） |
+| 同一连接上两个答案（Bun） | `apps/api/src/transport/rest/protocol.ts`（`clientError` 的「谁欠着答案」判据）、`apps/api/src/transport/rest/protocol-wire.test.ts`（裸 socket 回归）、ADR 0063 |
+| 解析错误与应用答案的先后顺序两边不同 | `apps/api/src/transport/rest/protocol.ts`（压后一轮事件循环）、`docs/architecture/decisions/0063-*.md`（规则 22、23） |
 
 ### J.6 未验证事项（不做推断）
 
