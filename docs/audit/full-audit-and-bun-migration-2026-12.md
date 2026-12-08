@@ -1180,6 +1180,123 @@ Bun 的解析错误比应用的答案**晚**到，所以传输层把「消息没
 这条纪律要写下来，否则下一次「两个 runner 不一致」的结论可能只是**环境不一致**。
 审计里记录的用例数，只有在两次运行的 `PATH` 相同时才可比。
 
+### J.4f 第五轮迁移：Web 层的传输层契约（T9，2026-12-08 实现）
+
+第四轮（T8）把 **API 层**的传输层契约定下来了。**Web 层**从来没有被这样问过：
+它的**答案**被比较过（T7），它的**连接纪律**被统一过（T7），但**传输层本身**——
+那些**根本到不了应用**的请求——从来没有被并排对照过。
+
+这一轮先把它问出来。新增 `pnpm runtime:web-wire-parity`（两个**生产** Web 进程，一
+个 Node、一个 Bun，一串**裸 socket** 请求），第一次跑出 **9 处**线上字节差异。
+
+#### 1. 九处差异分成四类，每一类的根因都不同
+
+| 类别 | 位置 | Node | Bun |
+| --- | --- | --- | --- |
+| **状态行** | `200` | `HTTP/1.1 200 `（**短语为空**） | `HTTP/1.1 200 OK` |
+| **状态行** | `405` | `HTTP/1.1 405 `（**短语为空**） | `HTTP/1.1 405 Method Not Allowed` |
+| **canonical 答案的 header** | 星号形式 | 带 4 个浏览器安全 header | **不带** |
+| **canonical 答案的 header** | 星号形式的请求 id | **没有** | 有 |
+| **canonical 答案的 header** | 畸形 chunk 的 `allow` | **没有** | 有（`GET, HEAD`） |
+
+#### 2. 根因之一：状态行的短语由调用方给，Node 不补，Bun 补
+
+`writeHead(200, "OK", headers)` 会把 `statusMessage` 设成 `"OK"`；
+`writeHead(200, headers)`（**两参数**形式）**不会**——而 React Router 的
+`sendResponse` 走的是**三参数**形式，中间那个短语来自 Fetch `Response` 的
+`statusText`，默认是**空字符串**。Bun 则**自己**按状态码补上标准短语。
+
+于是同一个应用、同一个请求，两个运行时给出**两个状态行**：一个带短语，一个不带。
+
+而且**只包 `writeHead` 和 `end` 不够**：Bun 的压缩中间件会**自己**调
+`this.writeHead(this.statusCode)`（**单参数**形式），那一次调用绕过了对「参数里
+带短语」的判断。所以守卫必须包住 `writeHead`、`write`、`end` **三个**出口。
+
+修法：短语由**传输层**补（`standardReasonPhrase`），调用方自己给了短语就用它自己
+的。补的时候还要注意两参数形式——`writeHead(status, headers)` 的第二个参数是
+**header 集合**，不能拿它当短语的位置。
+
+#### 3. 根因之二：canonical 答案**合并**了应用的 header
+
+`writeHead(status, headers)` 是**合并**语义，它**不会**清掉之前 `setHeader` 设过的
+同名 header。而两个运行时到达这个状态的**路径不同**：
+
+- **Node**：解析器在**应用的 handler 之前**抛错——应用**根本没跑**，response 上
+  **没有**任何 header。
+- **Bun**：应用的 handler **先跑完**——应用的 `Allow: GET, HEAD` 已经**挂在**
+  response 上了。
+
+于是 Bun 的 canonical `400` **带着应用的 `allow`** 上线，Node 的**不带**。
+
+修法：canonical 答案在写出去之前，先把 response 上**已经有的 header 全部摘掉**
+（`clearResponseHeaders`）。同样的道理，星号形式的 canonical 答案在**设置浏览器
+安全 header 之前**写出。
+
+#### 4. 根因之三：Web 层**没有**接管 `clientError`
+
+`clientError` 是 `node:http` 里「解析器拒绝了这个请求」的**标准出口**。Web 层从
+来没有监听它，于是这个答案由**运行时**给出，而 Web 层比 API 层**更糟**一层：API
+层的应用有自己的 `400` 信封可以顶上来，Web 层的应用是 React Router，它对「请求根
+本没到」的回答是**框架自己的** `404`/`405`。
+
+修法与 ADR 0063 同构：Web 层自己拥有协议错误的答案，新增
+`packages/web-http/src/protocol.node.ts`（`@no-wave/web-http/protocol`）。
+
+#### 5. 一条判据不能直接照抄：`request.complete` 对**无 body** 的请求**太晚**
+
+ADR 0063 的判据是「`complete` 与 `destroyed` 一起看」。这一条**不能**照抄到 Web
+层：`request.complete` 说解析器是否把消息读完了，但它只在**请求流结束**时才被设
+置，而一个**不读 body** 就回答的 handler 跑在那**之前**。所以在 handler 里，
+`complete` 对一个普通 `GET` 仍然是 `false`——一个拿它当「消息到齐了」的判据的传
+输层，会把**每一个**无 body 的答案都扣住不放。
+
+Web 层的判据改成两个信号合起来：
+
+- **没有声明 body**（无 `content-length`，或 `content-length: 0`）→ 消息在 header
+  齐的那一刻就**到齐了**。`content-length: 0` 是「声明没有 body」，**不是**一个
+  body——反向代理和 API 网关会给无 body 的请求加这个 header。
+- **声明了 body** → 消息在解析器说 `complete` 时才到齐。
+
+#### 6. 顺带修掉的一处：日志里的端口**在说谎**
+
+`server_listening` 报的是**配置**的端口。而 `PORT=0` 是「让内核选一个」，配置端口
+是 `0`——一个说 `port: 0` 的日志行是在说谎，照着它连的人连不上。现在报的是
+**真正在监听**的端口（`server.address().port`）。
+
+#### 7. 这一轮的证据
+
+- `packages/web-http/test/protocol.test.ts`：**20 项**（传输层契约的单元测试）
+- `apps/web-rr/test/protocol-wire.test.ts`：**10 项**（裸 socket 的线上行为；跑的是
+  **真实的生产 Web 进程**）
+- `scripts/lib/web-wire-parity.test.ts`：**13 项**（比较逻辑，每一项断言**具体的**
+  差异）
+- `pnpm runtime:web-wire-parity`：**12 个探针**，Node 与 Bun **0 处差异**
+- 全量测试：Node root **4046 用例、3570 通过、476 跳过、0 失败**
+- 代码量：生产新增 **7895 行**（净 7866）；去重后的可执行新行 **2021 行**；保守口径
+  **1822 行**——三个口径都 ≥1000，产物 `satisfied=true`
+
+#### 8. 闸门**真的能抓住**：把修复逐条撤掉
+
+| 撤掉什么 | 谁抓到 |
+| --- | --- |
+| 短语不再由传输层补 | `runtime:web-wire-parity` 报 **2 处**差异（两个状态行） |
+| canonical 答案不再摘掉应用的 header | 报 **1 处**差异（`allow`） |
+| 星号形式不再在安全 header 之前回答 | 报 **4 处**差异（安全 header 与请求 id） |
+| 传输层不再接管 `clientError` | 裸 socket 线上测试**失败**（框架的 `404`/`405`） |
+
+#### 9. Bun 全量里的**偶发**失败（与本轮无关，但记录下来）
+
+本轮跑 `bun scripts/test-bun.ts root` 时出现过**两次**偶发失败，两次**都不是**同一
+个用例：一次是 `two actual monitor processes serialize the whole scrape …`，一次是
+`preflight runs without dependencies and provides actionable Node instructions`。在
+**clean main**（`/tmp/pr456`）上复跑 Bun 全量，同样偶发失败，且**失败的用例又不一
+样**。单独重跑这些用例**连续 3 次全绿**。
+
+结论：Bun 的全量套件里有**时序敏感**的用例，在机器负载高的时候会偶发失败。
+**CI 不跑 Bun 全量**（`ci.yml` 的 `verify` 作业跑的是 `pnpm test`，即 Node），所以
+这不影响 CI 的门禁；但**审计里 Bun 的用例数只有在两次运行的 `PATH` 相同时才可比**，
+而「偶发失败」这件事本身与「两个 runner 不一致」是两件事，不能混为一谈。
+
 ### J.5 代码证据索引
 
 | 结论 | 位置 |
@@ -1196,6 +1313,12 @@ Bun 的解析错误比应用的答案**晚**到，所以传输层把「消息没
 | TS7 是原生编译器 | `node_modules/typescript/lib/tsc.js`（`execve` 原生 exe） |
 | patch 依赖 | `pnpm-workspace.yaml:20-23` |
 | 连接声明与行为必须一致 | `packages/web-http/src/connection-lifecycle.node.ts`（契约与探针）、`packages/web-http/src/connection.node.ts`（纪律）、ADR 0062 |
+| Web 层未接管 `clientError` | `packages/web-http/src/protocol.node.ts`（守卫）、`apps/web-rr/server.ts`（接线）、ADR 0064 |
+| 状态行的短语由调用方给 | `packages/web-http/src/protocol.node.ts`（`standardReasonPhrase`） |
+| `writeHead` 是**合并**语义 | `packages/web-http/src/protocol.node.ts`（`clearResponseHeaders`） |
+| `request.complete` 对无 body 的请求太晚 | `packages/web-http/src/protocol.node.ts`（`webMessageArrivedWhole`） |
+| 日志里的端口在说谎 | `apps/web-rr/server.ts`（`server.address().port`） |
+| Web 层的线上字节对照闸门 | `scripts/runtime-web-wire-parity.ts`（闸门）、`scripts/lib/web-wire-parity.ts`（比较逻辑）、ADR 0064 |
 | Web 层未读 body 即拒绝 | `apps/web-rr/app/lib/crawl-response.server.ts`（405 路径）、`apps/web-rr/upstream/intake.ts`（销毁未读请求） |
 | `web` 组曾不在 Bun 门禁内 | `.github/workflows/ci.yml`（`bun-pilot` 作业）、`scripts/test-bun.ts`、`scripts/lib/test-discovery.ts` |
 | 探针在关闭到达前采样 | `packages/web-http/src/connection-lifecycle.node.ts`（`closeGraceMs`）、`packages/web-http/test/connection-lifecycle.test.ts`（延迟关闭的服务器） |

@@ -63,6 +63,7 @@ const scope = [
   "apps/web-rr/server.ts",
   "packages/web-http/src/connection-lifecycle.node.ts",
   "packages/web-http/src/connection.node.ts",
+  "packages/web-http/src/protocol.node.ts",
   "packages/web-http/src/runtime.ts",
   "scripts/check-patches.ts",
   "scripts/dev.ts",
@@ -77,6 +78,7 @@ const scope = [
   "scripts/lib/runtime-inventory.ts",
   "scripts/lib/runtime-parity.ts",
   "scripts/lib/web-parity.ts",
+  "scripts/lib/web-wire-parity.ts",
   "scripts/lib/runtime-target.ts",
   "scripts/run.ts",
   "scripts/runtime-api-wire-parity.ts",
@@ -84,6 +86,7 @@ const scope = [
   "scripts/runtime-inventory.ts",
   "scripts/runtime-parity.ts",
   "scripts/runtime-web-parity.ts",
+  "scripts/runtime-web-wire-parity.ts",
 ];
 
 /**
