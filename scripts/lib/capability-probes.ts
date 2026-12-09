@@ -28,29 +28,76 @@
  * own code, on the network, or on the wall clock. A probe that needs a
  * platform it is not running on reports that it cannot be measured here —
  * it does not guess.
+ *
+ * **A measurement that did not happen is not a measurement.** The three
+ * ways a child process can end — it exited, it was killed because it took
+ * too long, or it never started — are three different facts, and a probe
+ * that cannot tell them apart turns "the runtime hung" into "the runtime
+ * answered `null`". So `ProbeRun` carries an **outcome**, and a probe that
+ * did not get a clean exit raises `ProbeExecutionError` instead of
+ * returning a value that would be compared against an expectation.
  */
 import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import type { RuntimeId } from "./runtime-target.ts";
 
 /**
+ * How a child process ended.
+ *
+ * - `exited` — the program ran and ended on its own. The exit code says
+ *   whether it succeeded, and a non-zero code can be the *expected*
+ *   answer (a runtime that refuses a flag exits non-zero on purpose).
+ * - `timeout` — the program was still running when the probe's limit ran
+ *   out, and was killed. **Nothing was measured.**
+ * - `spawn-failed` — the program never started. **Nothing was measured.**
+ *
+ * The last two are errors, not answers. A probe that turns either of them
+ * into a value has turned a broken measurement into a passing one.
+ */
+export type ProbeOutcome = "exited" | "timeout" | "spawn-failed";
+
+/**
  * What running a program under a runtime produced.
  *
- * The three fields are the whole of what a probe may look at. Anything else
- * a probe wants to know has to be put into the program's **output**, so
+ * The fields are the whole of what a probe may look at. Anything else a
+ * probe wants to know has to be put into the program's **output**, so
  * that the answer is a value rather than a rendering of one.
  */
 export type ProbeRun = {
-  /** The exit code, or null when the process was killed by a signal. */
+  /** How the program ended. */
+  readonly outcome: ProbeOutcome;
+  /** The exit code, or null when the program did not exit on its own. */
   readonly code: number | null;
   /** Everything the program wrote to stdout. */
   readonly stdout: string;
   /** Everything the program wrote to stderr. */
   readonly stderr: string;
+  /** Why the program did not exit, when it did not. */
+  readonly failure: string | null;
 };
+
+/**
+ * A measurement that could not be made.
+ *
+ * The gate turns this into an **error**, which is neither a pass nor a
+ * fail: the question was not answered, and a question that was not
+ * answered must never look like one that was.
+ */
+export class ProbeExecutionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ProbeExecutionError";
+  }
+}
 
 /**
  * Run a program under a runtime.
@@ -71,9 +118,27 @@ export type ProbeObservation = {
   readonly capability: string;
   /** Which runtime produced it. */
   readonly runtime: RuntimeId;
-  /** The measured values, as a flat map of names to scalars. */
-  readonly values: Readonly<Record<string, string | number | boolean | null>>;
+  /**
+   * The comparable values.
+   *
+   * Every value here is compared against an expectation, so every value
+   * here has to be **comparable between the two runtimes**. A value that
+   * is inherently per-runtime (a process id, say) belongs in
+   * `diagnostics` instead: comparing two process ids would report a
+   * difference on every single run.
+   */
+  readonly values: Readonly<Record<string, ProbeValue>>;
+  /**
+   * Facts that are worth recording but must not be compared.
+   *
+   * They are shown to whoever reads the report and are never part of a
+   * pass or a fail.
+   */
+  readonly diagnostics?: Readonly<Record<string, ProbeValue>>;
 };
+
+/** A value a probe can report. */
+export type ProbeValue = string | number | boolean | null;
 
 /** One probe: a capability, and how to measure it. */
 export type CapabilityProbe = {
@@ -89,7 +154,7 @@ export type CapabilityProbe = {
    */
   readonly measurable: (platform: NodeJS.Platform) => boolean;
   /** Measure the capability under one runtime. */
-  readonly measure: (input: {
+  measure: (input: {
     readonly runtime: RuntimeId;
     readonly binary: string;
     readonly directory: string;
@@ -104,7 +169,10 @@ export type CapabilityProbe = {
      * watching a runtime that was never going to behave.
      */
     readonly waitMs?: number;
-  }) => Promise<Readonly<Record<string, string | number | boolean | null>>>;
+  }) => Promise<{
+    readonly values: Readonly<Record<string, ProbeValue>>;
+    readonly diagnostics?: Readonly<Record<string, ProbeValue>>;
+  }>;
 };
 
 /**
@@ -127,10 +195,49 @@ export const PROBE_TIMEOUT_MS = 20_000;
 export const PROBE_WAIT_MS = 15_000;
 
 /**
+ * The environment a probe's child process gets.
+ *
+ * The probes spawn the runtimes themselves, and a runtime that starts
+ * without `HOME` or (on Windows) without `SystemRoot` behaves differently
+ * from one that starts with them — so the environment a probe runs under
+ * has to be a real one, not an empty one. `NODE_OPTIONS` is deliberately
+ * **not** passed through: the probes ask what the runtime does with a flag
+ * on the command line, and an inherited `NODE_OPTIONS` would answer a
+ * different question.
+ */
+export function probeEnvironment(
+  extra?: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const source = process.env;
+  const environment: Record<string, string> = {};
+  const kept = [
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "SystemRoot",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "PATHEXT",
+    "LANG",
+    "LC_ALL",
+    "BUN_INSTALL",
+  ];
+  for (const name of kept) {
+    const value = source[name];
+    if (value !== undefined) environment[name] = value;
+  }
+  return { ...environment, ...(extra ?? {}) };
+}
+
+/**
  * Spawn a program and collect what it produced.
  *
- * The timeout is the important part: a runtime that hangs on one of the
- * flags would otherwise hang the gate.
+ * The three outcomes are kept apart: a program that exits, a program that
+ * is killed for taking too long, and a program that never started are
+ * three different facts about the run.
  */
 export const spawnProbeRunner: ProbeRunner = async ({
   binary,
@@ -141,20 +248,26 @@ export const spawnProbeRunner: ProbeRunner = async ({
   return await new Promise<ProbeRun>((resolve) => {
     const child = spawn(binary, [...args], {
       cwd,
-      env: { PATH: process.env["PATH"] ?? "" },
+      env: probeEnvironment(),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
     let stderr = "";
     let settled = false;
+    let outcome: ProbeOutcome = "exited";
+    let failure: string | null = null;
     const finish = (code: number | null): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve({ code, stdout, stderr });
+      resolve({ outcome, code, stdout, stderr, failure });
     };
     const timer = setTimeout(() => {
+      outcome = "timeout";
+      failure = `the program was still running after ${timeoutMs}ms and was stopped`;
       child.kill("SIGKILL");
+      // The kill is not waited for: a program that ignores it would
+      // otherwise hold the gate open for as long as it liked.
       finish(null);
     }, timeoutMs);
     timer.unref?.();
@@ -164,8 +277,10 @@ export const spawnProbeRunner: ProbeRunner = async ({
     child.stderr.on("data", (chunk: Buffer) => {
       stderr += chunk.toString();
     });
-    child.once("error", (failure: Error) => {
-      stderr += failure.message;
+    child.once("error", (failure_: Error) => {
+      outcome = "spawn-failed";
+      failure = failure_.message;
+      stderr += failure_.message;
       finish(null);
     });
     child.once("close", (code) => finish(code));
@@ -173,14 +288,195 @@ export const spawnProbeRunner: ProbeRunner = async ({
 };
 
 /**
+ * A running program that keeps going until it is stopped.
+ *
+ * A watcher is exactly this: it starts, waits for a change, and runs
+ * again. A probe that only ever sees the end of a process cannot tell
+ * "restarted" from "never started", so the framework carries a second
+ * kind of runner for the programs that do not end on their own.
+ */
+export type ProbeSession = {
+  /** Whether the program started at all. */
+  readonly started: boolean;
+  /** Why it did not start, when it did not. */
+  readonly failure: string | null;
+  /** Everything the program has written to stdout so far. */
+  readonly stdout: () => string;
+  /** Everything the program has written to stderr so far. */
+  readonly stderr: () => string;
+  /** Stop the program and wait for it to be gone. */
+  readonly stop: () => Promise<void>;
+};
+
+/**
+ * Start a program that keeps running.
+ *
+ * The runner is given a program that prints a line each time it runs, so
+ * the probe can count the runs and read the values they printed.
+ */
+export type ProbeSessionRunner = (input: {
+  readonly binary: string;
+  readonly args: readonly string[];
+  readonly cwd: string;
+  readonly env?: Readonly<Record<string, string>>;
+}) => Promise<ProbeSession>;
+
+/**
+ * Start a long-running program and collect what it produces.
+ *
+ * The process is killed when the session is stopped, and the session is
+ * stopped even if the probe throws — a probe that leaves a watcher running
+ * would keep a directory watched after the gate has moved on.
+ *
+ * A program that cannot be started is **not** an exception here: the
+ * session says it never started, and the probe decides what that means.
+ * Letting the `error` event go unhandled would take the whole gate down
+ * with an uncaught exception, which is the opposite of reporting.
+ */
+export const spawnProbeSession: ProbeSessionRunner = async ({
+  binary,
+  args,
+  cwd,
+  env,
+}) => {
+  const child = spawn(binary, [...args], {
+    cwd,
+    env: probeEnvironment(env),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  let failure: string | null = null;
+  child.stdout.on("data", (chunk: Buffer) => {
+    stdout += chunk.toString();
+  });
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString();
+  });
+  const stopped = new Promise<void>((resolve) => {
+    child.once("close", () => resolve());
+    child.once("error", () => resolve());
+  });
+  child.once("error", (failure_: Error) => {
+    failure = failure_.message;
+    stderr += failure_.message;
+  });
+  // The session is not handed back until the operating system has said
+  // whether the program started. Node emits `spawn` when the process is
+  // running and `error` when it never was, and the answer arrives on the
+  // next turn of the event loop — so a session that returned immediately
+  // would report "started" for a program that never ran, which is the
+  // failure this whole mechanism exists to prevent.
+  const started = await new Promise<boolean>((resolve) => {
+    child.once("spawn", () => resolve(true));
+    child.once("error", () => resolve(false));
+  });
+  return {
+    started,
+    failure,
+    stdout: () => stdout,
+    stderr: () => stderr,
+    stop: async () => {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGKILL");
+      }
+      await stopped;
+    },
+  };
+};
+
+/**
+ * The temporary directories the probes have created.
+ *
+ * A probe writes a program, an environment file and a marker file into a
+ * directory of its own, so that two probes — or two runtimes — cannot see
+ * each other's files. Those directories are removed when the gate is done
+ * with them; without that, every run of the gate would leave a directory
+ * behind in the system's temporary directory, forever.
+ */
+const probeDirectories = new Set<string>();
+
+/**
  * A fresh directory for a probe's files.
  *
- * The probes write an environment file, a script and a small program; each
- * run gets its own directory so that two probes — or two runtimes — cannot
- * see each other's files.
+ * The directory is remembered so that `removeProbeDirectories` can clean
+ * it up.
  */
 export function probeDirectory(): string {
-  return mkdtempSync(join(tmpdir(), "no-wave-capability-"));
+  const directory = mkdtempSync(join(tmpdir(), "no-wave-capability-"));
+  probeDirectories.add(directory);
+  return directory;
+}
+
+/**
+ * Remove every directory the probes created.
+ *
+ * A directory that cannot be removed is left alone rather than turned into
+ * an error: the operating system owns the temporary directory, and a
+ * failure to tidy up must not turn a passing gate into a failing one.
+ * What it must not do is hide the leftovers, so the names are returned.
+ */
+export function removeProbeDirectories(): readonly string[] {
+  const removed: string[] = [];
+  for (const directory of probeDirectories) {
+    try {
+      rmSync(directory, { recursive: true, force: true });
+      removed.push(directory);
+    } catch {
+      // Left behind on purpose; the caller is told about it below.
+    }
+  }
+  probeDirectories.clear();
+  return removed;
+}
+
+/**
+ * The name of a runtime's binary, without the platform's suffixes.
+ *
+ * `C:\Program Files\nodejs\node.exe` and `/usr/local/bin/node` both name
+ * the same runtime, and a check that only understood one of them would
+ * miss a Bun binary installed under the other.
+ */
+export function runtimeBinaryName(
+  binary: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const base = basename(binary.replace(/\\/g, "/")).toLowerCase();
+  const withoutExtension = base.replace(/\.(exe|cmd|bat|ps1)$/, "");
+  // The npm shims on Windows are `bun.cmd` next to `bun.exe`; both are
+  // reduced to the same name here.
+  return platform === "win32" ? withoutExtension : withoutExtension;
+}
+
+/**
+ * The names a runtime's binary may have.
+ *
+ * They are deliberately few. A check that accepts too many names is a
+ * check that cannot catch the mistake it exists for.
+ */
+const RUNTIME_BINARY_NAMES: Readonly<Record<RuntimeId, readonly string[]>> =
+  Object.freeze({
+    // Debian and Ubuntu ship the interpreter as `nodejs`.
+    node: Object.freeze(["node", "nodejs"]),
+    bun: Object.freeze(["bun"]),
+  });
+
+/**
+ * Whether a binary path names the runtime it is supposed to name.
+ *
+ * This is a **cross-check**, not the primary identification: the runtime
+ * under test is named by the gate, which knows it. The cross-check exists
+ * to catch the case where the two disagree — a gate that measured "Bun"
+ * by running Node would report Node's behaviour as Bun's, and nothing
+ * else would notice.
+ */
+export function binaryMatchesRuntime(
+  binary: string,
+  runtime: RuntimeId,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const name = runtimeBinaryName(binary, platform);
+  return RUNTIME_BINARY_NAMES[runtime].includes(name);
 }
 
 /**
@@ -227,75 +523,36 @@ export function valueProgram(
 }
 
 /**
- * A running program that keeps going until it is stopped.
+ * The outcome of a run, in words.
  *
- * A watcher is exactly this: it starts, waits for a change, and runs
- * again. A probe that only ever sees the end of a process cannot tell
- * "restarted" from "never started", so the framework carries a second
- * kind of runner for the programs that do not end on their own.
+ * The gate's messages are read by people, and "the program was still
+ * running after 20000ms" says far more than "exit code null".
  */
-export type ProbeSession = {
-  /** Everything the program has written to stdout so far. */
-  readonly stdout: () => string;
-  /** Everything the program has written to stderr so far. */
-  readonly stderr: () => string;
-  /** Stop the program and wait for it to be gone. */
-  readonly stop: () => Promise<void>;
-};
+export function describeOutcome(run: ProbeRun): string {
+  if (run.outcome === "exited") {
+    return run.code === null
+      ? "the program was stopped by a signal"
+      : `the program exited with code ${run.code}`;
+  }
+  if (run.outcome === "timeout") {
+    return run.failure ?? "the program did not finish in time";
+  }
+  return run.failure ?? "the program could not be started";
+}
 
 /**
- * Start a program that keeps running.
+ * Demand a run that finished on its own.
  *
- * The runner is given a program that prints a line each time it runs, so
- * the probe can count the runs and read the values they printed.
+ * A probe that needs the program to have run says so here. The demand
+ * raises rather than returning a value, because a probe that measured
+ * nothing must not go on to report "nothing happened" as if it had.
  */
-export type ProbeSessionRunner = (input: {
-  readonly binary: string;
-  readonly args: readonly string[];
-  readonly cwd: string;
-  readonly env?: Readonly<Record<string, string>>;
-}) => Promise<ProbeSession>;
-
-/**
- * Start a long-running program and collect what it produces.
- *
- * The process is killed when the session is stopped, and the session is
- * stopped even if the probe throws — a probe that leaves a watcher running
- * would keep a directory watched after the gate has moved on.
- */
-export const spawnProbeSession: ProbeSessionRunner = async ({
-  binary,
-  args,
-  cwd,
-  env,
-}) => {
-  const child = spawn(binary, [...args], {
-    cwd,
-    env: { PATH: process.env["PATH"] ?? "", ...(env ?? {}) },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.on("data", (chunk: Buffer) => {
-    stdout += chunk.toString();
-  });
-  child.stderr.on("data", (chunk: Buffer) => {
-    stderr += chunk.toString();
-  });
-  const stopped = new Promise<void>((resolve) => {
-    child.once("close", () => resolve());
-  });
-  return {
-    stdout: () => stdout,
-    stderr: () => stderr,
-    stop: async () => {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill("SIGKILL");
-      }
-      await stopped;
-    },
-  };
-};
+export function requireCompletedRun(run: ProbeRun, what: string): ProbeRun {
+  if (run.outcome === "exited") return run;
+  throw new ProbeExecutionError(
+    `${what} could not be measured: ${describeOutcome(run)}.`,
+  );
+}
 
 /**
  * Wait until a condition holds, or until the wait is over.
@@ -315,4 +572,20 @@ export async function waitFor(
     await new Promise((resolve) => setTimeout(resolve, stepMs));
   }
   return condition();
+}
+
+/**
+ * Whether a file may be executed.
+ *
+ * The probes do not run the binaries they are given — they run the
+ * runtimes — but a test that wants to prove the binary lookup works
+ * needs a file that the lookup accepts.
+ */
+export function isExecutableFile(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }

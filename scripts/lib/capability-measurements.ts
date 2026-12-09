@@ -6,18 +6,32 @@
  * actually do?", and `scripts/lib/capability-expectations.ts` answers "what
  * did we say it does?" — the gate compares the two.
  *
- * The measurements are deliberately **about values, not about flags alone**.
+ * **The measurements are deliberately about values, not about flags alone.**
  * A flag that a runtime refuses is easy to see; a flag it accepts and
  * ignores is the kind of difference that hides, so the probes ask what the
  * flag *did* whenever that is observable.
+ *
+ * **A measurement that did not happen is not a measurement.** Every probe
+ * that needs its program to have run says so with
+ * `requireCompletedRun`, which turns a program that hung or never started
+ * into an **error** instead of a value. Without that, a runtime that
+ * crashed before answering would be recorded as "the thing did not
+ * happen" — and where the expectation is `false`, that is a **pass**.
+ *
+ * **A probe that did not run its program is not a negative result.** Where
+ * the question is "did the runner reach the second file?", the answer has
+ * to carry "yes it did" as well, because "it never got there" and "it got
+ * there and found nothing" are different answers.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
+  binaryMatchesRuntime,
   mentionsBadOption,
   mentionsMissingFile,
   PROBE_WAIT_MS,
+  requireCompletedRun,
   spawnProbeSession,
   valueProgram,
   waitFor,
@@ -25,6 +39,7 @@ import {
   type ProbeObservation,
   type ProbeRunner,
   type ProbeSessionRunner,
+  type ProbeValue,
 } from "./capability-probes.ts";
 import type { RuntimeId } from "./runtime-target.ts";
 
@@ -32,8 +47,8 @@ import type { RuntimeId } from "./runtime-target.ts";
  * The marker an environment file carries in the probe.
  *
  * It is what tells "the file was loaded" apart from "the file was run":
- * when the file is run as a program, the marker is part of the source
- * that the runtime quotes back in its error.
+ * when the file is taken for the program to run, the marker is part of
+ * the source the runtime quotes back in its error.
  */
 const ENV_FILE_MARKER = "no-wave-capability-env-file";
 
@@ -55,6 +70,72 @@ function readIfPresent(file: string): string {
 }
 
 /**
+ * The object a program printed, or null when it printed nothing usable.
+ *
+ * A program that crashed, or that printed something else entirely, has
+ * not answered the question. The probes report that as `null` so that the
+ * answer cannot be mistaken for a negative one.
+ */
+function parseJsonObject(output: string): Record<string, unknown> | null {
+  const text = output.trim();
+  if (text.length === 0) return null;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Not JSON: the program did not answer.
+  }
+  return null;
+}
+
+/**
+ * Read one boolean out of a program's answer.
+ *
+ * A field that is absent, or that is not a boolean, is `null` — "the
+ * program did not say" — and not `false`.
+ */
+function readBoolean(
+  values: Record<string, unknown> | null,
+  name: string,
+): boolean | null {
+  const value = values?.[name];
+  return typeof value === "boolean" ? value : null;
+}
+
+/**
+ * How a database close ended.
+ *
+ * The four outcomes are kept apart because they mean four different
+ * things:
+ *
+ * - `closed` — the database closed.
+ * - `busy` — the close failed with `EBUSY`, which is the reported Bun
+ *   defect on Windows and means a statement was still alive.
+ * - `failed` — the close failed for some **other** reason. This is not a
+ *   known defect; it is something nobody has looked at yet.
+ * - `unknown` — the program did not say. The close was not measured.
+ */
+export type DatabaseCloseKind = "closed" | "busy" | "failed" | "unknown";
+
+/**
+ * Classify what a database close reported.
+ *
+ * The classification is a pure function so that it can be tested without
+ * a database, and so that the four outcomes are decided in **one** place
+ * rather than in every probe that touches a close.
+ */
+export function classifyDatabaseClose(
+  raw: string | undefined,
+): DatabaseCloseKind {
+  if (raw === undefined) return "unknown";
+  if (raw === "closed") return "closed";
+  if (raw === "EBUSY") return "busy";
+  return "failed";
+}
+
+/**
  * The probes, in the order a reader meets the differences in: configuration
  * first, then process supervision, then trust, then the code that runs.
  */
@@ -66,18 +147,23 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
     measurable: () => true,
     measure: async ({ binary, directory, run }) => {
       const missing = join(directory, "definitely-absent.env");
-      const result = await run({
-        binary,
-        args: ["--env-file", missing, "-e", "console.log('started')"],
-        cwd: directory,
-        timeoutMs: 20_000,
-      });
+      const result = requireCompletedRun(
+        await run({
+          binary,
+          args: ["--env-file", missing, "-e", "console.log('started')"],
+          cwd: directory,
+          timeoutMs: 20_000,
+        }),
+        "whether a missing environment file stops the runtime",
+      );
       return {
-        exitCode: result.code,
-        started: result.stdout.includes("started"),
-        reportedMissingFile: mentionsMissingFile(
-          `${result.stdout}\n${result.stderr}`,
-        ),
+        values: {
+          exitCode: result.code,
+          started: result.stdout.includes("started"),
+          reportedMissingFile: mentionsMissingFile(
+            `${result.stdout}\n${result.stderr}`,
+          ),
+        },
       };
     },
   },
@@ -97,28 +183,37 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
         `# ${ENV_FILE_MARKER}\nNO_WAVE_CAPABILITY_PROBE=loaded\n`,
         "utf8",
       );
-      const result = await run({
-        binary,
-        args: [
-          "--env-file-if-exists",
-          file,
-          "-e",
-          "console.log(process.env.NO_WAVE_CAPABILITY_PROBE ?? 'absent')",
-        ],
-        cwd: directory,
-        timeoutMs: 20_000,
-      });
+      const result = requireCompletedRun(
+        await run({
+          binary,
+          args: [
+            "--env-file-if-exists",
+            file,
+            "-e",
+            "console.log(process.env.NO_WAVE_CAPABILITY_PROBE ?? 'absent')",
+          ],
+          cwd: directory,
+          timeoutMs: 20_000,
+        }),
+        "whether the optional environment file flag loads the file",
+      );
       const output = `${result.stdout}\n${result.stderr}`;
       return {
-        exitCode: result.code,
-        loaded: result.stdout.trim() === "loaded",
-        // A runtime that does not know the flag may skip it and then take
-        // the file it names for the program to run. An environment file is
-        // not a program, so that ends the process with an error that names
-        // the file — which is how the difference is told apart from "the
-        // file was simply not loaded".
-        ranTheFileAsTheProgram:
-          output.includes(ENV_FILE_MARKER) || output.includes("present.env"),
+        values: {
+          exitCode: result.code,
+          loaded: result.stdout.trim() === "loaded",
+          // A runtime that does not know the flag may skip it and then
+          // take the file it names for the program to run. An environment
+          // file is not a program, so that ends the process with an error
+          // that quotes the file — which is how the difference is told
+          // apart from "the file was simply not loaded".
+          //
+          // The file's **whole path** is matched, not just its name: the
+          // path belongs to this probe's own directory, so nothing else
+          // can produce it by accident.
+          ranTheFileAsTheProgram:
+            output.includes(ENV_FILE_MARKER) || output.includes(file),
+        },
       };
     },
   },
@@ -127,22 +222,27 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
     question: "Does the runtime refuse a flag it does not know?",
     measurable: () => true,
     measure: async ({ binary, directory, run }) => {
-      const result = await run({
-        binary,
-        args: [
-          "--no-wave-capability-unknown-flag",
-          "-e",
-          "console.log('started')",
-        ],
-        cwd: directory,
-        timeoutMs: 20_000,
-      });
+      const result = requireCompletedRun(
+        await run({
+          binary,
+          args: [
+            "--no-wave-capability-unknown-flag",
+            "-e",
+            "console.log('started')",
+          ],
+          cwd: directory,
+          timeoutMs: 20_000,
+        }),
+        "whether the runtime refuses a flag it does not know",
+      );
       return {
-        exitCode: result.code,
-        started: result.stdout.includes("started"),
-        reportedBadOption: mentionsBadOption(
-          `${result.stdout}\n${result.stderr}`,
-        ),
+        values: {
+          exitCode: result.code,
+          started: result.stdout.includes("started"),
+          reportedBadOption: mentionsBadOption(
+            `${result.stdout}\n${result.stderr}`,
+          ),
+        },
       };
     },
   },
@@ -151,11 +251,20 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
     question:
       "When a watched program's source changes, does the runtime run it again — and in which process?",
     measurable: () => true,
-    measure: async ({ binary, directory, session: startSession, waitMs }) => {
+    measure: async ({
+      binary,
+      directory,
+      session: startSession,
+      waitMs,
+    }): Promise<{
+      readonly values: Readonly<Record<string, ProbeValue>>;
+      readonly diagnostics?: Readonly<Record<string, ProbeValue>>;
+    }> => {
       // The program appends its own process id to a file every time it
-      // runs, so the probe can answer two questions at once: did it run
-      // again at all, and did the second run happen in a **new** process
-      // or in the one that was already running?
+      // runs, so the probe can answer three questions at once: did it run
+      // again at all, did the second run see the **new** source, and did
+      // the second run happen in a **new** process or in the one that was
+      // already running?
       const marker = join(directory, "runs.log");
       const dependency = join(directory, "dependency.mjs");
       const entry = join(directory, "entry.mjs");
@@ -176,38 +285,66 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
         cwd: directory,
       });
       try {
+        if (!session.started) {
+          // The watcher never started. That is not "the runtime did not
+          // restart the program": it is that nothing was measured.
+          throw new Error(
+            `the watcher could not be started: ${session.failure ?? "unknown reason"}.`,
+          );
+        }
         const started = await waitFor(
-          () => readIfPresent(marker).includes(":1"),
+          () => readIfPresent(marker).length > 0,
           waitMs ?? PROBE_WAIT_MS,
         );
         if (!started) {
+          // The runtime started but never ran the program. Whether that
+          // is a refusal of `--watch` or something else is in its output.
           return {
-            ranAgain: false,
-            restartedInANewProcess: false,
-            firstProcessId: null,
-            secondProcessId: null,
+            values: {
+              ranAgain: false,
+              restartedInANewProcess: false,
+              restartedWithTheNewValue: false,
+            },
+            diagnostics: {
+              watcherOutput: session.stderr().trim().slice(0, 400),
+            },
           };
         }
         writeFileSync(dependency, "export const value = 2;\n", "utf8");
+        // The second run is detected by the **number** of runs, not by the
+        // value it saw: a runtime that restarts but serves the old source
+        // has restarted, and reporting that as "it did not restart" would
+        // hide a real difference behind a wrong one.
         const restarted = await waitFor(
-          () => readIfPresent(marker).includes(":2"),
+          () => runLines(marker).length >= 2,
           waitMs ?? PROBE_WAIT_MS,
         );
-        const pids = readIfPresent(marker)
-          .split("\n")
-          .filter((line) => line.length > 0)
-          .map((line) => line.split(":")[0] ?? "");
-        const first = pids[0] ?? null;
-        const second = pids[1] ?? null;
+        const lines = runLines(marker);
+        const first = lines[0] ?? null;
+        const second = lines[1] ?? null;
+        const firstPid = first?.split(":")[0] ?? null;
+        const secondPid = second?.split(":")[0] ?? null;
         return {
-          ranAgain: restarted,
-          // Node runs the program again in a **new** process; Bun runs it
-          // again in the process that was already running, so everything
-          // that process holds survives the restart.
-          restartedInANewProcess:
-            first !== null && second !== null && first !== second,
-          firstProcessId: first,
-          secondProcessId: second,
+          values: {
+            ranAgain: restarted && lines.length >= 2,
+            // Node runs the program again in a **new** process; Bun runs it
+            // again in the process that was already running, so everything
+            // that process holds survives the restart.
+            restartedInANewProcess:
+              firstPid !== null && secondPid !== null && firstPid !== secondPid,
+            // Both runtimes are expected to pick the new source up. A
+            // runtime that restarted with the old source would be a
+            // difference nobody wrote down.
+            restartedWithTheNewValue: second?.endsWith(":2") ?? false,
+          },
+          diagnostics: {
+            // The process ids are inherently per-runtime, so they are
+            // recorded rather than compared: two runs of the **same**
+            // runtime have different ids too.
+            firstProcessId: firstPid,
+            secondProcessId: secondPid,
+            runCount: lines.length,
+          },
         };
       } finally {
         await session.stop();
@@ -219,7 +356,7 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
     question:
       "Does the test runner give every file its own process, and does a global one file sets reach the next?",
     measurable: () => true,
-    measure: async ({ binary, directory, run }) => {
+    measure: async ({ binary, directory, run, runtime }) => {
       // Two files: the first sets a global, the second reports whether it
       // can see it. Node runs every file in its own process, so the global
       // is gone by the second file; Bun runs them all in one process, so
@@ -254,23 +391,33 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
         ].join("\n"),
         "utf8",
       );
-      const result = await run({
-        binary,
-        // The two runners are spelled differently and are told different
-        // things: Node's runner is `node --test`, Bun's is `bun test`.
-        args:
-          binary.endsWith("bun") || binary.includes("/bun")
-            ? ["test", first, second]
-            : ["--test", first, second],
-        cwd: directory,
-        timeoutMs: 60_000,
-      });
-      // A run that never reached the second file leaked nothing, which is
-      // different from a run that reached it and found nothing.
+      const result = requireCompletedRun(
+        await run({
+          binary,
+          // The two runners are spelled differently. Which one to use is
+          // decided by the **runtime under test**, which the gate knows,
+          // and not by the shape of the binary's path: a path is not an
+          // identity, and `bun.exe` on Windows is not `bun` on Linux.
+          args:
+            runtime === "bun"
+              ? ["test", first, second]
+              : ["--test", first, second],
+          cwd: directory,
+          timeoutMs: 60_000,
+        }),
+        "whether the test runner reaches the second file",
+      );
       const leaked = readIfPresent(marker).trim();
       return {
-        exitCode: result.code,
-        globalLeakedIntoTheNextFile: leaked === "leaked",
+        values: {
+          exitCode: result.code,
+          // Whether the runner **reached** the second file at all. Without
+          // it, a runner that ran neither file would report "no leak",
+          // which is the same answer the Node expectation wants — and the
+          // gate would pass on a runner that does not work.
+          reachedTheSecondFile: leaked.length > 0,
+          globalLeakedIntoTheNextFile: leaked === "leaked",
+        },
       };
     },
   },
@@ -280,21 +427,27 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
       "Does the runtime accept the flag that keeps a watched program's output?",
     measurable: () => true,
     measure: async ({ binary, directory, run }) => {
-      // A missing file is used on purpose: the run fails either way, and the
-      // question is whether it failed because of the **flag** or because of
-      // the **file**. A runtime that refuses the flag says so instead.
+      // A missing file is used on purpose: the run fails either way, and
+      // the question is whether it failed because of the **flag** or
+      // because of the **file**. A runtime that refuses the flag says so
+      // instead.
       const missing = join(directory, "definitely-absent-watched.js");
-      const result = await run({
-        binary,
-        args: ["--watch-preserve-output", missing],
-        cwd: directory,
-        timeoutMs: 20_000,
-      });
+      const result = requireCompletedRun(
+        await run({
+          binary,
+          args: ["--watch-preserve-output", missing],
+          cwd: directory,
+          timeoutMs: 20_000,
+        }),
+        "whether the runtime accepts the flag that preserves watch output",
+      );
       const output = `${result.stdout}\n${result.stderr}`;
       return {
-        exitCode: result.code,
-        refusedTheFlag: mentionsBadOption(output),
-        failedOnTheFile: mentionsMissingFile(output),
+        values: {
+          exitCode: result.code,
+          refusedTheFlag: mentionsBadOption(output),
+          failedOnTheFile: mentionsMissingFile(output),
+        },
       };
     },
   },
@@ -304,16 +457,23 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
       "Does the runtime accept the flag that trusts the system certificate store?",
     measurable: () => true,
     measure: async ({ binary, directory, run }) => {
-      const result = await run({
-        binary,
-        args: ["--use-system-ca", "-e", "console.log('started')"],
-        cwd: directory,
-        timeoutMs: 20_000,
-      });
+      const result = requireCompletedRun(
+        await run({
+          binary,
+          args: ["--use-system-ca", "-e", "console.log('started')"],
+          cwd: directory,
+          timeoutMs: 20_000,
+        }),
+        "whether the runtime accepts the system certificate flag",
+      );
       return {
-        exitCode: result.code,
-        started: result.stdout.includes("started"),
-        refusedTheFlag: mentionsBadOption(`${result.stdout}\n${result.stderr}`),
+        values: {
+          exitCode: result.code,
+          started: result.stdout.includes("started"),
+          refusedTheFlag: mentionsBadOption(
+            `${result.stdout}\n${result.stderr}`,
+          ),
+        },
       };
     },
   },
@@ -339,28 +499,30 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
           "",
         ].join("\n"),
       );
-      const result = await run({
-        binary,
-        args: [program],
-        cwd: directory,
-        timeoutMs: 20_000,
-      });
-      let parsed: { raw?: string; plain?: string } = {};
-      try {
-        parsed = JSON.parse(result.stdout.trim()) as {
-          raw?: string;
-          plain?: string;
-        };
-      } catch {
-        // A program that did not answer is an observation too.
-      }
-      const raw = parsed.raw ?? "";
-      const plain = parsed.plain ?? "";
+      const result = requireCompletedRun(
+        await run({
+          binary,
+          args: [program],
+          cwd: directory,
+          timeoutMs: 20_000,
+        }),
+        "what `String.raw` does with non-ASCII text",
+      );
+      const parsed = parseJsonObject(result.stdout);
+      const raw = typeof parsed?.["raw"] === "string" ? parsed["raw"] : "";
+      const plain =
+        typeof parsed?.["plain"] === "string" ? parsed["plain"] : "";
       return {
-        exitCode: result.code,
-        rawKeepsTheCharacters: raw === "中文",
-        rawBecomesEscapeText: raw === "\\u4E2D\\u6587",
-        plainKeepsTheCharacters: plain === "中文",
+        values: {
+          exitCode: result.code,
+          // Whether the program answered at all. Without it, a program
+          // that printed nothing would report "the characters were not
+          // kept" — and for Bun that happens to be the expected answer.
+          answered: parsed !== null,
+          rawKeepsTheCharacters: parsed !== null && raw === "中文",
+          rawBecomesEscapeText: parsed !== null && raw === "\\u4E2D\\u6587",
+          plainKeepsTheCharacters: parsed !== null && plain === "中文",
+        },
       };
     },
   },
@@ -388,23 +550,27 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
           "",
         ].join("\n"),
       );
-      const result = await run({
-        binary,
-        args: [program],
-        cwd: directory,
-        timeoutMs: 20_000,
-      });
-      let parsed: Record<string, boolean> = {};
-      try {
-        parsed = JSON.parse(result.stdout.trim()) as Record<string, boolean>;
-      } catch {
-        // A driver that could not be opened is an observation too.
-      }
+      const result = requireCompletedRun(
+        await run({
+          binary,
+          args: [program],
+          cwd: directory,
+          timeoutMs: 20_000,
+        }),
+        "which parts of the SQLite driver's surface the runtime offers",
+      );
+      const parsed = parseJsonObject(result.stdout);
       return {
-        exitCode: result.code,
-        statementClose: parsed["statementClose"] === true,
-        statementRun: parsed["statementRun"] === true,
-        databaseExec: parsed["databaseExec"] === true,
+        values: {
+          exitCode: result.code,
+          // Whether the driver answered at all. A driver that could not be
+          // opened reports nothing, and "the driver offers nothing" is
+          // what the measurement would otherwise say.
+          surfaceRead: parsed !== null,
+          statementClose: readBoolean(parsed, "statementClose"),
+          statementRun: readBoolean(parsed, "statementRun"),
+          databaseExec: readBoolean(parsed, "databaseExec"),
+        },
       };
     },
   },
@@ -457,23 +623,31 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
           "",
         ].join("\n"),
       );
-      const result = await run({
-        binary,
-        args: [program],
-        cwd: directory,
-        timeoutMs: 20_000,
-      });
-      let parsed: { second?: string } = {};
-      try {
-        parsed = JSON.parse(result.stdout.trim()) as { second?: string };
-      } catch {
-        // A client that did not answer is an observation too.
-      }
-      const second = parsed.second ?? "unknown";
+      const result = requireCompletedRun(
+        await run({
+          binary,
+          args: [program],
+          cwd: directory,
+          timeoutMs: 20_000,
+        }),
+        "what happens when a pooled connection is used again",
+      );
+      const parsed = parseJsonObject(result.stdout);
+      const second =
+        typeof parsed?.["second"] === "string" ? parsed["second"] : null;
       return {
-        exitCode: result.code,
-        secondRequestAnswered: second === "answered",
-        secondRequestFailedWith: second === "answered" ? null : second,
+        values: {
+          exitCode: result.code,
+          // Whether the client answered at all. A client that printed
+          // nothing has not said whether it recovered.
+          answered: second !== null,
+          secondRequestAnswered: second === "answered",
+          // `null` means "the second request was answered"; a string
+          // names the failure. The two are different values and the gate
+          // compares them as such.
+          secondRequestFailedWith:
+            second === null ? "unknown" : second === "answered" ? null : second,
+        },
       };
     },
   },
@@ -500,22 +674,42 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
           "",
         ].join("\n"),
       );
-      const result = await run({
-        binary,
-        args: [program],
-        cwd: directory,
-        timeoutMs: 20_000,
-      });
-      let parsed: { closed?: string } = {};
-      try {
-        parsed = JSON.parse(result.stdout.trim()) as { closed?: string };
-      } catch {
-        // A close that did not report is an observation too.
-      }
-      return { exitCode: result.code, closed: parsed.closed ?? "unknown" };
+      const result = requireCompletedRun(
+        await run({
+          binary,
+          args: [program],
+          cwd: directory,
+          timeoutMs: 20_000,
+        }),
+        "whether closing a database with a live statement fails",
+      );
+      const parsed = parseJsonObject(result.stdout);
+      const raw =
+        typeof parsed?.["closed"] === "string" ? parsed["closed"] : undefined;
+      return {
+        values: {
+          exitCode: result.code,
+          // **What** the close did, not merely that the program ended. The
+          // exit code is 0 whether the close worked or failed, so on its
+          // own it says nothing about the close at all.
+          closedKind: classifyDatabaseClose(raw),
+        },
+        diagnostics: {
+          closedDetail: raw ?? null,
+        },
+      };
     },
   },
 ]);
+
+/**
+ * The lines a watched program wrote, one per run.
+ */
+function runLines(marker: string): string[] {
+  return readIfPresent(marker)
+    .split("\n")
+    .filter((line) => line.length > 0);
+}
 
 /**
  * The probe for one capability.
@@ -549,10 +743,26 @@ export async function measureCapability(input: {
   readonly waitMs?: number;
 }): Promise<ProbeObservation> {
   const probe = capabilityProbe(input.capability);
-  const values = await probe.measure({
+  // Every capability, under every runtime, gets a directory of its own
+  // inside the directory it was given. Two probes that share a directory
+  // share their marker files: the watcher's list of runs ends up with the
+  // test runner's runs in it, and the second probe reads the first one's
+  // answer. The symptom is a difference that appears and disappears
+  // depending on the order the probes ran in — the kind of defect that
+  // trains people to ignore a red light.
+  //
+  // The runtime is part of the path as well as the capability, because
+  // the same marker file means different things to the two runtimes: the
+  // watcher appends its process ids to `runs.log`, and the test runner
+  // writes what it saw into `seen.txt`. A caller that hands the same
+  // directory to both runtimes would otherwise have the second runtime
+  // read the first one's answer.
+  const directory = join(input.directory, input.capability, input.runtime);
+  mkdirSync(directory, { recursive: true });
+  const measured = await probe.measure({
     runtime: input.runtime,
     binary: input.binary,
-    directory: input.directory,
+    directory,
     run: input.run,
     session: input.session ?? spawnProbeSession,
     waitMs: input.waitMs,
@@ -560,7 +770,8 @@ export async function measureCapability(input: {
   return {
     capability: input.capability,
     runtime: input.runtime,
-    values,
+    values: measured.values,
+    ...(measured.diagnostics ? { diagnostics: measured.diagnostics } : {}),
   };
 }
 
@@ -568,3 +779,29 @@ export async function measureCapability(input: {
 export function probedCapabilities(): readonly string[] {
   return CAPABILITY_PROBES.map((probe) => probe.capability);
 }
+
+/**
+ * The capabilities a probe can measure on a platform.
+ *
+ * The gate reports the ones it cannot measure as **skipped** rather than
+ * as passed, so this list is what a reader checks to see what a run on a
+ * given platform actually covered.
+ */
+export function measurableCapabilities(
+  platform: NodeJS.Platform = process.platform,
+): readonly string[] {
+  return CAPABILITY_PROBES.filter((probe) => probe.measurable(platform)).map(
+    (probe) => probe.capability,
+  );
+}
+
+/**
+ * Whether a binary is the runtime it is supposed to be.
+ *
+ * Re-exported here so that the measurement layer and the command agree on
+ * one definition of "the same runtime".
+ */
+export { binaryMatchesRuntime };
+
+/** The values a probe may report. */
+export type { ProbeValue };

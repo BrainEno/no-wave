@@ -1,41 +1,31 @@
+#!/usr/bin/env node
 /**
  * `pnpm runtime:capabilities` — prove the capability table is still true.
  *
+ * The table in `scripts/lib/runtime-capabilities.ts` says what the two
+ * runtimes do differently. Until now it was supported by **prose**, and
+ * prose does not go stale loudly: Bun accepted a flag the table said it
+ * refused, and nothing noticed. This command measures every capability
+ * under both runtimes and compares what it measured against what the table
+ * says, so a table that has drifted fails instead of quietly lying.
+ *
+ * Usage:
+ *
  *   pnpm runtime:capabilities             compare the two runtimes
  *   pnpm runtime:capabilities --json      the same, plus a machine-readable result
+ *   pnpm runtime:capabilities --only <c>  measure one capability
  *
- * **What it asks.** The repository keeps a table of the ways Node.js and Bun
- * differ, and `pnpm runtime:doctor` prints it to whoever wants to know what
- * the runtime switch will do before they flip it. Every entry in that table
- * was supported by **prose** — "measured under Node.js 24.23.0 and Bun
- * 1.4.5 on the same machine". Prose does not go stale loudly. When Bun
- * started accepting a flag the table said it refused, nothing noticed: the
- * table became a lie that everyone read and nobody checked.
+ * The exit code is the point of the command:
  *
- * So the table is now **measured**. Each capability has a probe — a small
- * program run under each runtime that answers one question with a value —
- * and an expectation: what the repository says each runtime produces. The
- * command runs the probes under both runtimes and compares.
+ *   0 — every capability that could be measured was measured and matched
+ *   1 — a capability failed, or a measurement could not be made
+ *   2 — the command was used wrongly
  *
- * **What a red light means.** One of two things, and the command cannot
- * tell them apart on its own:
- *
- *   - the **expectation** is out of date — the runtime changed, or the
- *     repository's understanding was never right; or
- *   - the **repository** has a new defect — the runtime changed in a way
- *     the remedy does not cover.
- *
- * Both are worth a red light. The command does **not** rewrite the
- * expectation: a gate that updates its own expectations cannot fail.
- *
- * **What it does not do.** It does not compare timing — two processes on two
- * clocks are not comparable, and turning a millisecond of jitter into a red
- * light makes a report nobody reads. It does not measure what it cannot
- * reach: a capability that only exists on another platform is reported as
- * **not measurable here**, which is not the same as "fine".
- *
- * **When Bun is not installed.** The command says so and exits non-zero. A
- * silent skip would make "Bun passed" true on a machine that has no Bun.
+ * A **skipped** capability does not make the exit code 1: it is a
+ * capability this platform cannot measure (the SQLite close probe only
+ * runs on Windows). It is reported by name, so a run that did not check
+ * everything never reads like a run that checked everything and found
+ * nothing wrong.
  */
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,33 +38,37 @@ import {
 import {
   compareCapabilityMeasurements,
   type CapabilityComparison,
+  type CapabilityMeasurement,
+  type CapabilityOutcome,
+  type CapabilityStatus,
 } from "./lib/capability-gate.ts";
+import {
+  binaryMatchesRuntime,
+  probeDirectory,
+  removeProbeDirectories,
+  spawnProbeRunner,
+  type ProbeRunner,
+  type ProbeValue,
+} from "./lib/capability-probes.ts";
 import {
   CAPABILITY_PROBES,
   measureCapability,
 } from "./lib/capability-measurements.ts";
-import {
-  probeDirectory,
-  spawnProbeRunner,
-  type ProbeObservation,
-  type ProbeRunner,
-} from "./lib/capability-probes.ts";
 import { findBun } from "./lib/runtime-parity.ts";
 import { resolveRuntime, type RuntimeId } from "./lib/runtime-target.ts";
 
-/** One runtime's binary, or the reason it is not there. */
-type RuntimeBinary = {
+/** One runtime and where its binary is. */
+export type RuntimeBinary = {
   readonly id: RuntimeId;
   readonly binary: string | null;
   readonly reason: string | null;
 };
 
 /**
- * Find the binary of each runtime.
+ * Where the two runtimes are.
  *
- * The current process's runtime is found through the repository's own
- * resolver, so that the launcher and the gate agree on what "the runtime
- * under test" means.
+ * The environment is injected so that the lookup can be tested without
+ * depending on what happens to be installed.
  */
 export function runtimeBinaries(input: {
   readonly environment?: Readonly<Record<string, string | undefined>>;
@@ -82,19 +76,37 @@ export function runtimeBinaries(input: {
 }): readonly RuntimeBinary[] {
   const environment = input.environment ?? process.env;
   const searchPath = input.searchPath ?? environment["PATH"] ?? "";
-  const node = resolveRuntime({
-    request: "node",
-    environment,
-    execPath: process.execPath,
-    searchPath,
-  });
+  // A runtime that is not installed is **reported**, not thrown.
+  //
+  // The gate's job is to compare the two runtimes, and a machine that
+  // has only one of them cannot be compared — but it can still be
+  // *told* that. Throwing here would take the whole command down on a
+  // machine where Bun is simply not installed, and the person running it
+  // would see a stack trace instead of "Bun is not installed on this
+  // machine".
+  let node: RuntimeBinary;
+  try {
+    const resolved = resolveRuntime({
+      request: "node",
+      environment,
+      execPath: process.execPath,
+      searchPath,
+    });
+    node = { id: "node", binary: resolved.binary, reason: null };
+  } catch (failure) {
+    node = {
+      id: "node",
+      binary: null,
+      reason: (failure as Error).message,
+    };
+  }
   // The Bun lookup reads the **same** environment it was given, not the
   // process's own. A caller that asks "what would this machine look like
   // with this environment?" must get an answer about **that** environment,
   // or the gate's answer stops depending on the question that was asked.
   const bun = findBun(environment["BUN_PATH"] ?? undefined, environment);
   return [
-    { id: "node", binary: node.binary, reason: null },
+    node,
     bun
       ? { id: "bun", binary: bun, reason: null }
       : {
@@ -108,8 +120,10 @@ export function runtimeBinaries(input: {
 /**
  * Measure every capability under one runtime.
  *
- * The probes share one directory per runtime: they do not write the same
- * file names, and a probe that writes a file names it after itself.
+ * A probe that throws, or that cannot start its runtime, becomes an
+ * **error** for that capability — never a value. A measurement that was
+ * not made has to say so, because the alternative is a runtime that
+ * answers "null" to every question and passes every expectation.
  */
 export async function measureRuntime(input: {
   readonly id: RuntimeId;
@@ -119,70 +133,107 @@ export async function measureRuntime(input: {
   readonly expectations?: readonly CapabilityExpectation[];
   /** Measure only this capability, when one was asked for. */
   readonly only?: string | undefined;
-}): Promise<{
-  readonly observations: readonly ProbeObservation[];
-  readonly unmeasurable: readonly {
-    readonly capability: string;
-    readonly reason: string;
-  }[];
-}> {
+}): Promise<readonly CapabilityMeasurement[]> {
   const platform = input.platform ?? process.platform;
   const expectations = (input.expectations ?? CAPABILITY_EXPECTATIONS).filter(
     (expectation) => !input.only || expectation.capability === input.only,
   );
   const directory = probeDirectory();
-  const observations: ProbeObservation[] = [];
-  const unmeasurable: { capability: string; reason: string }[] = [];
+  const measurements: CapabilityMeasurement[] = [];
+  // The binary has to be the runtime the gate says it is. A gate that
+  // measured "Bun" by running Node would report Node's behaviour as
+  // Bun's, and nothing else would notice.
+  if (!binaryMatchesRuntime(input.binary, input.id, platform)) {
+    return expectations.map((expectation) => ({
+      capability: expectation.capability,
+      runtime: input.id,
+      status: "errored" as const,
+      reason:
+        `the binary at ${input.binary} does not look like ${input.id}, ` +
+        `so it was not run: measuring one runtime and calling it another ` +
+        `would report the wrong runtime's behaviour.`,
+      values: undefined,
+    }));
+  }
   for (const probe of CAPABILITY_PROBES) {
     if (!expectations.some((entry) => entry.capability === probe.capability)) {
       continue;
     }
     if (!probe.measurable(platform)) {
-      unmeasurable.push({
+      measurements.push({
         capability: probe.capability,
+        runtime: input.id,
+        status: "skipped",
         reason: `the probe for "${probe.capability}" cannot be measured on ${platform}.`,
+        values: undefined,
       });
       continue;
     }
-    observations.push(
-      await measureCapability({
+    try {
+      const observation = await measureCapability({
         capability: probe.capability,
         runtime: input.id,
         binary: input.binary,
         directory,
         run: input.run,
-      }),
-    );
+      });
+      measurements.push({
+        capability: observation.capability,
+        runtime: input.id,
+        status: "measured",
+        reason: null,
+        values: observation.values,
+        ...(observation.diagnostics
+          ? { diagnostics: observation.diagnostics }
+          : {}),
+      });
+    } catch (failure) {
+      // The measurement could not be made. That is an **error**, and it
+      // is reported as one: swallowing it would turn a broken runtime
+      // into a passing gate.
+      measurements.push({
+        capability: probe.capability,
+        runtime: input.id,
+        status: "errored",
+        reason: (failure as Error).message,
+        values: undefined,
+      });
+    }
   }
-  return { observations, unmeasurable };
+  return measurements;
 }
 
 /** The result of one comparison. */
 export type Report = {
   readonly skipped: boolean;
   readonly skipReason: string | null;
-  readonly compared: readonly string[];
-  readonly unmeasurable: readonly {
+  readonly outcomes: readonly {
     readonly capability: string;
-    readonly reason: string;
+    readonly status: CapabilityStatus;
+    readonly reason: string | null;
+    readonly node: Readonly<Record<string, ProbeValue>> | null;
+    readonly bun: Readonly<Record<string, ProbeValue>> | null;
+    readonly differences: readonly {
+      readonly capability: string;
+      readonly kind: string;
+      readonly runtime: string;
+      readonly name: string;
+      readonly expected: ProbeValue;
+      readonly actual: ProbeValue;
+      readonly message: string;
+    }[];
   }[];
-  readonly differences: readonly {
-    readonly capability: string;
-    readonly kind: string;
-    readonly runtime: string;
-    readonly name: string;
-    readonly expected: string | number | boolean | null;
-    readonly actual: string | number | boolean | null;
-    readonly message: string;
-  }[];
-  readonly observations: readonly {
-    readonly capability: string;
-    readonly node: string;
-    readonly bun: string;
-  }[];
+  readonly counts: Readonly<Record<CapabilityStatus, number>>;
+  readonly satisfied: boolean;
 };
 
-/** The report as text. */
+/**
+ * The report as text.
+ *
+ * The summary line names every count, and the skipped capabilities are
+ * listed by name: a run that could not check everything must never read
+ * like a run that checked everything and found nothing wrong.
+ */
 export function formatReport(report: Report): string {
   const lines: string[] = [];
   lines.push("Runtime capabilities");
@@ -191,29 +242,60 @@ export function formatReport(report: Report): string {
     lines.push(report.skipReason ?? "The comparison could not run.");
     return lines.join("\n");
   }
+  const { pass, fail, skip, error } = report.counts;
+  const total = pass + fail + skip + error;
   lines.push(
-    `compared    ${report.compared.length} capabilities under both runtimes`,
+    `capabilities ${total}  (${pass} passed, ${fail} failed, ` +
+      `${skip} not checked, ${error} errored)`,
   );
-  for (const entry of report.unmeasurable) {
-    lines.push(`not here    ${entry.capability}: ${entry.reason}`);
-  }
   lines.push("");
-  if (report.differences.length === 0) {
+  for (const outcome of report.outcomes) {
+    if (outcome.status === "pass") continue;
+    const label =
+      outcome.status === "skip"
+        ? "SKIP"
+        : outcome.status === "error"
+          ? "ERROR"
+          : "FAIL";
+    lines.push(`${label}  ${outcome.capability}`);
+    if (outcome.reason) lines.push(`      ${outcome.reason}`);
+    for (const difference of outcome.differences) {
+      lines.push(`      (${difference.kind}) ${difference.message}`);
+    }
+  }
+  if (report.satisfied && skip === 0) {
+    lines.push("");
     lines.push("The two runtimes behave the way the repository says they do.");
     return lines.join("\n");
   }
+  if (report.satisfied) {
+    lines.push("");
+    lines.push(
+      "Every capability that could be measured was measured and matched.",
+    );
+    lines.push(
+      "The capabilities listed as SKIP were not measured here, so they are not covered by this run.",
+    );
+    return lines.join("\n");
+  }
+  lines.push("");
   lines.push(
-    `The two runtimes no longer behave the way the repository says (${report.differences.length} differences):`,
+    `The two runtimes no longer behave the way the repository says (${
+      fail + error
+    } problems):`,
   );
-  for (const difference of report.differences) {
-    lines.push(`- ${difference.capability} (${difference.kind})`);
-    lines.push(`    ${difference.message}`);
-    lines.push(
-      `    -> either the expectation in scripts/lib/capability-expectations.ts is out of date,`,
-    );
-    lines.push(
-      `       or the repository has a new defect and its remedy does not cover this.`,
-    );
+  for (const outcome of report.outcomes) {
+    if (outcome.status === "pass") continue;
+    for (const difference of outcome.differences) {
+      lines.push(`- ${difference.capability} (${difference.kind})`);
+      lines.push(`    ${difference.message}`);
+      lines.push(
+        `    -> either the expectation in scripts/lib/capability-expectations.ts is out of date,`,
+      );
+      lines.push(
+        `       or the repository has a new defect and its remedy does not cover this.`,
+      );
+    }
   }
   return lines.join("\n");
 }
@@ -252,6 +334,83 @@ export function parseCapabilityArguments(argv: readonly string[]): {
   return { json, only };
 }
 
+/**
+ * The report as JSON.
+ *
+ * The JSON carries the **same** four states as the text, so a machine
+ * reading it cannot come to a different conclusion from the one a person
+ * reads.
+ */
+export function formatReportJson(report: Report): string {
+  return JSON.stringify(
+    {
+      skipped: report.skipped,
+      skipReason: report.skipReason,
+      satisfied: report.satisfied,
+      counts: report.counts,
+      outcomes: report.outcomes.map((outcome) => ({
+        capability: outcome.capability,
+        status: outcome.status,
+        reason: outcome.reason,
+        node: outcome.node,
+        bun: outcome.bun,
+        differences: outcome.differences,
+      })),
+    },
+    null,
+    2,
+  );
+}
+
+/**
+ * Turn a comparison into a report.
+ *
+ * The measured values are carried per runtime so that a reader can see
+ * **what** was measured, not only whether it matched.
+ */
+export function buildReport(input: {
+  readonly comparison: CapabilityComparison;
+  readonly measurements: readonly CapabilityMeasurement[];
+}): Report {
+  const outcomes = input.comparison.outcomes.map(
+    (outcome: CapabilityOutcome) => {
+      const node = input.measurements.find(
+        (measurement) =>
+          measurement.capability === outcome.capability &&
+          measurement.runtime === "node",
+      );
+      const bun = input.measurements.find(
+        (measurement) =>
+          measurement.capability === outcome.capability &&
+          measurement.runtime === "bun",
+      );
+      return {
+        capability: outcome.capability,
+        status: outcome.status,
+        reason: outcome.reason,
+        node: node?.values ?? null,
+        bun: bun?.values ?? null,
+        differences: outcome.differences.map((difference) => ({
+          capability: difference.capability,
+          kind: difference.kind,
+          runtime: difference.runtime,
+          name: difference.name,
+          expected: difference.expected,
+          actual: difference.actual,
+          message: difference.message,
+        })),
+      };
+    },
+  );
+  return {
+    skipped: false,
+    skipReason: null,
+    outcomes,
+    counts: input.comparison.counts,
+    satisfied: input.comparison.satisfied,
+  };
+}
+
 async function main(): Promise<number> {
   const parsed = parseCapabilityArguments(process.argv.slice(2));
   if (parsed.error) {
@@ -276,83 +435,62 @@ async function main(): Promise<number> {
       skipReason:
         missing[0]?.reason ??
         "A runtime is not installed, so the two could not be compared.",
-      compared: [],
-      unmeasurable: [],
-      differences: [],
-      observations: [],
+      outcomes: [],
+      counts: { pass: 0, fail: 0, skip: 0, error: 0 },
+      satisfied: false,
     };
     if (parsed.json) {
-      process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+      process.stdout.write(`${formatReportJson(report)}\n`);
     } else {
       process.stdout.write(`${formatReport(report)}\n`);
     }
     process.stderr.write(`${report.skipReason}\n`);
     return 1;
   }
-
-  const node = binaries.find((entry) => entry.id === "node");
-  const bun = binaries.find((entry) => entry.id === "bun");
-  const nodeMeasurement = await measureRuntime({
-    id: "node",
-    binary: node?.binary ?? process.execPath,
-    run: spawnProbeRunner,
-    only: parsed.only,
-  });
-  const bunMeasurement = await measureRuntime({
-    id: "bun",
-    binary: bun?.binary ?? "",
-    run: spawnProbeRunner,
-    only: parsed.only,
-  });
-  const comparison: CapabilityComparison = compareCapabilityMeasurements({
-    expectations: CAPABILITY_EXPECTATIONS.filter(
-      (expectation) => !parsed.only || expectation.capability === parsed.only,
-    ),
-    observations: [
-      ...nodeMeasurement.observations,
-      ...bunMeasurement.observations,
-    ],
-    unmeasurable: nodeMeasurement.unmeasurable,
-  });
-
-  const report: Report = {
-    skipped: false,
-    skipReason: null,
-    compared: comparison.compared,
-    unmeasurable: comparison.unmeasurable,
-    differences: comparison.differences,
-    observations: nodeMeasurement.observations.map((observation) => {
-      const other = bunMeasurement.observations.find(
-        (candidate) => candidate.capability === observation.capability,
-      );
-      const describe = (values: Readonly<Record<string, unknown>>): string =>
-        Object.entries(values)
-          .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
-          .join(" ");
-      return {
-        capability: observation.capability,
-        node: describe(observation.values),
-        bun: other ? describe(other.values) : "<missing>",
-      };
-    }),
-  };
-  if (parsed.json) {
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-  } else {
-    process.stdout.write(`${formatReport(report)}\n`);
+  try {
+    const node = binaries.find((entry) => entry.id === "node");
+    const bun = binaries.find((entry) => entry.id === "bun");
+    const nodeMeasurement = await measureRuntime({
+      id: "node",
+      binary: node?.binary ?? process.execPath,
+      run: spawnProbeRunner,
+      only: parsed.only,
+    });
+    const bunMeasurement = await measureRuntime({
+      id: "bun",
+      binary: bun?.binary ?? "",
+      run: spawnProbeRunner,
+      only: parsed.only,
+    });
+    const comparison = compareCapabilityMeasurements({
+      expectations: CAPABILITY_EXPECTATIONS.filter(
+        (expectation) => !parsed.only || expectation.capability === parsed.only,
+      ),
+      measurements: [...nodeMeasurement, ...bunMeasurement],
+    });
+    const report = buildReport({
+      comparison,
+      measurements: [...nodeMeasurement, ...bunMeasurement],
+    });
+    if (parsed.json) {
+      process.stdout.write(`${formatReportJson(report)}\n`);
+    } else {
+      process.stdout.write(`${formatReport(report)}\n`);
+    }
+    return report.satisfied ? 0 : 1;
+  } finally {
+    // The probes wrote a program, an environment file and a marker file
+    // into a directory of their own. They are removed here, so that a
+    // gate run does not leave a trail in the system's temporary
+    // directory.
+    removeProbeDirectories();
   }
-  if (!comparison.satisfied) {
-    process.stderr.write(
-      `The two runtimes no longer behave the way the repository says (${comparison.differences.length} differences).\n`,
-    );
-    return 1;
-  }
-  return 0;
 }
 
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+const invokedDirectly =
+  process.argv[1] !== undefined &&
+  resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+
+if (invokedDirectly) {
   process.exitCode = await main();
 }

@@ -168,6 +168,21 @@ pnpm runtime:capabilities # 证明能力表还成立
 写的对比，**不一致就以非零码退出**。升级运行时之后跑它。`pnpm runtime:capabilities
 --only watch` 只测一项能力。
 
+闸门报告**四种**状态，它们之间的区别正是重点：
+
+| 状态 | 含义 |
+| --- | --- |
+| **PASS** | 两个运行时下都测了，全部吻合。 |
+| **FAIL** | 测了，有东西不吻合。报告会指出是哪个值、期望是什么、差别在哪。 |
+| **SKIP** | **这个平台测不了**，问题**从未被问过**。报告会逐条列出跳过了哪些能力，并在末尾说明——跳过的检查**永远不会**读起来像通过的检查。 |
+| **ERROR** | 测量**做不成**：探针抛了、运行时挂了、或者根本没起来。 |
+
+**没有测到**的字段、**类型错误**的值、**没有结果**的探针、**执行失败**的探针，是四件
+不同的事，四件都**不允许**通过。SQLite 关闭探针报告关闭**实际**发生了什么——
+`closed`、`busy`（已报告的 Bun-on-Windows 缺陷）、`failed` 或 `unknown`——因为退出码
+无论关闭成功还是失败都是 0，它在关闭这件事上什么也没说。闸门还会把两个运行时
+**互相比**，所以**没人写下来的差异**同样会被报告，哪怕表里已经写明了一处已知的差异。
+
 `pnpm runtime:parity` 比较两个运行时**回答**了什么；`pnpm runtime:api-wire-parity` 与
 `pnpm runtime:web-wire-parity` 比较那些**根本到不了应用**的请求在**线上字节**上的
 差别。
@@ -323,7 +338,7 @@ pnpm dev
 | `pnpm dev --runtime node\|bun` | 选择 API 与 worker 跑在哪个运行时上；`NW_RUNTIME` 做同样的事，只是写在环境里。 |
 | `pnpm dev --check --exit` | 探针完成后停止全部受监督进程；CI 使用。 |
 | `pnpm runtime:doctor` | 列出 Node.js 与 Bun 的差异，逐条在这台机器上量出来。 |
-| `pnpm runtime:capabilities` | 在两个运行时下测量每一项运行时能力；表过时了就失败。 |
+| `pnpm runtime:capabilities` | 在两个运行时下测量每一项运行时能力；表过时了就失败。报告 PASS / FAIL / SKIP / ERROR 四种状态；跳过的能力**绝不**报成通过。`--json` 出机器可读结果，`--only <能力>` 只测一项。 |
 | `pnpm runtime:inventory` | 列出带运行时的角色，以及哪些能切换。 |
 | `pnpm runtime:parity` | 逐个请求比较两个运行时**回答**了什么。 |
 | `pnpm runtime:api-wire-parity` | 比较两个运行时下 API 的**线上字节**。 |

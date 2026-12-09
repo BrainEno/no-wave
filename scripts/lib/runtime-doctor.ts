@@ -30,7 +30,10 @@ import {
   runtimeCapabilityDifferences,
   type RuntimeCapability,
 } from "./runtime-capabilities.ts";
-import { probedCapabilities } from "./capability-measurements.ts";
+import {
+  measurableCapabilities,
+  probedCapabilities,
+} from "./capability-measurements.ts";
 import {
   sqliteHazards,
   sqlitePlatform,
@@ -73,6 +76,14 @@ export type RuntimeReport = {
    * that is **checked** from one that is only written down.
    */
   readonly measured: readonly string[];
+  /**
+   * The capabilities that are measured on another platform.
+   *
+   * A capability that no probe covers anywhere is a claim nobody checks;
+   * a capability that is checked on Windows but not on Linux is a claim
+   * checked **somewhere**, and a reader deserves to know which it is.
+   */
+  readonly measuredElsewhere: readonly string[];
 };
 
 /** The inputs of a report. Every one of them is injectable for tests. */
@@ -178,7 +189,17 @@ export function buildRuntimeReport({
     satisfied,
     platform: sqlitePlatformName,
     hazards,
-    measured: probedCapabilities(),
+    // The capabilities a probe can measure **on this platform**. A probe
+    // that only runs on Windows is not "measured" on a Linux machine, and
+    // saying it is would be the same mistake the capability gate used to
+    // make: a check that did not happen, described as one that did.
+    measured: measurableCapabilities(platform),
+    // The capabilities that are measured somewhere else, so a reader on
+    // this platform can tell the difference between "nobody checks it"
+    // and "it is checked on another platform".
+    measuredElsewhere: probedCapabilities().filter(
+      (capability) => !measurableCapabilities(platform).includes(capability),
+    ),
   };
 }
 
@@ -224,7 +245,9 @@ export function formatRuntimeReport(report: RuntimeReport): string {
       lines.push(
         report.measured.includes(difference.id)
           ? `    (measured by \`pnpm runtime:capabilities\`; ${difference.evidence})`
-          : `    (written down, not measured; ${difference.evidence})`,
+          : report.measuredElsewhere.includes(difference.id)
+            ? `    (measured by \`pnpm runtime:capabilities\` on another platform; ${difference.evidence})`
+            : `    (written down, not measured; ${difference.evidence})`,
       );
     }
   }
@@ -286,6 +309,7 @@ export function formatRuntimeReportJson(report: RuntimeReport): string {
         bun: difference.bun.detail,
         remedy: difference.remedy,
         measured: report.measured.includes(difference.id),
+        measuredElsewhere: report.measuredElsewhere.includes(difference.id),
       })),
       hazards: report.hazards.map((hazard) => ({
         id: hazard.id,
@@ -294,6 +318,7 @@ export function formatRuntimeReportJson(report: RuntimeReport): string {
         remedy: hazard.remedy,
       })),
       measured: report.measured,
+      measuredElsewhere: report.measuredElsewhere,
       switches: report.switches,
     },
     null,

@@ -1,268 +1,667 @@
 /**
- * The measurements: what each probe asks, and what it makes of the answer.
+ * The measurements: the values each capability probe produces.
  *
- * The probes are checked against a **fake runtime** — a runner that answers
- * with a prepared answer instead of starting a process. That is what makes
- * the probes testable: the question "does this probe read the program's
- * output, or does it decide by itself?" can only be answered if the
- * program's output can be changed.
+ * The gate is only as good as what it is given, so the measurements are
+ * checked for the property that matters most: **a probe that could not
+ * find out must not report a negative answer.**
+ *
+ * The failures this file is about are the ones where a probe measured
+ * nothing and the measurement read as a value:
+ *
+ *   - a program that hung or never started reported as "the thing did
+ *     not happen", which is a **pass** wherever the expectation is
+ *     `false`;
+ *   - a runner that never reached the second file reported "no leak",
+ *     which is the same answer Node is expected to give;
+ *   - a database close that failed with `EBUSY` reported only through the
+ *     exit code, which is 0 whether the close worked or failed.
+ *
+ * Each of them is checked here against a run that ends in each of the
+ * three ways a child process can end.
  */
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 import {
   CAPABILITY_PROBES,
   capabilityProbe,
+  classifyDatabaseClose,
+  measurableCapabilities,
   measureCapability,
   probedCapabilities,
+  type DatabaseCloseKind,
 } from "./capability-measurements.ts";
 import {
   probeDirectory,
-  type ProbeObservation,
+  removeProbeDirectories,
+  spawnProbeRunner,
   type ProbeRun,
   type ProbeRunner,
-  type ProbeSession,
-  type ProbeSessionRunner,
 } from "./capability-probes.ts";
+import { CAPABILITY_EXPECTATIONS } from "./capability-expectations.ts";
+import { nodeBinary } from "./node-binary.ts";
 
-/**
- * A runner that answers every call with the same prepared answer.
- *
- * The answer is what the "runtime" printed, so a probe that reads the
- * output sees it and a probe that decides by itself does not.
- */
-function answeringRunner(answer: Partial<ProbeRun>): ProbeRunner {
-  return async () => ({
-    code: answer.code ?? 0,
-    stdout: answer.stdout ?? "",
-    stderr: answer.stderr ?? "",
-  });
-}
-
-/** A session that says what it was told to say and can be stopped. */
-function answeringSession(stdout: string): ProbeSession {
+/** A run that ended the way the test needs it to. */
+function run(
+  overrides: Partial<ProbeRun> & Pick<ProbeRun, "outcome">,
+): ProbeRun {
   return {
-    stdout: () => stdout,
-    stderr: () => "",
-    stop: async () => {},
-  };
-}
-
-type MeasurementInput = Parameters<typeof measureCapability>[0];
-
-/**
- * The inputs a measurement needs, with the capability named.
- *
- * The capability is an argument rather than a field of the overrides, so
- * the helper's return type stays a complete measurement input and a call
- * site cannot leave it out.
- */
-function measurementFor(
-  capability: string,
-  overrides: Partial<Omit<MeasurementInput, "capability">> = {},
-): MeasurementInput {
-  return {
-    capability,
-    runtime: "node",
-    binary: "/usr/bin/node",
-    directory: probeDirectory(),
-    run: answeringRunner({}),
-    session: (async () => answeringSession("")) as ProbeSessionRunner,
-    // The probes that wait for a runtime to notice a change are given a
-    // short wait here: the test is about what the probe *measures*, not
-    // about how long a watcher takes to notice a file.
-    waitMs: 200,
+    code: 0,
+    stdout: "",
+    stderr: "",
+    failure: null,
     ...overrides,
   };
 }
 
-test("every probe names a capability and asks a question", () => {
-  for (const probe of CAPABILITY_PROBES) {
-    assert.ok(probe.capability.length > 0, "a probe has no capability");
-    assert.ok(probe.question.length > 0, `${probe.capability} asks nothing`);
-  }
+/** A runner that always answers the same way. */
+function runner(answer: ProbeRun): ProbeRunner {
+  return async () => answer;
+}
+
+/** A directory a test can write into. */
+function directory(): string {
+  return mkdtempSync(join(tmpdir(), "no-wave-measurement-"));
+}
+
+// ---------------------------------------------------------------------------
+// The shape of the layer.
+// ---------------------------------------------------------------------------
+
+test("every capability has exactly one probe", () => {
+  const names = probedCapabilities();
+  assert.equal(new Set(names).size, names.length);
 });
 
-test("every capability in the table has a probe", () => {
-  // The table is the contract; a capability with no probe is a claim
-  // nobody checks, which is the whole thing this gate exists to stop.
-  const probed = new Set(CAPABILITY_PROBES.map((probe) => probe.capability));
-  for (const expected of [
-    "env-file",
-    "env-file-if-exists",
-    "unknown-flag",
-    "watch",
-    "watch-preserve-output",
-    "use-system-ca",
-    "sqlite-driver",
-    "string-raw-non-ascii",
-    "connection-reuse",
-    "test-runner",
-  ]) {
-    assert.ok(probed.has(expected), `no probe measures "${expected}"`);
-  }
-});
-
-test("no two probes measure the same capability", () => {
-  const seen = new Set<string>();
-  for (const probe of CAPABILITY_PROBES) {
-    assert.equal(
-      seen.has(probe.capability),
-      false,
-      `"${probe.capability}" is measured twice`,
+test("every capability the table expects has a probe", () => {
+  for (const expectation of CAPABILITY_EXPECTATIONS) {
+    assert.ok(
+      probedCapabilities().includes(expectation.capability),
+      `no probe measures "${expectation.capability}"`,
     );
-    seen.add(probe.capability);
   }
 });
 
-test("looking up a probe that does not exist is an error, not a shrug", () => {
+test("every probe's capability is expected by the table", () => {
+  const expected = CAPABILITY_EXPECTATIONS.map(
+    (expectation) => expectation.capability,
+  );
+  for (const capability of probedCapabilities()) {
+    assert.ok(
+      expected.includes(capability),
+      `the probe for "${capability}" is not in the table`,
+    );
+  }
+});
+
+test("a capability nobody expects cannot be looked up", () => {
   assert.throws(
     () => capabilityProbe("no-such-capability"),
-    /No probe measures the capability/,
+    /No probe measures/,
   );
 });
 
-test("the probed capabilities are listed in the order they are measured", () => {
-  assert.deepEqual(
-    probedCapabilities(),
-    CAPABILITY_PROBES.map((probe) => probe.capability),
-  );
-});
-
-test("the missing environment file is measured by what the runtime did", async () => {
-  const observation = await measureCapability(
-    measurementFor("env-file", {
-      run: answeringRunner({
-        code: 9,
-        stdout: "",
-        stderr: "node: bad option: --env-file",
-      }),
-    }),
-  );
-  assert.equal(observation.capability, "env-file");
-  assert.equal(observation.runtime, "node");
-  assert.equal(observation.values["exitCode"], 9);
-  assert.equal(observation.values["started"], false);
-});
-
-test("a runtime that loads the environment file says so", async () => {
-  const observation = await measureCapability(
-    measurementFor("env-file", {
-      run: answeringRunner({ code: 0, stdout: "started\n" }),
-    }),
-  );
-  assert.equal(observation.values["exitCode"], 0);
-  assert.equal(observation.values["started"], true);
-});
-
-test("the optional environment file is measured for more than being loaded", async () => {
-  // "Ignored" and "took the file for the program to run" are different
-  // failures, and only the second one can end the process.
-  const observation = await measureCapability(
-    measurementFor("env-file-if-exists", {
-      run: answeringRunner({
-        code: 1,
-        stdout: "",
-        stderr:
-          "1 | # no-wave-capability-env-file\nerror: Syntax Error\n" +
-          "    at /tmp/probe/present.env:1:1",
-      }),
-    }),
-  );
-  assert.equal(observation.values["loaded"], false);
-  assert.equal(observation.values["ranTheFileAsTheProgram"], true);
-});
-
-test("an unknown flag is measured by whether the program started at all", async () => {
-  const refused = await measureCapability(
-    measurementFor("unknown-flag", {
-      run: answeringRunner({
-        code: 9,
-        stdout: "",
-        stderr: "node: bad option: --no-wave-capability-unknown-flag",
-      }),
-    }),
-  );
-  assert.equal(refused.values["started"], false);
-  assert.equal(refused.values["reportedBadOption"], true);
-
-  const accepted = await measureCapability(
-    measurementFor("unknown-flag", {
-      run: answeringRunner({ code: 0, stdout: "started\n" }),
-    }),
-  );
-  assert.equal(accepted.values["started"], true);
-  assert.equal(accepted.values["reportedBadOption"], false);
-});
-
-test("the connection reuse probe asks whether the second request was answered", async () => {
-  const answered = await measureCapability(
-    measurementFor("connection-reuse", {
-      run: answeringRunner({
-        code: 0,
-        stdout: JSON.stringify({ second: "answered" }),
-      }),
-    }),
-  );
-  assert.equal(answered.values["secondRequestAnswered"], true);
-  assert.equal(answered.values["secondRequestFailedWith"], null);
-
-  const failed = await measureCapability(
-    measurementFor("connection-reuse", {
-      run: answeringRunner({
-        code: 0,
-        stdout: JSON.stringify({ second: "ECONNRESET" }),
-      }),
-    }),
-  );
-  assert.equal(failed.values["secondRequestAnswered"], false);
-  assert.equal(failed.values["secondRequestFailedWith"], "ECONNRESET");
-});
-
-test("a probe whose program printed nothing says so rather than guessing", async () => {
-  const observation = await measureCapability(
-    measurementFor("connection-reuse", {
-      run: answeringRunner({ code: 0, stdout: "not json at all" }),
-    }),
-  );
-  assert.equal(observation.values["secondRequestAnswered"], false);
-  assert.equal(observation.values["secondRequestFailedWith"], "unknown");
-});
-
-test("the test runner probe measures whether a global reached the next file", async () => {
-  const observation = await measureCapability(
-    measurementFor("test-runner", {
-      run: answeringRunner({ code: 0, stdout: "" }),
-    }),
-  );
-  // Nothing was written, so nothing leaked — which is different from a
-  // run that never reached the second file.
-  assert.equal(observation.values["globalLeakedIntoTheNextFile"], false);
-});
-
-test("the watcher probe reports which process the restart happened in", async () => {
-  const observation = await measureCapability(
-    measurementFor("watch", {
-      session: (async () => answeringSession("")) as ProbeSessionRunner,
-    }),
-  );
-  assert.equal(observation.values["ranAgain"], false);
-  assert.equal(observation.values["restartedInANewProcess"], false);
-  assert.equal(observation.values["firstProcessId"], null);
-  assert.equal(observation.values["secondProcessId"], null);
-});
-
-test("a capability that cannot be measured on this platform says so", () => {
+test("the Windows-only probe is measurable only on Windows", () => {
   const probe = capabilityProbe("sqlite-close-under-windows");
   assert.equal(probe.measurable("win32"), true);
   assert.equal(probe.measurable("linux"), false);
+  assert.equal(probe.measurable("darwin"), false);
 });
 
-test("the measurement carries the capability and the runtime it came from", async () => {
-  const observation: ProbeObservation = await measureCapability(
-    measurementFor("use-system-ca"),
+test("the capabilities a platform can measure are listed for it", () => {
+  const windows = measurableCapabilities("win32");
+  const linux = measurableCapabilities("linux");
+  assert.ok(windows.includes("sqlite-close-under-windows"));
+  assert.ok(!linux.includes("sqlite-close-under-windows"));
+  // Every other probe runs everywhere, so the two lists differ by one.
+  assert.equal(windows.length - linux.length, 1);
+});
+
+// ---------------------------------------------------------------------------
+// The SQLite close: the defect that the exit code hides.
+// ---------------------------------------------------------------------------
+
+test("a close that worked is reported as a close", () => {
+  assert.equal(classifyDatabaseClose("closed"), "closed");
+});
+
+test("a close that failed with EBUSY is reported as busy", () => {
+  // This is the reported Bun defect. It has to be distinguishable from
+  // every other outcome, because the repository's remedy is written
+  // against exactly this one.
+  assert.equal(classifyDatabaseClose("EBUSY"), "busy");
+});
+
+test("a close that failed for another reason is reported as failed", () => {
+  // Not a known defect: something nobody has looked at yet. It must not
+  // be folded into "busy" and must not be folded into "closed".
+  assert.equal(classifyDatabaseClose("EACCES"), "failed");
+  assert.equal(classifyDatabaseClose("SQLITE_BUSY"), "failed");
+});
+
+test("a close that was not measured is reported as unknown", () => {
+  // Not "closed". A parse failure that defaulted to a legal answer was
+  // the second half of the Windows defect.
+  assert.equal(classifyDatabaseClose(undefined), "unknown");
+});
+
+test("the four close outcomes are four different things", () => {
+  const kinds: readonly DatabaseCloseKind[] = [
+    "closed",
+    "busy",
+    "failed",
+    "unknown",
+  ];
+  assert.equal(new Set(kinds).size, 4);
+});
+
+test("the close probe reports the close, not only the exit code", async () => {
+  // The exit code is 0 whether the close worked or failed. A probe that
+  // looked only at the exit code would report "the close worked" for a
+  // close that failed.
+  const probe = capabilityProbe("sqlite-close-under-windows");
+  const measured = await probe.measure({
+    runtime: "bun",
+    binary: "bun",
+    directory: directory(),
+    run: runner(
+      run({
+        outcome: "exited",
+        code: 0,
+        stdout: JSON.stringify({ closed: "EBUSY" }),
+      }),
+    ),
+    session: async () => {
+      throw new Error("the close probe needs no session");
+    },
+  });
+  assert.equal(measured.values["exitCode"], 0);
+  assert.equal(measured.values["closedKind"], "busy");
+});
+
+test("a close the program did not report is unknown, not closed", async () => {
+  const probe = capabilityProbe("sqlite-close-under-windows");
+  const measured = await probe.measure({
+    runtime: "bun",
+    binary: "bun",
+    directory: directory(),
+    run: runner(run({ outcome: "exited", code: 0, stdout: "" })),
+    session: async () => {
+      throw new Error("the close probe needs no session");
+    },
+  });
+  assert.equal(measured.values["closedKind"], "unknown");
+});
+
+test("a close that failed for another reason is not reported as busy", async () => {
+  const probe = capabilityProbe("sqlite-close-under-windows");
+  const measured = await probe.measure({
+    runtime: "bun",
+    binary: "bun",
+    directory: directory(),
+    run: runner(
+      run({
+        outcome: "exited",
+        code: 0,
+        stdout: JSON.stringify({ closed: "EACCES" }),
+      }),
+    ),
+    session: async () => {
+      throw new Error("the close probe needs no session");
+    },
+  });
+  assert.equal(measured.values["closedKind"], "failed");
+});
+
+// ---------------------------------------------------------------------------
+// A measurement that did not happen.
+// ---------------------------------------------------------------------------
+
+test("a program that hung is an error, not an answer", async () => {
+  // The failure this guards against: the probe read "the thing did not
+  // happen" out of a run that never finished, and that is a **pass**
+  // wherever the expectation is `false`.
+  await assert.rejects(
+    () =>
+      measureCapability({
+        capability: "env-file",
+        runtime: "node",
+        binary: "node",
+        directory: directory(),
+        run: runner(
+          run({
+            outcome: "timeout",
+            code: null,
+            failure:
+              "the program was still running after 20000ms and was stopped",
+          }),
+        ),
+      }),
+    /could not be measured/,
   );
-  assert.equal(observation.capability, "use-system-ca");
-  assert.equal(observation.runtime, "node");
-  assert.equal(typeof observation.values, "object");
+});
+
+test("a program that never started is an error, not an answer", async () => {
+  await assert.rejects(
+    () =>
+      measureCapability({
+        capability: "env-file",
+        runtime: "node",
+        binary: "node",
+        directory: directory(),
+        run: runner(
+          run({
+            outcome: "spawn-failed",
+            code: null,
+            failure: "spawn ENOENT",
+          }),
+        ),
+      }),
+    /could not be measured/,
+  );
+});
+
+test("a probe that fails says what failed, not that the thing did not happen", async () => {
+  // The message has to name the failure, because a reader who sees
+  // "the runtime hung" and a reader who sees "the runtime answered
+  // false" need different things to happen next.
+  await assert.rejects(
+    () =>
+      measureCapability({
+        capability: "env-file",
+        runtime: "node",
+        binary: "node",
+        directory: directory(),
+        run: runner(
+          run({
+            outcome: "timeout",
+            code: null,
+            failure:
+              "the program was still running after 20000ms and was stopped",
+          }),
+        ),
+      }),
+    /still running/,
+  );
+});
+
+// ---------------------------------------------------------------------------
+// The test runner: "no leak" is only an answer if the runner ran.
+// ---------------------------------------------------------------------------
+
+test("the test runner reports whether it reached the second file", async () => {
+  const probe = capabilityProbe("test-runner");
+  const measured = await probe.measure({
+    runtime: "node",
+    binary: "node",
+    directory: directory(),
+    run: runner(run({ outcome: "exited", code: 0 })),
+    session: async () => {
+      throw new Error("the test-runner probe needs no session");
+    },
+  });
+  // The runner wrote nothing, so it never reached the second file. That
+  // is not "no leak" — it is "nothing was measured", and it has to be
+  // visible as such.
+  assert.equal(measured.values["reachedTheSecondFile"], false);
+  assert.equal(measured.values["globalLeakedIntoTheNextFile"], false);
+});
+
+test("the test runner is asked with the runner that belongs to the runtime", async () => {
+  // The command is chosen by the **runtime under test**, not by the shape
+  // of the binary's path: `bun.exe` on Windows is not `bun` on Linux, and
+  // a path is not an identity.
+  const asked: string[][] = [];
+  const record = async (input: { readonly args: readonly string[] }) => {
+    asked.push([...input.args]);
+    return run({ outcome: "exited", code: 0 });
+  };
+  const probe = capabilityProbe("test-runner");
+  const base = {
+    directory: directory(),
+    session: async () => {
+      throw new Error("the test-runner probe needs no session");
+    },
+  };
+  await probe.measure({
+    ...base,
+    runtime: "node",
+    binary: "node",
+    run: async (input) => await record(input),
+  });
+  await probe.measure({
+    ...base,
+    runtime: "bun",
+    binary: "C:\\Program Files\\bun\\bun.exe",
+    run: async (input) => await record(input),
+  });
+  assert.equal(asked[0]?.[0], "--test");
+  assert.equal(asked[1]?.[0], "test");
+});
+
+test("the test runner's leak is measured from what the second file saw", async () => {
+  const probe = capabilityProbe("test-runner");
+  const directoryPath = directory();
+  const measured = await probe.measure({
+    runtime: "bun",
+    binary: "bun",
+    directory: directoryPath,
+    run: async () => {
+      // The second file ran and saw the global.
+      writeFileSync(join(directoryPath, "seen.txt"), "leaked\n", "utf8");
+      return run({ outcome: "exited", code: 0 });
+    },
+    session: async () => {
+      throw new Error("the test-runner probe needs no session");
+    },
+  });
+  assert.equal(measured.values["reachedTheSecondFile"], true);
+  assert.equal(measured.values["globalLeakedIntoTheNextFile"], true);
+});
+
+// ---------------------------------------------------------------------------
+// The watcher: "did not restart" is only an answer if it started.
+// ---------------------------------------------------------------------------
+
+test("a watcher that never started is an error, not a negative answer", async () => {
+  const probe = capabilityProbe("watch");
+  await assert.rejects(
+    () =>
+      probe.measure({
+        runtime: "node",
+        binary: "node",
+        directory: directory(),
+        run: runner(run({ outcome: "exited", code: 0 })),
+        session: async () => ({
+          started: false,
+          failure: "spawn ENOENT",
+          stdout: () => "",
+          stderr: () => "",
+          stop: async () => {},
+        }),
+      }),
+    /could not be started/,
+  );
+});
+
+test("a watcher that started but never ran the program says so", async () => {
+  // This is a real answer, not a failure: the runtime started and
+  // refused to watch. It is reported as "did not run again", and the
+  // reason is kept where a reader can see it.
+  const probe = capabilityProbe("watch");
+  const measured = await probe.measure({
+    runtime: "node",
+    binary: "node",
+    directory: directory(),
+    run: runner(run({ outcome: "exited", code: 0 })),
+    waitMs: 200,
+    session: async () => ({
+      started: true,
+      failure: null,
+      stdout: () => "",
+      stderr: () => "watch is not supported",
+      stop: async () => {},
+    }),
+  });
+  assert.equal(measured.values["ranAgain"], false);
+  assert.equal(
+    measured.diagnostics?.["watcherOutput"],
+    "watch is not supported",
+  );
+});
+
+test("the watcher is stopped even when the measurement fails", async () => {
+  // A probe that leaves a watcher running keeps a directory watched after
+  // the gate has moved on.
+  let stopped = false;
+  const probe = capabilityProbe("watch");
+  await assert.rejects(() =>
+    probe.measure({
+      runtime: "node",
+      binary: "node",
+      directory: directory(),
+      run: runner(run({ outcome: "exited", code: 0 })),
+      session: async () => ({
+        started: false,
+        failure: "spawn ENOENT",
+        stdout: () => "",
+        stderr: () => "",
+        stop: async () => {
+          stopped = true;
+        },
+      }),
+    }),
+  );
+  assert.equal(stopped, true, "the watcher was left running");
+});
+
+// ---------------------------------------------------------------------------
+// The values a program prints.
+// ---------------------------------------------------------------------------
+
+test("a program that printed nothing usable reports that it did not answer", async () => {
+  const probe = capabilityProbe("sqlite-driver");
+  const measured = await probe.measure({
+    runtime: "node",
+    binary: "node",
+    directory: directory(),
+    run: runner(run({ outcome: "exited", code: 0, stdout: "not json at all" })),
+    session: async () => {
+      throw new Error("the sqlite-driver probe needs no session");
+    },
+  });
+  // The driver did not answer, so its surface was not measured. The
+  // values are `null` — "the program did not say" — and not `false`,
+  // which would read as "the driver has no such method".
+  assert.equal(measured.values["surfaceRead"], false);
+  assert.equal(measured.values["statementClose"], null);
+  assert.equal(measured.values["statementRun"], null);
+  assert.equal(measured.values["databaseExec"], null);
+});
+
+test("a program that printed its answer reports it", async () => {
+  const probe = capabilityProbe("sqlite-driver");
+  const measured = await probe.measure({
+    runtime: "bun",
+    binary: "bun",
+    directory: directory(),
+    run: runner(
+      run({
+        outcome: "exited",
+        code: 0,
+        stdout: JSON.stringify({
+          databaseExec: true,
+          statementRun: true,
+          statementClose: false,
+        }),
+      }),
+    ),
+    session: async () => {
+      throw new Error("the sqlite-driver probe needs no session");
+    },
+  });
+  assert.equal(measured.values["surfaceRead"], true);
+  assert.equal(measured.values["statementClose"], false);
+  assert.equal(measured.values["statementRun"], true);
+});
+
+test("the string-raw probe says whether the program answered at all", async () => {
+  const probe = capabilityProbe("string-raw-non-ascii");
+  const measured = await probe.measure({
+    runtime: "bun",
+    binary: "bun",
+    directory: directory(),
+    run: runner(run({ outcome: "exited", code: 0, stdout: "" })),
+    session: async () => {
+      throw new Error("the string-raw probe needs no session");
+    },
+  });
+  // A program that printed nothing has not said the characters were
+  // mangled. The difference between those two answers is the whole
+  // reason the capability exists.
+  assert.equal(measured.values["answered"], false);
+  assert.equal(measured.values["rawKeepsTheCharacters"], false);
+  assert.equal(measured.values["rawBecomesEscapeText"], false);
+});
+
+test("the string-raw probe reads the characters as they were written", async () => {
+  const probe = capabilityProbe("string-raw-non-ascii");
+  const measured = await probe.measure({
+    runtime: "node",
+    binary: "node",
+    directory: directory(),
+    run: runner(
+      run({
+        outcome: "exited",
+        code: 0,
+        stdout: JSON.stringify({ raw: "中文", plain: "中文" }),
+      }),
+    ),
+    session: async () => {
+      throw new Error("the string-raw probe needs no session");
+    },
+  });
+  assert.equal(measured.values["answered"], true);
+  assert.equal(measured.values["rawKeepsTheCharacters"], true);
+  assert.equal(measured.values["rawBecomesEscapeText"], false);
+  assert.equal(measured.values["plainKeepsTheCharacters"], true);
+});
+
+// ---------------------------------------------------------------------------
+// The environment file.
+// ---------------------------------------------------------------------------
+
+test("the optional environment file probe tells a load from a run", async () => {
+  const probe = capabilityProbe("env-file-if-exists");
+  const directoryPath = directory();
+  const measured = await probe.measure({
+    runtime: "bun",
+    binary: "bun",
+    directory: directoryPath,
+    run: runner(
+      run({
+        outcome: "exited",
+        code: 1,
+        stdout: "",
+        stderr: "ReferenceError: no-wave-capability-env-file",
+      }),
+    ),
+    session: async () => {
+      throw new Error("the env-file probe needs no session");
+    },
+  });
+  // The runtime did not know the flag and took the file for the program
+  // to run. That is not "the file was not loaded" — the file was run.
+  assert.equal(measured.values["loaded"], false);
+  assert.equal(measured.values["ranTheFileAsTheProgram"], true);
+});
+
+test("the environment file probe reads a load as a load", async () => {
+  const probe = capabilityProbe("env-file-if-exists");
+  const measured = await probe.measure({
+    runtime: "node",
+    binary: "node",
+    directory: directory(),
+    run: runner(run({ outcome: "exited", code: 0, stdout: "loaded\n" })),
+    session: async () => {
+      throw new Error("the env-file probe needs no session");
+    },
+  });
+  assert.equal(measured.values["loaded"], true);
+  assert.equal(measured.values["ranTheFileAsTheProgram"], false);
+});
+
+// ---------------------------------------------------------------------------
+// The measurement runs against the real runtime too.
+// ---------------------------------------------------------------------------
+
+test("the missing environment file probe really runs the runtime", async () => {
+  // The whole point of the layer: the value comes from the runtime, not
+  // from the framework's opinion of it.
+  const directoryPath = probeDirectory();
+  try {
+    const measured = await measureCapability({
+      capability: "env-file",
+      runtime: "node",
+      binary: nodeBinary(),
+      directory: directoryPath,
+      run: spawnProbeRunner,
+    });
+    assert.equal(measured.values["exitCode"], 9);
+    assert.equal(measured.values["started"], false);
+    assert.equal(measured.values["reportedMissingFile"], true);
+  } finally {
+    removeProbeDirectories();
+  }
+});
+
+test("the probes leave nothing behind in the temporary directory", async () => {
+  // The gate runs in CI, often on a machine nobody looks at. Every run
+  // that leaves a directory behind is a run that slowly fills the disk
+  // of a machine that has no reason to be watching.
+  removeProbeDirectories();
+  const directoryPath = probeDirectory();
+  await measureCapability({
+    capability: "unknown-flag",
+    runtime: "node",
+    binary: nodeBinary(),
+    directory: directoryPath,
+    run: spawnProbeRunner,
+  });
+  const removed = removeProbeDirectories();
+  assert.ok(
+    removed.includes(directoryPath),
+    "the probe's directory was not removed",
+  );
+  assert.throws(() => readFileSync(join(directoryPath, "anything")));
+});
+
+test("every probe writes its files into a directory of its own", async () => {
+  // Two probes — or two runtimes — must not see each other's files.
+  // Sharing them makes the answer depend on the order the probes ran in,
+  // which is a defect that hides until the day it does not.
+  const first = directory();
+  const second = directory();
+  await measureCapability({
+    capability: "env-file-if-exists",
+    runtime: "node",
+    binary: nodeBinary(),
+    directory: first,
+    run: spawnProbeRunner,
+  });
+  const entries = readFileSync(
+    join(first, "env-file-if-exists", "node", "present.env"),
+    "utf8",
+  );
+  assert.match(entries, /no-wave-capability-env-file/);
+  assert.throws(() => readFileSync(join(second, "present.env")));
+});
+
+test("the two runtimes do not see each other's files", async () => {
+  // Even when a caller hands both runtimes the same directory.
+  const shared = directory();
+  await measureCapability({
+    capability: "watch",
+    runtime: "node",
+    binary: nodeBinary(),
+    directory: shared,
+    run: spawnProbeRunner,
+    waitMs: 2_000,
+  });
+  await measureCapability({
+    capability: "watch",
+    runtime: "bun",
+    binary: nodeBinary(),
+    directory: shared,
+    run: spawnProbeRunner,
+    waitMs: 2_000,
+  });
+  const node = join(shared, "watch", "node");
+  const bun = join(shared, "watch", "bun");
+  assert.ok(existsSync(node));
+  assert.ok(existsSync(bun));
+  assert.notEqual(node, bun);
 });

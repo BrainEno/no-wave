@@ -282,3 +282,57 @@ test("no Bun anywhere is reported as none, not as a guess", () => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("Bun is looked for under its Windows name on Windows", () => {
+  // On Windows the binary is `bun.exe`, and some package managers add a
+  // `bun.cmd` shim next to it. A lookup that only asks for `bun` finds
+  // neither, and the caller then reports "Bun is not installed" on a
+  // machine where it plainly is.
+  const directory = mkdtempSync(join(tmpdir(), "bun-lookup-"));
+  try {
+    const executable = join(directory, "bun.exe");
+    writeFileSync(executable, "");
+    assert.equal(findBun(undefined, { PATH: directory }, "win32"), executable);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the Windows shim is found when there is no .exe", () => {
+  const directory = mkdtempSync(join(tmpdir(), "bun-lookup-"));
+  try {
+    const executable = join(directory, "bun.cmd");
+    writeFileSync(executable, "");
+    assert.equal(findBun(undefined, { PATH: directory }, "win32"), executable);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the .exe is preferred over the shim on Windows", () => {
+  // Both are installed on a machine with npm's Bun package: the `.exe`
+  // is the runtime and the `.cmd` is a wrapper around it. The runtime is
+  // the one to run.
+  const directory = mkdtempSync(join(tmpdir(), "bun-lookup-"));
+  try {
+    const executable = join(directory, "bun.exe");
+    const shim = join(directory, "bun.cmd");
+    writeFileSync(executable, "");
+    writeFileSync(shim, "");
+    assert.equal(findBun(undefined, { PATH: directory }, "win32"), executable);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a Unix machine does not look for the Windows name", () => {
+  // The reverse mistake matters too: on Linux a file called `bun.exe` is
+  // not the runtime, and running it would fail in a confusing way.
+  const directory = mkdtempSync(join(tmpdir(), "bun-lookup-"));
+  try {
+    writeFileSync(join(directory, "bun.exe"), "");
+    assert.equal(findBun(undefined, { PATH: directory }, "linux"), null);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

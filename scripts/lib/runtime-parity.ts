@@ -33,23 +33,35 @@ import { delimiter, join } from "node:path";
 export function findBun(
   explicit?: string | undefined,
   environment: Readonly<Record<string, string | undefined>> = process.env,
+  platform: NodeJS.Platform = process.platform,
 ): string | null {
   if (explicit) return existsSync(explicit) ? explicit : null;
   const home = environment["HOME"] ?? "";
-  const fixed = [
-    environment["BUN_PATH"] ?? "",
-    home === "" ? "" : join(home, ".bun", "bin", "bun"),
-    "/usr/local/bin/bun",
-    "/usr/bin/bun",
-  ];
+  // The file names Bun is installed under on this platform. On Windows
+  // the binary is `bun.exe`, and some package managers add a `bun.cmd`
+  // shim next to it — a lookup that only asks for `bun` finds neither,
+  // and the caller then reports "Bun is not installed" on a machine
+  // where it plainly is.
+  const names = platform === "win32" ? ["bun.exe", "bun.cmd", "bun"] : ["bun"];
+  const fixed: string[] = [];
+  for (const name of names) {
+    fixed.push(
+      environment["BUN_PATH"] ? join(environment["BUN_PATH"], name) : "",
+    );
+    if (home !== "") fixed.push(join(home, ".bun", "bin", name));
+    fixed.push(join("/usr/local/bin", name));
+    fixed.push(join("/usr/bin", name));
+  }
   for (const candidate of fixed) {
     if (!candidate) continue;
     if (existsSync(candidate)) return candidate;
   }
   for (const directory of (environment["PATH"] ?? "").split(delimiter)) {
     if (!directory) continue;
-    const candidate = join(directory, "bun");
-    if (existsSync(candidate)) return candidate;
+    for (const name of names) {
+      const candidate = join(directory, name);
+      if (existsSync(candidate)) return candidate;
+    }
   }
   return null;
 }

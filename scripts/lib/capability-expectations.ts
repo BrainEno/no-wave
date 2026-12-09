@@ -14,6 +14,13 @@
  * whose expectation says "different" is a difference the repository knows
  * about and has a remedy for.
  *
+ * **Every measured value has to be named here.** The gate reports a value
+ * that no expectation mentions as an **extra value**: a probe that
+ * measures something nobody wrote down is a claim nobody is checking, and
+ * the whole point of this table is that every claim in it is checked. The
+ * same holds in the other direction — a value named here that a runtime
+ * does not measure is a **missing value**, and that is a failure too.
+ *
  * **What happens when the runtimes change.** The gate reports the
  * difference by name and by value. Someone then decides: either the
  * expectation is out of date and is rewritten (with the reasoning), or the
@@ -47,12 +54,19 @@ export type CapabilityExpectation = {
   /** A sentence saying what the capability is. */
   readonly title: string;
   /**
-   * Whether the two runtimes are expected to differ.
+   * Whether the two runtimes are expected to behave the same.
    *
    * This is the load-bearing field. An expectation that says the runtimes
    * differ is a **known** difference with a remedy; one that says they
    * agree is a claim that a difference would be a **defect**. The gate
-   * checks the claim either way.
+   * checks the claim either way: when it says "the same", **every**
+   * measured value has to match across the two runtimes, and one that does
+   * not is reported as a difference nobody planned for.
+   *
+   * When it says "different", each runtime is still checked against its
+   * own values, and any value that is **not** named for both runtimes is
+   * still compared across them — so a value that appears in one runtime
+   * and not the other is caught even though a difference is expected.
    */
   readonly sameAcrossRuntimes: boolean;
   /** What Node.js is expected to do. */
@@ -76,6 +90,8 @@ export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
     {
       capability: "env-file",
       title: "Loading an environment file",
+      // Node refuses a missing file; Bun loads what is there and says
+      // nothing about the rest. A known difference with a remedy.
       sameAcrossRuntimes: false,
       node: [
         { name: "exitCode", value: 9 },
@@ -137,12 +153,16 @@ export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
     {
       capability: "watch",
       title: "Restarting a watched program",
+      // The two runtimes watch the same files and both pick the new source
+      // up, but they restart in different **processes**: Node starts a new
+      // one, Bun re-runs in the process that was already running.
       sameAcrossRuntimes: false,
       node: [
         { name: "ranAgain", value: true },
         // Node runs the program again in a **new** process, so everything
         // the old process held is gone with it.
         { name: "restartedInANewProcess", value: true },
+        { name: "restartedWithTheNewValue", value: true },
       ],
       bun: [
         { name: "ranAgain", value: true },
@@ -150,6 +170,7 @@ export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
         // running: the trigger set is the same, but everything that
         // process holds survives the restart.
         { name: "restartedInANewProcess", value: false },
+        { name: "restartedWithTheNewValue", value: true },
       ],
       remedy:
         "The local development supervisor owns restarts for both runtimes: it monitors the readiness endpoint and re-launches a crashed role, so the difference never reaches the developer's terminal.",
@@ -162,12 +183,18 @@ export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
       sameAcrossRuntimes: false,
       node: [
         { name: "exitCode", value: 0 },
+        // The runner has to **reach** the second file. Without this value,
+        // a runner that ran no file at all would report "no leak" — the
+        // same answer Node is expected to give — and the gate would pass
+        // on a runner that does not work.
+        { name: "reachedTheSecondFile", value: true },
         // Node runs every file in its own process, so a global one file
         // sets is gone by the time the next file runs.
         { name: "globalLeakedIntoTheNextFile", value: false },
       ],
       bun: [
         { name: "exitCode", value: 0 },
+        { name: "reachedTheSecondFile", value: true },
         // Bun runs every file in one process, so the global is still there
         // — which is the whole reason the repository passes `--isolate`.
         { name: "globalLeakedIntoTheNextFile", value: true },
@@ -180,7 +207,10 @@ export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
     {
       capability: "watch-preserve-output",
       title: "Keeping a watched program's output",
-      sameAcrossRuntimes: false,
+      // The two runtimes behave the **same** here: both accept the flag
+      // and both then fail on the missing file. The difference the table
+      // used to describe was not a difference at all.
+      sameAcrossRuntimes: true,
       node: [
         { name: "exitCode", value: 1 },
         { name: "refusedTheFlag", value: false },
@@ -199,7 +229,12 @@ export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
     {
       capability: "use-system-ca",
       title: "Trusting the system certificate store",
-      sameAcrossRuntimes: false,
+      // Both runtimes accept the flag on the command line and both run the
+      // program. The difference the table describes is about what Bun does
+      // with it **afterwards**, which this probe does not measure — so the
+      // two runtimes are expected to agree on everything this capability
+      // does measure.
+      sameAcrossRuntimes: true,
       node: [
         { name: "exitCode", value: 0 },
         { name: "started", value: true },
@@ -221,12 +256,14 @@ export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
       sameAcrossRuntimes: false,
       node: [
         { name: "exitCode", value: 0 },
+        { name: "answered", value: true },
         { name: "rawKeepsTheCharacters", value: true },
         { name: "rawBecomesEscapeText", value: false },
         { name: "plainKeepsTheCharacters", value: true },
       ],
       bun: [
         { name: "exitCode", value: 0 },
+        { name: "answered", value: true },
         { name: "rawKeepsTheCharacters", value: false },
         { name: "rawBecomesEscapeText", value: true },
         { name: "plainKeepsTheCharacters", value: true },
@@ -242,14 +279,17 @@ export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
       sameAcrossRuntimes: false,
       node: [
         { name: "exitCode", value: 0 },
+        { name: "surfaceRead", value: true },
         { name: "databaseExec", value: true },
         { name: "statementRun", value: true },
         { name: "statementClose", value: true },
       ],
       bun: [
         { name: "exitCode", value: 0 },
+        { name: "surfaceRead", value: true },
         { name: "databaseExec", value: true },
         { name: "statementRun", value: true },
+        // Bun's `StatementSync` has no `close()`.
         { name: "statementClose", value: false },
       ],
       remedy:
@@ -260,14 +300,19 @@ export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
     {
       capability: "connection-reuse",
       title: "Reusing a connection after the server closed it",
-      sameAcrossRuntimes: false,
+      // The two runtimes answer the same way. The difference this entry
+      // used to describe is **gone** in Bun 1.4.5, and saying "the same"
+      // here is what makes the gate watch for it coming back.
+      sameAcrossRuntimes: true,
       node: [
         { name: "exitCode", value: 0 },
+        { name: "answered", value: true },
         { name: "secondRequestAnswered", value: true },
         { name: "secondRequestFailedWith", value: null },
       ],
       bun: [
         { name: "exitCode", value: 0 },
+        { name: "answered", value: true },
         { name: "secondRequestAnswered", value: true },
         { name: "secondRequestFailedWith", value: null },
       ],
@@ -279,13 +324,30 @@ export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
     {
       capability: "sqlite-close-under-windows",
       title: "Closing a SQLite database on Windows",
+      // The known defect: Bun cannot close a database while a statement is
+      // still alive. Node can.
       sameAcrossRuntimes: false,
-      node: [{ name: "exitCode", value: 0 }],
-      bun: [{ name: "exitCode", value: 0 }],
+      node: [
+        { name: "exitCode", value: 0 },
+        // The close has to **work**. The exit code is 0 whether the close
+        // worked or failed, so it says nothing about the close on its own:
+        // the outcome is `closed`, `busy` (the reported defect), `failed`
+        // (something nobody has looked at) or `unknown` (not measured).
+        { name: "closedKind", value: "closed" },
+      ],
+      bun: [
+        { name: "exitCode", value: 0 },
+        // The defect, measured rather than remembered. If Bun ever closes
+        // the database — or fails for some other reason — this value
+        // changes and the gate says so, because the repository's answer to
+        // the defect (refusing to start under Bun on Windows) would then
+        // be answering a problem that no longer exists.
+        { name: "closedKind", value: "busy" },
+      ],
       remedy:
         "The API measures the driver at startup and **refuses to start** under Bun on Windows, naming the two ways out: run under Node.js, or use PostgreSQL (`DATABASE_PROVIDER=postgres`). Every close goes through one helper that translates the failure into a sentence instead of a bare `EBUSY`.",
       evidence:
-        "Reported defect (oven-sh/bun#40001). The probe only measures this on Windows; on any other platform the gate says the capability could not be measured here rather than guessing.",
+        "Reported defect (oven-sh/bun#40001). Measured by `pnpm runtime:capabilities`; the probe only measures this on Windows, and on any other platform the gate reports the capability as **skipped** rather than as passed.",
     },
   ]);
 

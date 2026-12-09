@@ -153,6 +153,17 @@ pnpm runtime:capabilities # prove the capability table is still true
 
 `pnpm runtime:doctor` lists each difference and the repository's answer to it — the environment-file semantics, the watch flags, the SQLite driver's surface, the certificate store — and says whether each one is **measured** by a probe or only written down. `pnpm runtime:capabilities` is that probe: it runs each capability under both runtimes, compares what it measured against what the table claims, and **exits non-zero** when the two disagree. Use it after a runtime upgrade. `pnpm runtime:capabilities --only watch` measures a single capability.
 
+The gate reports **four** states, and the distinction between them is the point:
+
+| State | What it means |
+| --- | --- |
+| **PASS** | Measured under both runtimes; everything matched. |
+| **FAIL** | Measured; something did not match. The report names the value, the expectation and the difference. |
+| **SKIP** | **This platform cannot measure it**, so the question was never asked. The report lists every skipped capability by name and says so at the end — a skipped check never reads like a passed one. |
+| **ERROR** | The measurement could **not** be made: the probe threw, the runtime hung, or the runtime never started. |
+
+A value that was **never measured**, a value measured with the **wrong type**, a probe that produced **no result** and a probe that **failed to run** are four different things, and none of them is allowed to pass. The SQLite close probe reports what the close actually did — `closed`, `busy` (the reported Bun-on-Windows defect), `failed` or `unknown` — because the exit code is 0 whether the close worked or failed. The gate also compares the two runtimes **against each other**, so a difference nobody wrote down is reported even where the table already describes a known difference.
+
 `pnpm runtime:parity` compares what the two runtimes *answer*; `pnpm runtime:api-wire-parity` and `pnpm runtime:web-wire-parity` compare the bytes on the wire for the requests that never reach the application.
 
 ## Persistence runtime and deployment guidance
@@ -305,7 +316,7 @@ This repository ships one deployment path, not a platform manifest: the two cont
 | `pnpm dev --runtime node\|bun` | Choose the runtime the API and the worker run under; `NW_RUNTIME` does the same from the environment. |
 | `pnpm dev --check --exit` | Probe, then stop every supervised process; used by CI. |
 | `pnpm runtime:doctor` | List the differences between Node.js and Bun, measured on this machine. |
-| `pnpm runtime:capabilities` | Measure every runtime capability under both runtimes and fail if the table is out of date. |
+| `pnpm runtime:capabilities` | Measure every runtime capability under both runtimes and fail if the table is out of date. Reports PASS / FAIL / SKIP / ERROR; a skipped capability is never reported as a pass. `--json` for the machine-readable form, `--only <capability>` for one. |
 | `pnpm runtime:inventory` | List the runtime-bearing roles and say which ones are switchable. |
 | `pnpm runtime:parity` | Compare what the two runtimes answer, request by request. |
 | `pnpm runtime:api-wire-parity` | Compare the API's bytes on the wire under the two runtimes. |
