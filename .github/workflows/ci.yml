@@ -502,13 +502,26 @@ jobs:
           )
           $body = $lines -join [Environment]::NewLine
           $payload = @{ body = $body } | ConvertTo-Json -Depth 5
-          $payload | Out-File -FilePath payload.json -Encoding utf8
-          # The comment is best-effort: the job's own result must not
-          # depend on whether the platform let this step post. The gate's
-          # exit code is what decides the job.
-          gh api --method POST "repos/$env:GITHUB_REPOSITORY/issues/$env:PR_NUMBER/comments" --input payload.json
-          if ($LASTEXITCODE -ne 0) {
-            Write-Warning "the capability report could not be posted as a comment"
+          # The comment is posted through the REST API with
+          # `Invoke-RestMethod` rather than through the `gh` CLI: the
+          # CLI is not installed on every runner image, and a missing
+          # CLI would cost the report.
+          try {
+            $headers = @{
+              Authorization = "Bearer $env:GH_TOKEN"
+              Accept = "application/vnd.github+json"
+            }
+            Invoke-RestMethod `
+              -Method Post `
+              -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/issues/$env:PR_NUMBER/comments" `
+              -Headers $headers `
+              -Body ([System.Text.Encoding]::UTF8.GetBytes($payload)) `
+              -ContentType "application/json" | Out-Null
+          } catch {
+            # The comment is best-effort: the job's own result must not
+            # depend on whether the platform let this step post. The
+            # gate's exit code is what decides the job.
+            Write-Warning "the capability report could not be posted: $_"
           }
       # The report as the job's **summary**. The summary is rendered on
       # the run page and, unlike the log and the artifact, it does not
