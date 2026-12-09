@@ -1,10 +1,10 @@
 /**
  * Are the repository's patches actually applied to the installed tree?
  *
- * The repository carries three patches (playwright, prettier, vite). They are
- * not cosmetic: each one replaces a bundled glob implementation with the
- * workspace's own `@no-wave/glob-match` engine, so the tooling behaves the
- * same way as the application does.
+ * The repository carries four patches (globster, playwright, prettier, vite).
+ * They are not cosmetic: each one replaces a bundled glob implementation with
+ * the workspace's own `@no-wave/glob-match` engine, so the tooling behaves
+ * the same way as the application does.
  *
  * pnpm applies them. **Bun does not** — `bun install` consumes the lockfile
  * but has no equivalent of pnpm's `patchedDependencies`, so an install
@@ -80,7 +80,7 @@ export function packageNameOf(specifier: string): string {
  * file of the same patch would never be found in this one.
  *
  * A patch that changes several files is checked on its first file. The
- * repository's three patches each change exactly one file, and the check
+ * repository's four patches each change exactly one file, and the check
  * says so rather than pretending to cover the rest.
  */
 export function readPatchExpectation(
@@ -186,6 +186,13 @@ export function storeNameOf(specifier: string): string {
  * pnpm's store keeps patched packages under a directory whose name carries
  * the patch hash, so the directory is found by prefix rather than by an
  * exact name.
+ *
+ * A patched package can have **two** directories: the one pnpm installed
+ * with the patch applied, and the one left behind by `pnpm patch-commit`,
+ * which unpacks the package before the patch is written. The patched one is
+ * the one the tools actually run from, so it is preferred — otherwise the
+ * check would report a patch as missing on a tree that has it, because it
+ * looked at the leftover.
  */
 export function findInstalledPackage(
   specifier: string,
@@ -195,12 +202,18 @@ export function findInstalledPackage(
   if (!existsSync(store)) return null;
   const packageName = packageNameOf(specifier);
   const prefix = `${storeNameOf(specifier)}@`;
+  const candidates: string[] = [];
   for (const entry of readdirSync(store)) {
     if (!entry.startsWith(prefix)) continue;
     const candidate = join(store, entry, "node_modules", packageName);
-    if (existsSync(candidate)) return candidate;
+    if (existsSync(candidate)) candidates.push(candidate);
   }
-  return null;
+  // The patched directory is the one whose store name carries the patch
+  // hash; the plain one is what `pnpm patch-commit` leaves behind.
+  const patched = candidates.find((candidate) =>
+    candidate.includes("_patch_hash="),
+  );
+  return patched ?? candidates[0] ?? null;
 }
 
 /**
