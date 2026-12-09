@@ -16,6 +16,7 @@
 - [产品与工程方向](#product-and-engineering-direction)
 - [当前实现状态](#current-implementation-status)
 - [环境要求](#prerequisites)
+- [Node.js 还是 Bun：选择运行时](#nodejs-or-bun-choosing-the-runtime)
 - [持久化运行时与部署建议](#persistence-runtime-and-deployment-guidance)
 - [可观测性](#observability)
 - [本地开发](#local-development)
@@ -95,6 +96,75 @@ persistence  SQLite (apps/api/data/no-wave.sqlite)
 - **Node.js 24.x**，由 `package.json#engines` 与 CI 固定。使用 SQLite 时建议 **24.15.0 或更新版本**，因为更早的小版本中 `node:sqlite` 仍是 Release Candidate API。
 - **pnpm 10**，由 `packageManager` 固定。若 `pnpm` 不在 `PATH`，先执行一次 `corepack enable`。
 - **Docker Desktop / Docker Engine**：仅可选的本地 PostgreSQL 配置与容器镜像检查需要。默认的 SQLite 路径不需要 Docker。
+- **Bun 1.4.x**：**仅当**你打算让某个角色跑在 Bun 上时才需要。默认每个角色都跑在 Node.js 24.x 上，所以 Bun 是替代选项而不是前置条件。用 `npm install --global bun@1.4.5` 或 `curl -fsSL https://bun.sh/install | bash` 安装，然后用 `bun --version` 确认。
+
+<a id="nodejs-or-bun-choosing-the-runtime"></a>
+## Node.js 还是 Bun：选择运行时
+
+本仓库的每个服务默认跑在 **Node.js** 上，你要求时也可以跑在 **Bun** 上。运行时是一个
+**选择**，而不是代码的分叉：入口相同、配置相同，而且——这正是重点——**线上的答案**
+也相同。迁移本身见 [ADR 0060](docs/architecture/decisions/0060-runtime-neutral-launcher-and-staged-bun-migration.md)，
+API 的传输层契约见 [ADR 0063](docs/architecture/decisions/0063-runtime-migration-phase-8-api-transport-contract.md)，
+Web 层的见 [ADR 0064](docs/architecture/decisions/0064-runtime-migration-phase-9-web-transport-contract.md)。
+
+### 切换整条本地链路
+
+```sh
+pnpm dev                    # Node.js —— 默认
+pnpm dev --runtime bun      # Bun
+NW_RUNTIME=bun pnpm dev     # 同样的选择，只是写在环境里
+```
+
+`--runtime` 在命令行上指定运行时，`NW_RUNTIME` 在环境里指定；命令行优先。
+`pnpm dev --runtime bun` 把 **API** 与 **通知 worker** 换到 Bun 上。Web 层的**开发**
+服务器**故意留在 Node.js 上：它是 Vite 进程，而 Vite 的插件宿主是 Node.js API。
+`pnpm runtime:inventory` 会列出哪些角色可切换、哪些固定。
+
+### 用 Bun 启动 Web 服务器
+
+**Web 服务器**（`apps/web-rr/server.ts`）是部署时运行的入口。先构建客户端——服务器提供
+的是构建产物，不是源码：
+
+```sh
+pnpm build                                  # 在仓库根目录执行
+cd apps/web-rr
+bun server.ts                               # Bun
+node server.ts                              # Node.js
+```
+
+也可以走启动器，它会解析运行时，并以**同样的方式**为两个运行时加载环境文件：
+
+```sh
+cd apps/web-rr
+node ../../scripts/run.ts --nw-runtime bun server.ts
+NW_RUNTIME=bun node ../../scripts/run.ts server.ts
+```
+
+部署场景**建议用启动器**：它在两个运行时下以同样方式加载 `.env` 与 `.env.local`，而
+且当请求的运行时没装时，它报的是**一句话**而不是一次 spawn 失败。服务器在
+`server_listening` 这行日志里自报家门——`runtime`、`runtimeVersion`、`runtimePath`
+与 `nodeCompatVersion`——所以读日志的人不必猜。
+
+同样地，从仓库根目录用 Bun 跑 API 与 worker：
+
+```sh
+NW_RUNTIME=bun pnpm --filter @no-wave/api start
+NW_RUNTIME=bun pnpm --filter @no-wave/api worker:notifications
+```
+
+API 自己的 package 脚本本来就走启动器，所以 `NW_RUNTIME` 不需要改命令就能传到它们。
+
+### 看看两个运行时到底哪里不同
+
+```sh
+pnpm runtime:doctor      # 差异，逐条在这台机器上量出来
+pnpm runtime:inventory   # 哪些角色带运行时、哪些能切换
+```
+
+`pnpm runtime:doctor` 会列出每一处差异和仓库对它的回答——环境文件的语义、watch 的
+开关、SQLite 驱动的接口面、证书库。`pnpm runtime:parity` 比较两个运行时**回答**了
+什么；`pnpm runtime:api-wire-parity` 与 `pnpm runtime:web-wire-parity` 比较那些**根本
+到不了应用**的请求在**线上字节**上的差别。
 
 <a id="persistence-runtime-and-deployment-guidance"></a>
 ## 持久化运行时与部署建议
@@ -244,7 +314,13 @@ pnpm dev
 | `pnpm test:routes` | Web 路由级 smoke 检查。 |
 | `pnpm build` | 构建 React Router Web 应用。 |
 | `pnpm dev --api-only` / `--web-only` | `--api-only` 启动 API + worker；`--web-only` 只启动 Web（外部 API/worker 由外部管理）。 |
+| `pnpm dev --runtime node\|bun` | 选择 API 与 worker 跑在哪个运行时上；`NW_RUNTIME` 做同样的事，只是写在环境里。 |
 | `pnpm dev --check --exit` | 探针完成后停止全部受监督进程；CI 使用。 |
+| `pnpm runtime:doctor` | 列出 Node.js 与 Bun 的差异，逐条在这台机器上量出来。 |
+| `pnpm runtime:inventory` | 列出带运行时的角色，以及哪些能切换。 |
+| `pnpm runtime:parity` | 逐个请求比较两个运行时**回答**了什么。 |
+| `pnpm runtime:api-wire-parity` | 比较两个运行时下 API 的**线上字节**。 |
+| `pnpm runtime:web-wire-parity` | 比较两个运行时下 Web 层的**线上字节**。 |
 | `pnpm check:local --read-only` | 不写入数据，只验证链路。 |
 | `pnpm verify:publish` | 无邮箱服务验证写作台发布可见性，并打印文章链接。 |
 

@@ -11,6 +11,7 @@
     "./runtime": "./src/runtime.ts",
     "./connection": "./src/connection.node.ts",
     "./connection-lifecycle": "./src/connection-lifecycle.node.ts",
+    "./protocol": "./src/protocol.node.ts",
     "./client-address": "./src/client-address.node.ts",
     "./refresh-runtime": "./src/refresh-runtime.node.ts",
     "./upstream-runtime": "./src/upstream-runtime.node.ts"

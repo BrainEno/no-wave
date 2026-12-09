@@ -14,6 +14,7 @@ This repository is the independent implementation of no-wave's Web and API produ
 - [Product and engineering direction](#product-and-engineering-direction)
 - [Current implementation status](#current-implementation-status)
 - [Prerequisites](#prerequisites)
+- [Node.js or Bun: choosing the runtime](#nodejs-or-bun-choosing-the-runtime)
 - [Persistence runtime and deployment guidance](#persistence-runtime-and-deployment-guidance)
 - [Observability](#observability)
 - [Local development](#local-development)
@@ -96,6 +97,60 @@ The structured engineering review, architectural decisions, and roadmap live in 
 - **Node.js 24.x**, pinned by `package.json#engines` and CI. Node.js **24.15.0 or newer is recommended** for the SQLite provider because `node:sqlite` is a release-candidate API before that minor.
 - **pnpm 10**, pinned by `packageManager`. Run `corepack enable` once if `pnpm` is not on your `PATH`.
 - **Docker Desktop / Docker Engine**, only for the optional local PostgreSQL profile and container-image checks. The default SQLite path does not need Docker.
+- **Bun 1.4.x**, **only** if you intend to run a role under Bun. Every role runs under Node.js 24.x by default, so Bun is an alternative, not a requirement. Install it with `npm install --global bun@1.4.5` or `curl -fsSL https://bun.sh/install | bash`, then confirm it with `bun --version`.
+
+## Node.js or Bun: choosing the runtime
+
+Every service in this repository runs under **Node.js** by default and under **Bun** when you ask for it. The runtime is a **choice**, not a fork of the code: the same entry points, the same configuration, and — the point of the exercise — the same answers on the wire. See [ADR 0060](docs/architecture/decisions/0060-runtime-neutral-launcher-and-staged-bun-migration.md) for the migration itself, [ADR 0063](docs/architecture/decisions/0063-runtime-migration-phase-8-api-transport-contract.md) for the API's transport contract, and [ADR 0064](docs/architecture/decisions/0064-runtime-migration-phase-9-web-transport-contract.md) for the Web tier's.
+
+### Switch the whole local chain
+
+```sh
+pnpm dev                    # Node.js — the default
+pnpm dev --runtime bun      # Bun
+NW_RUNTIME=bun pnpm dev     # the same choice, stated in the environment
+```
+
+`--runtime` names the runtime on the command line and `NW_RUNTIME` names it in the environment; the command line wins. `pnpm dev --runtime bun` moves the **API** and the **notification worker** onto Bun. The Web tier's *development* server stays on Node.js on purpose: it is a Vite process, and Vite's plugin host is a Node.js API. `pnpm runtime:inventory` prints which roles are switchable and which are fixed.
+
+### Start the Web server under Bun
+
+The **Web server** (`apps/web-rr/server.ts`) is the entry point a deployment runs. Build the client first — the server serves the built assets, not the sources:
+
+```sh
+pnpm build                                  # from the repository root
+cd apps/web-rr
+bun server.ts                               # Bun
+node server.ts                              # Node.js
+```
+
+The same thing through the launcher, which resolves the runtime and loads the environment files identically for both:
+
+```sh
+cd apps/web-rr
+node ../../scripts/run.ts --nw-runtime bun server.ts
+NW_RUNTIME=bun node ../../scripts/run.ts server.ts
+```
+
+The launcher is the spelling to prefer in a deployment: it loads `.env` and `.env.local` the same way under both runtimes, and it fails with a sentence rather than a spawn error when the requested runtime is not installed. The server announces which runtime it is on its `server_listening` line — `runtime`, `runtimeVersion`, `runtimePath` and `nodeCompatVersion` — so a log reader never has to guess.
+
+To run the API and the worker under Bun the same way, from the repository root:
+
+```sh
+NW_RUNTIME=bun pnpm --filter @no-wave/api start
+NW_RUNTIME=bun pnpm --filter @no-wave/api worker:notifications
+```
+
+The API's own package scripts already go through the launcher, so `NW_RUNTIME` reaches them without any change to the command.
+
+### Check what the two runtimes do differently
+
+```sh
+pnpm runtime:doctor      # the differences, measured on this machine
+pnpm runtime:inventory   # which roles are switchable, and which are not
+```
+
+`pnpm runtime:doctor` lists each difference and the repository's answer to it — the environment-file semantics, the watch flags, the SQLite driver's surface, the certificate store. `pnpm runtime:parity` compares what the two runtimes *answer*; `pnpm runtime:api-wire-parity` and `pnpm runtime:web-wire-parity` compare the bytes on the wire for the requests that never reach the application.
 
 ## Persistence runtime and deployment guidance
 
@@ -244,7 +299,13 @@ This repository ships one deployment path, not a platform manifest: the two cont
 | `pnpm test:routes` | Route-level Web smoke checks. |
 | `pnpm build` | Build the React Router Web app. |
 | `pnpm dev --api-only` / `--web-only` | `--api-only` starts API + worker; `--web-only` starts Web against an externally managed API/worker. |
+| `pnpm dev --runtime node\|bun` | Choose the runtime the API and the worker run under; `NW_RUNTIME` does the same from the environment. |
 | `pnpm dev --check --exit` | Probe, then stop every supervised process; used by CI. |
+| `pnpm runtime:doctor` | List the differences between Node.js and Bun, measured on this machine. |
+| `pnpm runtime:inventory` | List the runtime-bearing roles and say which ones are switchable. |
+| `pnpm runtime:parity` | Compare what the two runtimes answer, request by request. |
+| `pnpm runtime:api-wire-parity` | Compare the API's bytes on the wire under the two runtimes. |
+| `pnpm runtime:web-wire-parity` | Compare the Web tier's bytes on the wire under the two runtimes. |
 | `pnpm check:local --read-only` | Verify the chain without write probes. |
 | `pnpm verify:publish` | Verify writing-desk publish visibility without mail; prints article links. |
 | `pnpm openapi:check` | Prove the checked-in OpenAPI contract (`docs/api/openapi.json`) matches the API's route table. |

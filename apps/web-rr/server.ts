@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { safeLogPath, writeLogLine } from "@no-wave/web-http/log";
 import { runtimeIdentityFields } from "@no-wave/web-http/runtime";
 import { closeConnectionAfterUnreadBody } from "@no-wave/web-http/connection";
+import { createWebProtocolGuard, sendWebProtocolError } from "@no-wave/web-http/protocol";
 import { createRequestListener } from "@react-router/node";
 import { compressResponse } from "./compression.ts";
 import { createWebClientAddressBridge } from "@no-wave/web-http/client-address";
@@ -67,6 +68,16 @@ const buildDir = resolve(process.env.RR_BUILD_DIR ?? "build/client");
 const serverBuildDir = resolve(process.env.RR_SERVER_BUILD_DIR ?? "build/server/index.js");
 const port = Number(process.env.PORT ?? 3100);
 const host = process.env.HOST ?? "0.0.0.0";
+
+/**
+ * The transport's guard for this server.
+ *
+ * It is created before the server exists, because a parser error can arrive
+ * on a connection the server accepted before the guard was ready — and an
+ * event with no listener is the runtime's answer, which is the thing this
+ * whole arrangement exists to take away.
+ */
+const protocol = createWebProtocolGuard();
 
 const MIME: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
@@ -185,6 +196,21 @@ function serveHealthCheck(response: ServerResponse): void {
 }
 
 const server = createServer(intake.httpOptions, (request: IncomingMessage, response: ServerResponse) => {
+  // The transport owns the protocol errors. Without this the *runtime* owns
+  // them, and the two runtimes own them differently: the same bytes got a
+  // bodyless `400` under Bun and the application's answer under Node. The
+  // API took this over in ADR 0063; the Web tier is one tier up and had the
+  // same gap.
+  //
+  // The guard is installed **first**, and that order is load-bearing. Both
+  // it and the connection discipline below replace `response.writeHead`, and
+  // each replacement calls the one it replaced. The connection discipline
+  // must be *inside* the guard's replacement — the guard decides whether the
+  // headers go out at all, and the discipline only adjusts a header set that
+  // is going out. With the order reversed, the discipline's replacement would
+  // call the runtime's own `writeHead` directly and the guard's decision
+  // would be skipped.
+  protocol.begin(request, response);
   // A refused write answers while the request body is still unread. The bytes
   // of that body are still in the socket, so the connection cannot be reused:
   // the next request on it would start in the middle of the last one. The
@@ -192,13 +218,31 @@ const server = createServer(intake.httpOptions, (request: IncomingMessage, respo
   // API follows (ADR 0058), and the reason a Bun client sees a 403 rather
   // than a reset.
   closeConnectionAfterUnreadBody(request, response);
+  const method = request.method ?? "GET";
+  const target = request.url ?? "/";
+  // The asterisk-form target asks for the server's capabilities, and this
+  // Web tier has none to advertise: it answers the same canonical protocol
+  // error the transport writes for a request the parser rejects. It has to
+  // be answered here rather than left to the framework, because the two
+  // runtimes disagree about the target itself — Node's parser accepts it and
+  // hands it over, Bun's parser rejects it — and the answer must not depend
+  // on which runtime is deployed.
+  //
+  // It is answered **before** the browser security headers are set, because
+  // the answer has to be the same answer under both runtimes: under Bun the
+  // transport writes it straight to the socket, where the application's
+  // headers never appear. Setting them here would make the Node answer
+  // carry four headers the Bun answer does not, and a client that compared
+  // the two would find them different.
+  if (target === "*") {
+    sendWebProtocolError(response);
+    return;
+  }
   // Establish the fail-closed baseline before health, shutdown, malformed URL,
   // static-file or framework handling. HTML replaces only the resource CSP with
   // its sealed script hashes; media/feed resource policies remain intact.
   for (const [name, value] of Object.entries(browserSecurityHeaders(clientAddressBridge.isSecure(request)))) response.setHeader(name, value);
   response.setHeader("cache-control", "no-store");
-  const method = request.method ?? "GET";
-  const target = request.url ?? "/";
   if (shuttingDown) {
     // Refuse new work outright: a draining process that keeps accepting is a
     // process whose shutdown never ends.
@@ -261,14 +305,30 @@ const server = createServer(intake.httpOptions, (request: IncomingMessage, respo
   }))));
 });
 
+// The parser rejected a request. The runtime would otherwise answer this
+// event, and the two runtimes answer it differently — so the transport
+// answers it instead, and the answer is the same under both. The socket is
+// the raw socket: a request the parser rejected has no response object.
+server.on("clientError", (error, socket) => {
+  protocol.clientError(error, socket as unknown as import("node:net").Socket);
+});
+
 server.listen(port, host, () => {
   writeLogLine("web_refresh_coordination_configured", { mode: refreshRuntime.mode });
   // The runtime is stated by name. `node: process.version` used to be the
   // only runtime-ish field, and under Bun it carries Bun's *emulated* Node
   // version — a log line naming the wrong runtime.
+  //
+  // The port is the one the server is **actually** listening on, not the one
+  // that was configured. They differ when the configured port is `0`, which
+  // asks the kernel to choose — and a log line that said `port: 0` would
+  // name a port nobody can connect to. A host that reads the log to learn
+  // where the server is would read a lie.
+  const address = server.address();
+  const boundPort = address && typeof address !== "string" ? address.port : port;
   writeLogLine("server_listening", {
     host,
-    port,
+    port: boundPort,
     pid: process.pid,
     ...runtimeIdentityFields(),
     buildDir,
