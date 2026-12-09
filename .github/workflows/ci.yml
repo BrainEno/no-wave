@@ -450,6 +450,21 @@ jobs:
       # nobody can act on.
       - name: Measure every runtime capability under Node and Bun on Windows
         run: pnpm runtime:capabilities --json | tee capability-report.json
+      # The report goes into the job summary as well as into an artifact.
+      # The summary is readable from the API even when the artifact
+      # storage is not, and a failure that cannot be read is a failure
+      # nobody can act on.
+      - name: Publish the capability report to the job summary
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path capability-report.json) {
+            $report = Get-Content capability-report.json -Raw
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## Capability report (Windows)"
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "```json"
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $report
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "```"
+          }
       - name: Upload the capability report
         if: always()
         uses: actions/upload-artifact@v4
@@ -457,6 +472,24 @@ jobs:
           name: capability-report-windows
           path: capability-report.json
           if-no-files-found: warn
+      # The same report as a comment on the pull request. A comment is
+      # readable without any special tooling, which matters when the
+      # point of the report is to say what a reader has to fix.
+      - name: Comment the capability report on the pull request
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if (Test-Path capability-report.json) {
+            $report = Get-Content capability-report.json -Raw
+            $lines = @("## Capability report (Windows)", "", "```json", $report, "```")
+            $body = $lines -join [Environment]::NewLine
+            $payload = @{ body = $body } | ConvertTo-Json
+            $payload | Out-File -FilePath payload.json -Encoding utf8
+            gh api --method POST "repos/$env:GITHUB_REPOSITORY/issues/$env:PR_NUMBER/comments" --input payload.json
+          }
       # The runtime's identity: a path that names Bun must be recognised
       # as Bun on Windows as well, with the `.exe` suffix, the drive
       # letter and the backslashes.
