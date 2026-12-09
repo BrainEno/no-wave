@@ -30,6 +30,7 @@ import type { RuntimeId } from "./runtime-target.ts";
 export type CapabilityId =
   | "env-file"
   | "env-file-if-exists"
+  | "unknown-flag"
   | "watch"
   | "watch-preserve-output"
   | "use-system-ca"
@@ -103,7 +104,7 @@ export const RUNTIME_CAPABILITIES: readonly RuntimeCapability[] = Object.freeze(
       bun: {
         support: "ignored",
         detail:
-          "`--env-file-if-exists` is accepted and silently ignored: nothing is loaded and nothing is reported.",
+          "`--env-file-if-exists` is not a flag Bun knows: it skips it, and the file the flag names is then taken for the program to run — so an environment file ends the process with a `ReferenceError` that names the file.",
       },
       remedy:
         "No script in this repository uses that spelling. The launcher's own option is `--nw-env-file`, a name no runtime claims, so a missing file can never be skipped in silence.",
@@ -120,11 +121,12 @@ export const RUNTIME_CAPABILITIES: readonly RuntimeCapability[] = Object.freeze(
       bun: {
         support: "different",
         detail:
-          "`--watch` also re-runs the entry point, but its trigger set and its restart behaviour differ from Node's.",
+          "`--watch` watches the same files and re-runs the entry point for the same reasons, but it re-runs it **in the process that was already running** — so everything that process holds survives the restart. Node starts a new process instead, and the old one goes away with everything in it.",
       },
       remedy:
         "The local development supervisor owns restarts for both runtimes: it monitors the readiness endpoint and re-launches a crashed role, so the difference never reaches the developer's terminal.",
-      evidence: "ADR 0060 (`pnpm dev` remained a Node tool for this reason).",
+      evidence:
+        "ADR 0060 (`pnpm dev` remained a Node tool for this reason). Measured by `pnpm runtime:capabilities`: the trigger set is the same; the process the restart happens in is not.",
     },
     {
       id: "watch-preserve-output",
@@ -135,12 +137,31 @@ export const RUNTIME_CAPABILITIES: readonly RuntimeCapability[] = Object.freeze(
           "`--watch-preserve-output` keeps the output of the watched process across restarts.",
       },
       bun: {
-        support: "unsupported",
-        detail: "The flag does not exist; passing it fails the start.",
+        support: "ignored",
+        detail:
+          "The flag is accepted, because Bun accepts every flag it is given; it is not understood.",
       },
       remedy:
         "The watch flags are chosen per runtime: Node gets `--watch --watch-preserve-output`, Bun gets `--watch` alone.",
       evidence: "ADR 0060; the local development chain under Bun.",
+    },
+    {
+      id: "unknown-flag",
+      title: "Refusing a flag the runtime does not know",
+      node: {
+        support: "different",
+        detail:
+          "An unknown flag stops the program with `bad option` and exit code 9.",
+      },
+      bun: {
+        support: "ignored",
+        detail:
+          "Every flag is accepted and the ones it does not know are skipped, so a typo in a flag name is not noticed.",
+      },
+      remedy:
+        "A flag this repository does not recognise is a typo, and a typo should stop the program. The runtimes disagree about that, so the repository never passes a flag it has not verified itself — every flag it uses is named in `scripts/lib/runtime-capabilities.ts` with the runtime that accepts it, and `pnpm runtime:capabilities` measures whether the runtime still accepts it.",
+      evidence:
+        "Measured by `pnpm runtime:capabilities`. This is the difference that made the `watch-preserve-output` entry wrong: an accepted flag says nothing about whether it was understood.",
     },
     {
       id: "use-system-ca",
@@ -216,19 +237,19 @@ export const RUNTIME_CAPABILITIES: readonly RuntimeCapability[] = Object.freeze(
       id: "connection-reuse",
       title: "Reusing a connection after the server closed it",
       node: {
-        support: "different",
+        support: "supported",
         detail:
           "`fetch` recovers from a pooled connection that the server closed: the request is retried on a fresh connection, so the failure does not reach the caller.",
       },
       bun: {
-        support: "different",
+        support: "supported",
         detail:
-          "`fetch` returns the pooled connection to its pool and the **next** request on it fails with `ECONNRESET` instead of being answered.",
+          "`fetch` recovers the same way: the request is retried on a fresh connection, so the failure does not reach the caller.",
       },
       remedy:
         "The server never closes a connection it promised to keep. A response whose request body was left unread carries `Connection: close` and says so, so no client pools a connection that is about to die. The comparison is measured on a raw socket by `pnpm runtime:web-parity`.",
       evidence:
-        "ADR 0062; audit §F.2.2 (measured: seven Web tests failed under Bun with `ECONNRESET` and passed under Node).",
+        "ADR 0062; audit §F.2.2 (measured on the Bun of that day: seven Web tests failed under Bun with `ECONNRESET` and passed under Node). **Measured again on every run**: Bun 1.4.5 recovers too, so the difference this entry described is gone and the gate says so rather than leaving a stale claim in the table.",
     },
     {
       id: "test-runner",
@@ -241,11 +262,12 @@ export const RUNTIME_CAPABILITIES: readonly RuntimeCapability[] = Object.freeze(
       bun: {
         support: "different",
         detail:
-          "`bun test` runs every file in one process unless `--isolate` is given, and times a single test out after five seconds.",
+          "`bun test` runs every file in one process unless `--isolate` is given, so a global one file sets is still there in the next one; it also times a single test out after five seconds.",
       },
       remedy:
         "The Bun runner restores Node's isolation with `--isolate` and raises the timeout to 120 seconds, because the repository has slow paths. No assertion is weakened, and the same files run under both runners.",
-      evidence: "ADR 0060 §T3 (`scripts/lib/bun-test.ts`).",
+      evidence:
+        "ADR 0060 §T3 (`scripts/lib/bun-test.ts`). Measured by `pnpm runtime:capabilities`.",
     },
   ],
 );

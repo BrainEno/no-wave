@@ -157,14 +157,20 @@ API 自己的 package 脚本本来就走启动器，所以 `NW_RUNTIME` 不需�
 ### 看看两个运行时到底哪里不同
 
 ```sh
-pnpm runtime:doctor      # 差异，逐条在这台机器上量出来
-pnpm runtime:inventory   # 哪些角色带运行时、哪些能切换
+pnpm runtime:doctor       # 差异，逐条在这台机器上量出来
+pnpm runtime:inventory    # 哪些角色带运行时、哪些能切换
+pnpm runtime:capabilities # 证明能力表还成立
 ```
 
 `pnpm runtime:doctor` 会列出每一处差异和仓库对它的回答——环境文件的语义、watch 的
-开关、SQLite 驱动的接口面、证书库。`pnpm runtime:parity` 比较两个运行时**回答**了
-什么；`pnpm runtime:api-wire-parity` 与 `pnpm runtime:web-wire-parity` 比较那些**根本
-到不了应用**的请求在**线上字节**上的差别。
+开关、SQLite 驱动的接口面、证书库——并标明每一条是**被探针量过**的，还是**只是写下
+来**的。`pnpm runtime:capabilities` 就是那个探针：它在两个运行时下逐项测量，和表里
+写的对比，**不一致就以非零码退出**。升级运行时之后跑它。`pnpm runtime:capabilities
+--only watch` 只测一项能力。
+
+`pnpm runtime:parity` 比较两个运行时**回答**了什么；`pnpm runtime:api-wire-parity` 与
+`pnpm runtime:web-wire-parity` 比较那些**根本到不了应用**的请求在**线上字节**上的
+差别。
 
 <a id="persistence-runtime-and-deployment-guidance"></a>
 ## 持久化运行时与部署建议
@@ -317,6 +323,7 @@ pnpm dev
 | `pnpm dev --runtime node\|bun` | 选择 API 与 worker 跑在哪个运行时上；`NW_RUNTIME` 做同样的事，只是写在环境里。 |
 | `pnpm dev --check --exit` | 探针完成后停止全部受监督进程；CI 使用。 |
 | `pnpm runtime:doctor` | 列出 Node.js 与 Bun 的差异，逐条在这台机器上量出来。 |
+| `pnpm runtime:capabilities` | 在两个运行时下测量每一项运行时能力；表过时了就失败。 |
 | `pnpm runtime:inventory` | 列出带运行时的角色，以及哪些能切换。 |
 | `pnpm runtime:parity` | 逐个请求比较两个运行时**回答**了什么。 |
 | `pnpm runtime:api-wire-parity` | 比较两个运行时下 API 的**线上字节**。 |

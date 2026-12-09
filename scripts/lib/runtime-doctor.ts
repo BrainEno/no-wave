@@ -30,6 +30,7 @@ import {
   runtimeCapabilityDifferences,
   type RuntimeCapability,
 } from "./runtime-capabilities.ts";
+import { probedCapabilities } from "./capability-measurements.ts";
 import {
   sqliteHazards,
   sqlitePlatform,
@@ -67,6 +68,11 @@ export type RuntimeReport = {
   readonly platform: SqlitePlatform;
   /** The known runtime/platform combinations that are refused. */
   readonly hazards: readonly SqliteHazard[];
+  /**
+   * The capabilities a probe measures, so a reader can tell a difference
+   * that is **checked** from one that is only written down.
+   */
+  readonly measured: readonly string[];
 };
 
 /** The inputs of a report. Every one of them is injectable for tests. */
@@ -172,6 +178,7 @@ export function buildRuntimeReport({
     satisfied,
     platform: sqlitePlatformName,
     hazards,
+    measured: probedCapabilities(),
   };
 }
 
@@ -210,7 +217,15 @@ export function formatRuntimeReport(report: RuntimeReport): string {
       lines.push(`    Node.js: ${difference.node.detail}`);
       lines.push(`    Bun:     ${difference.bun.detail}`);
       lines.push(`    -> ${difference.remedy}`);
-      lines.push(`    (${difference.evidence})`);
+      // A difference that a probe measures is one that somebody checks;
+      // one that no probe measures is a claim that only a person can
+      // keep true. Saying which is which is the whole point of the
+      // doctor: a reader should know how much to trust the line above.
+      lines.push(
+        report.measured.includes(difference.id)
+          ? `    (measured by \`pnpm runtime:capabilities\`; ${difference.evidence})`
+          : `    (written down, not measured; ${difference.evidence})`,
+      );
     }
   }
   lines.push("");
@@ -270,6 +285,7 @@ export function formatRuntimeReportJson(report: RuntimeReport): string {
         node: difference.node.detail,
         bun: difference.bun.detail,
         remedy: difference.remedy,
+        measured: report.measured.includes(difference.id),
       })),
       hazards: report.hazards.map((hazard) => ({
         id: hazard.id,
@@ -277,6 +293,7 @@ export function formatRuntimeReportJson(report: RuntimeReport): string {
         symptom: hazard.symptom,
         remedy: hazard.remedy,
       })),
+      measured: report.measured,
       switches: report.switches,
     },
     null,

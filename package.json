@@ -41,6 +41,7 @@
     "runtime:web-parity": "node scripts/runtime-web-parity.ts",
     "runtime:api-wire-parity": "node scripts/runtime-api-wire-parity.ts",
     "runtime:web-wire-parity": "node scripts/runtime-web-wire-parity.ts",
+    "runtime:capabilities": "node scripts/runtime-capabilities.ts",
     "runtime:doctor": "node scripts/runtime-doctor.ts",
     "patches:check": "node scripts/check-patches.ts",
     "runtime:inventory": "node scripts/runtime-inventory.ts",

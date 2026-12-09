@@ -315,7 +315,7 @@ HTTP 400                              # 错误
 | `node:crypto`（scrypt/HMAC/ed25519/`timingSafeEqual`） | ✅ 逐字节一致 | HMAC 摘要前 12 位相同 |
 | `node:fs/promises`、`node:stream/promises`、`node:zlib` | ✅ | gzip 输出一致（4920 vs 4922 字节，压缩参数差异不影响解压） |
 | `process.loadEnvFile()` | ✅ | 正确读取 |
-| **`--env-file-if-exists=`（CLI 旗标）** | ❌ **静默忽略** | 见 F.2.4 |
+| **`--env-file-if-exists=`（CLI 旗标）** | ❌ **不加载**（并把文件当程序跑，见 F.2.4 的 2026-12-08 更正） | 见 F.2.4 |
 | **`NODE_OPTIONS=--use-system-ca`** | ❌ **静默忽略** | 见 F.2.5 |
 | `sharp` 0.35.5（原生插件） | ✅ | 版本矩阵 29 项完全一致，输出 70 字节相同 |
 | `@aws-sdk/client-s3` 3.1178.0 | ✅ 可加载 | 未做真实 S3 往返（无 MinIO） |
@@ -369,6 +369,13 @@ TypeError: ECONNRESET: The socket connection was closed unexpectedly.
 > 这条纪律在 Node 与 Bun 下是同一段代码（两个运行时的 `readableDidRead` /
 > `readableEnded` 语义逐条相同），且只作用于「拒绝且没读 body」的路径——真正读了
 > body 的写入仍然复用连接。
+>
+> **2026-12-08 复测补充**：客户端这一侧的差异**在 Bun 1.4.5 上已经消失**。用
+> 「服务端声明 `keep-alive` 之后强行掐断该连接」的场景实测，Node 与 Bun 的
+> `fetch` **都会**在新连接上重试，失败到不了调用方（`secondRequestAnswered`
+> 两边都是 `true`）。能力表里原先记着的那条 Bun 侧差异，是 Bun 1.4.5 **之前**的
+> 行为；表已按实测改写，并由 `pnpm runtime:capabilities` 的 `connection-reuse`
+> 探针持续测量（见 ADR 0065）。
 
 #### F.2.3 `bun --test` 不能替代 `node --test`
 
@@ -389,6 +396,22 @@ $ bun --env-file-if-exists=/tmp/nope.env -e 'console.log("ran")'        → ran 
 ```
 
 而仓库的**9 个 package script 与整个 dev 链**都用这个旗标（`apps/api/package.json:8-20`）。迁移时它不会失败，只会**静默地以没有配置的环境启动**——这是「生产才暴露」的那类问题。
+
+> **2026-12-08 复测更正**：这条描述**低估了后果**。Bun 1.4.5 并非「跳过旗标、
+> 继续运行」——它跳过旗标后，把**旗标指名的文件当成程序执行**，于是环境文件里的
+> `KEY=value` 被当作 JavaScript 跑，进程以 `ReferenceError` 结束（`value` 不是
+> 已定义的标识符）。实测：
+>
+> ```
+> $ bun --env-file-if-exists=/tmp/e.env -e 'console.log("ran")'
+> 1 | NO_WAVE_CAPABILITY_PROBE=loaded
+>                             ^
+> ReferenceError: loaded is not defined
+>       at /tmp/e.env:1:26
+> ```
+>
+> 「不加载」与「把文件当程序跑」是**两种**失败，后者的后果更重。这一条现在由
+> `pnpm runtime:capabilities` 的 `env-file-if-exists` 探针持续测量（见 ADR 0065）。
 
 #### F.2.5 `NODE_OPTIONS=--use-system-ca` 被忽略
 
@@ -1297,6 +1320,74 @@ Web 层的判据改成两个信号合起来：
 这不影响 CI 的门禁；但**审计里 Bun 的用例数只有在两次运行的 `PATH` 相同时才可比**，
 而「偶发失败」这件事本身与「两个 runner 不一致」是两件事，不能混为一谈。
 
+### J.4g 第六轮迁移：运行时能力声明变成双运行时闸门（T10，2026-12-08 实现）
+
+`scripts/lib/runtime-capabilities.ts` 是仓库里最后一张**没有被机器检查过**的运行时
+声明表。它写着两个运行时在十一个能力上的差别，每一条都附「在 Node.js 24.23.0 和
+Bun 1.4.5 上实测」——但**散文不会大声地过时**。
+
+#### 1. 闸门的三段结构
+
+| 文件 | 职责 | 关键性质 |
+| --- | --- | --- |
+| `scripts/lib/capability-probes.ts` | 探针框架：只**问**，不下结论 | 探针只把**程序打印的值**读回来 |
+| `scripts/lib/capability-measurements.ts` | 十一个能力的具体测量 | 每个探针问**行为**，不只是**旗标** |
+| `scripts/lib/capability-expectations.ts` | 每个能力在两个运行时下的期望值 | 期望值**由人改**，闸门不自己改 |
+| `scripts/lib/capability-gate.ts` | 测量 vs 期望，以及两个运行时之间 | 三种差异：期望不符 / 意外差异 / 缺测量 |
+| `scripts/runtime-capabilities.ts` | `pnpm runtime:capabilities` 命令 | 退出码 `0` 一致 / `1` 有差异 / `2` 用法错 |
+
+#### 2. 闸门第一次跑就抓到表里的三条错
+
+| 能力 | 表里写的 | 实测（Bun 1.4.5） | 处理 |
+| --- | --- | --- | --- |
+| `watch-preserve-output` | 旗标**不存在**，传入会启动失败 | 旗标**被接受**（Bun 接受任何旗标），只是不理解 | 失败断言删掉；补上「Bun 不拒绝不认识的旗标」这条新能力 `unknown-flag` |
+| `env-file-if-exists` | **静默忽略** | 跳过旗标后**把文件当程序跑**，进程以 `ReferenceError` 结束 | 措辞改准；探针新增 `ranTheFileAsTheProgram` |
+| `connection-reuse` | Bun 的 `fetch` 会把坏连接变成 `ECONNRESET` | Bun 1.4.5 **和 Node 一样**会重试 | 这条差异**已消失**；表按实测改写并注明 |
+
+#### 3. 探针补上表里**没写**的两条差别
+
+| 能力 | Node | Bun | 怎么量的 |
+| --- | --- | --- | --- |
+| `watch` | 重启**换新进程** | 重启在**原进程**里重跑，全局状态留着 | 被看的程序把自己的 PID 写进文件，比对两次的 PID |
+| `test-runner` | `node --test` **每文件一进程**，全局不泄漏 | `bun test` **默认一进程跑所有文件**，全局泄漏 | 第一个文件设全局，第二个文件报告看没看见 |
+
+`watch` 的**触发集合**两边**一样**（依赖变了都重启、无关文件变了都不重启、传递依赖
+变了都重启）——差别在**重启发生在哪个进程**。`--isolate` 能消掉 Bun 的全局泄漏，
+但它是**线程**隔离：PID 相同，全局变量不泄漏。
+
+#### 4. 闸门**真的能失败**
+
+把 `watch` 的期望值改成错的：
+
+```
+$ node scripts/runtime-capabilities.ts
+The two runtimes no longer behave the way the repository says (1 differences):
+- watch (expected-value)
+    bun was expected to produce true for "restartedInANewProcess", and produced false.
+$ echo $?
+1
+```
+
+#### 5. 平台不能测的就说**不能测**
+
+`sqlite-close-under-windows` 在 Linux 上被列进「此处不可测」，写明原因，**既不算
+通过也不算失败**。
+
+#### 6. doctor 说出**哪些差异是量过的**
+
+`pnpm runtime:doctor` 现在在每条差异后面标 `measured by \`pnpm runtime:capabilities\``
+或 `written down, not measured`。目前 11 条能力**全部**有探针覆盖。
+
+#### 7. 代码量
+
+| 口径 | 本轮前 | 本轮后 |
+| --- | --- | --- |
+| 原始新增行 | 7895 | 9740 |
+| 可执行生产代码 | 2021 | **2532** |
+| 保守口径 | 1822 | **2300** |
+
+门槛是 2000 行，本轮新增约 600 行可执行生产代码。新增测试 69 个用例。
+
 ### J.5 代码证据索引
 
 | 结论 | 位置 |
@@ -1329,6 +1420,11 @@ Web 层的判据改成两个信号合起来：
 | API 传输层此前从未被对照 | `scripts/runtime-api-wire-parity.ts`、`scripts/lib/api-wire-parity.ts`、`.github/workflows/ci.yml`（`runtime:api-wire-parity`） |
 | 同一连接上两个答案（Bun） | `apps/api/src/transport/rest/protocol.ts`（`clientError` 的「谁欠着答案」判据）、`apps/api/src/transport/rest/protocol-wire.test.ts`（裸 socket 回归）、ADR 0063 |
 | 解析错误与应用答案的先后顺序两边不同 | `apps/api/src/transport/rest/protocol.ts`（压后一轮事件循环）、`docs/architecture/decisions/0063-*.md`（规则 22、23） |
+| 能力表此前从未被机器检查 | `scripts/lib/runtime-capabilities.ts`（表）、`scripts/lib/capability-probes.ts`（探针框架）、`scripts/lib/capability-measurements.ts`（测量）、`scripts/lib/capability-expectations.ts`（期望）、`scripts/lib/capability-gate.ts`（比较）、`scripts/runtime-capabilities.ts`（命令）、ADR 0065 |
+| Bun 接受它不认识的旗标 | `scripts/lib/capability-measurements.ts`（`unknown-flag` 探针）、`scripts/lib/runtime-capabilities.ts`（`unknown-flag` 条目） |
+| `--env-file-if-exists` 在 Bun 下把文件当程序跑 | `scripts/lib/capability-measurements.ts`（`ranTheFileAsTheProgram`）、§F.2.4 的 2026-12-08 更正 |
+| Bun 的 `--watch` 在原进程里重跑 | `scripts/lib/capability-measurements.ts`（`watch` 探针的 PID 比对）、ADR 0065 |
+| `bun test` 默认一个进程跑所有文件 | `scripts/lib/capability-measurements.ts`（`test-runner` 探针的全局泄漏检测）、`scripts/lib/bun-test.ts`（`--isolate` 补救） |
 
 ### J.6 未验证事项（不做推断）
 

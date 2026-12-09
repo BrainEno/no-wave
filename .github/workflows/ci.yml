@@ -397,6 +397,15 @@ jobs:
         run: pnpm runtime:parity --provider=postgres
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/no_wave_test
+      # The **capability table** under both runtimes: every claim in
+      # `scripts/lib/runtime-capabilities.ts` is measured again and compared
+      # against what the table says. The table used to be prose — "measured on
+      # Node 24.23.0 and Bun 1.4.5" — and prose does not go stale loudly: Bun
+      # accepted a flag the table said it refused, and nothing noticed. This
+      # check is what makes a runtime upgrade a measurement rather than a bet
+      # (ADR 0065).
+      - name: Measure every runtime capability under Node and Bun
+        run: pnpm runtime:capabilities
 
   # Phase 6, item 1: the whole stack has to come up on plain Node.js with only
   # the variables documented in `.env.example`. `pnpm stack:check` builds the

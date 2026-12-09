@@ -1,0 +1,308 @@
+/**
+ * What the repository says the two runtimes do.
+ *
+ * **Why this is separate from the measurement.** The measurement
+ * (`scripts/lib/capability-measurements.ts`) asks the runtimes; this module
+ * states what we answered last time, and the gate compares the two. Keeping
+ * them apart is the whole point: a table that is written by the same code
+ * that measures it can only ever agree with itself.
+ *
+ * **What an expectation is.** For one capability, the values each runtime
+ * is expected to produce, and — the part that matters — whether the two
+ * runtimes are expected to **differ**. A capability whose expectation says
+ * "the same" is a capability where a difference would be a defect; one
+ * whose expectation says "different" is a difference the repository knows
+ * about and has a remedy for.
+ *
+ * **What happens when the runtimes change.** The gate reports the
+ * difference by name and by value. Someone then decides: either the
+ * expectation is out of date and is rewritten (with the reasoning), or the
+ * repository has a new defect and the remedy has to be written. Neither
+ * happens by accident, and neither happens silently.
+ */
+import type { RuntimeId } from "./runtime-target.ts";
+
+/** One measured value, and what it is expected to be. */
+export type ExpectedValue = {
+  /** The name of the measured value. */
+  readonly name: string;
+  /** The value the runtime is expected to produce. */
+  readonly value: string | number | boolean | null;
+};
+
+/** What one runtime is expected to do. */
+type RuntimeExpectation = {
+  /** Which runtime. */
+  readonly runtime: RuntimeId;
+  /** The values it is expected to produce. */
+  readonly values: readonly ExpectedValue[];
+};
+
+/**
+ * What both runtimes are expected to do about one capability.
+ */
+export type CapabilityExpectation = {
+  /** The capability. */
+  readonly capability: string;
+  /** A sentence saying what the capability is. */
+  readonly title: string;
+  /**
+   * Whether the two runtimes are expected to differ.
+   *
+   * This is the load-bearing field. An expectation that says the runtimes
+   * differ is a **known** difference with a remedy; one that says they
+   * agree is a claim that a difference would be a **defect**. The gate
+   * checks the claim either way.
+   */
+  readonly sameAcrossRuntimes: boolean;
+  /** What Node.js is expected to do. */
+  readonly node: readonly ExpectedValue[];
+  /** What Bun is expected to do. */
+  readonly bun: readonly ExpectedValue[];
+  /** What the repository does about the difference. */
+  readonly remedy: string;
+  /** Where the behaviour was measured. */
+  readonly evidence: string;
+};
+
+/**
+ * The expectations.
+ *
+ * The order is the order a reader meets the differences in: configuration
+ * first, then process supervision, then trust, then the code that runs.
+ */
+export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
+  Object.freeze([
+    {
+      capability: "env-file",
+      title: "Loading an environment file",
+      sameAcrossRuntimes: false,
+      node: [
+        { name: "exitCode", value: 9 },
+        { name: "started", value: false },
+        { name: "reportedMissingFile", value: true },
+      ],
+      bun: [
+        { name: "exitCode", value: 0 },
+        { name: "started", value: true },
+        { name: "reportedMissingFile", value: false },
+      ],
+      remedy:
+        "The launcher decides which env files exist and hands only those to the runtime, so the two runtimes agree on the outcome even though they disagree on the missing-file case.",
+      evidence:
+        "ADR 0060 (`scripts/run.ts`); audit §F.2.4. Measured by `pnpm runtime:capabilities`.",
+    },
+    {
+      capability: "env-file-if-exists",
+      title: "The optional environment file flag",
+      sameAcrossRuntimes: false,
+      node: [
+        { name: "exitCode", value: 0 },
+        { name: "loaded", value: true },
+        { name: "ranTheFileAsTheProgram", value: false },
+      ],
+      bun: [
+        // Bun does not know this flag. It skips it, and the file it names
+        // is then taken for the program to run — so an environment file
+        // ends the process with a `ReferenceError` that names the file.
+        // "Ignored" is not the same as "harmless".
+        { name: "exitCode", value: 1 },
+        { name: "loaded", value: false },
+        { name: "ranTheFileAsTheProgram", value: true },
+      ],
+      remedy:
+        "No script in this repository uses that spelling. The launcher's own option is `--nw-env-file`, a name no runtime claims, so a missing file can never be skipped in silence.",
+      evidence:
+        "ADR 0060; audit §F.2.4. Measured by `pnpm runtime:capabilities`.",
+    },
+    {
+      capability: "unknown-flag",
+      title: "Refusing a flag the runtime does not know",
+      sameAcrossRuntimes: false,
+      node: [
+        { name: "exitCode", value: 9 },
+        { name: "started", value: false },
+        { name: "reportedBadOption", value: true },
+      ],
+      bun: [
+        { name: "exitCode", value: 0 },
+        { name: "started", value: true },
+        { name: "reportedBadOption", value: false },
+      ],
+      remedy:
+        "A flag this repository does not recognise is a typo, and a typo should stop the program. The runtimes disagree about that, so the repository never passes a flag it has not verified itself — every flag it uses is listed in `scripts/lib/runtime-target.ts` with the runtime that accepts it.",
+      evidence:
+        "Measured by `pnpm runtime:capabilities`. This is the difference that made the `watch-preserve-output` entry below wrong: Bun accepts every flag, so an accepted flag says nothing about whether it was understood.",
+    },
+    {
+      capability: "watch",
+      title: "Restarting a watched program",
+      sameAcrossRuntimes: false,
+      node: [
+        { name: "ranAgain", value: true },
+        // Node runs the program again in a **new** process, so everything
+        // the old process held is gone with it.
+        { name: "restartedInANewProcess", value: true },
+      ],
+      bun: [
+        { name: "ranAgain", value: true },
+        // Bun runs the program again in the process that was already
+        // running: the trigger set is the same, but everything that
+        // process holds survives the restart.
+        { name: "restartedInANewProcess", value: false },
+      ],
+      remedy:
+        "The local development supervisor owns restarts for both runtimes: it monitors the readiness endpoint and re-launches a crashed role, so the difference never reaches the developer's terminal.",
+      evidence:
+        "ADR 0060 (`pnpm dev` remained a Node tool for this reason). Measured by `pnpm runtime:capabilities`: the two runtimes watch the same files, and the difference is **which process** the restart happens in.",
+    },
+    {
+      capability: "test-runner",
+      title: "The test runner",
+      sameAcrossRuntimes: false,
+      node: [
+        { name: "exitCode", value: 0 },
+        // Node runs every file in its own process, so a global one file
+        // sets is gone by the time the next file runs.
+        { name: "globalLeakedIntoTheNextFile", value: false },
+      ],
+      bun: [
+        { name: "exitCode", value: 0 },
+        // Bun runs every file in one process, so the global is still there
+        // — which is the whole reason the repository passes `--isolate`.
+        { name: "globalLeakedIntoTheNextFile", value: true },
+      ],
+      remedy:
+        "The Bun runner restores Node's isolation with `--isolate` and raises the timeout to 120 seconds, because the repository has slow paths. No assertion is weakened, and the same files run under both runners.",
+      evidence:
+        "ADR 0060 §T3 (`scripts/lib/bun-test.ts`). Measured by `pnpm runtime:capabilities`.",
+    },
+    {
+      capability: "watch-preserve-output",
+      title: "Keeping a watched program's output",
+      sameAcrossRuntimes: false,
+      node: [
+        { name: "exitCode", value: 1 },
+        { name: "refusedTheFlag", value: false },
+        { name: "failedOnTheFile", value: true },
+      ],
+      bun: [
+        { name: "exitCode", value: 1 },
+        { name: "refusedTheFlag", value: false },
+        { name: "failedOnTheFile", value: true },
+      ],
+      remedy:
+        "The watch flags are chosen per runtime: Node gets `--watch --watch-preserve-output`, Bun gets `--watch` alone. The flag is accepted by both runtimes — Bun accepts every flag — so acceptance is not evidence that it was understood, and the repository asks for the behaviour only from the runtime that implements it.",
+      evidence:
+        "ADR 0060; the local development chain under Bun. Measured by `pnpm runtime:capabilities`.",
+    },
+    {
+      capability: "use-system-ca",
+      title: "Trusting the system certificate store",
+      sameAcrossRuntimes: false,
+      node: [
+        { name: "exitCode", value: 0 },
+        { name: "started", value: true },
+        { name: "refusedTheFlag", value: false },
+      ],
+      bun: [
+        { name: "exitCode", value: 0 },
+        { name: "started", value: true },
+        { name: "refusedTheFlag", value: false },
+      ],
+      remedy:
+        "Font preparation runs under Node even when the rest of the stack runs under Bun, because it downloads from upstream hosts that need the system store. The flag is also passed on the command line rather than through `NODE_OPTIONS`, which Bun ignores as well.",
+      evidence:
+        "ADR 0060 §T1; audit §J.7 (5). Measured by `pnpm runtime:capabilities`.",
+    },
+    {
+      capability: "string-raw-non-ascii",
+      title: "`String.raw` with non-ASCII text",
+      sameAcrossRuntimes: false,
+      node: [
+        { name: "exitCode", value: 0 },
+        { name: "rawKeepsTheCharacters", value: true },
+        { name: "rawBecomesEscapeText", value: false },
+        { name: "plainKeepsTheCharacters", value: true },
+      ],
+      bun: [
+        { name: "exitCode", value: 0 },
+        { name: "rawKeepsTheCharacters", value: false },
+        { name: "rawBecomesEscapeText", value: true },
+        { name: "plainKeepsTheCharacters", value: true },
+      ],
+      remedy:
+        "No production source may put non-ASCII text inside `String.raw`. `pnpm runtime:capabilities` proves the difference is still there, and `scripts/lib/runtime-source-guard.ts` proves the repository does not rely on it.",
+      evidence:
+        "Upstream issue oven-sh/bun#8745. Measured by `pnpm runtime:capabilities` on every run, so a fix upstream shows up as a difference rather than as a stale claim.",
+    },
+    {
+      capability: "sqlite-driver",
+      title: "The SQLite driver",
+      sameAcrossRuntimes: false,
+      node: [
+        { name: "exitCode", value: 0 },
+        { name: "databaseExec", value: true },
+        { name: "statementRun", value: true },
+        { name: "statementClose", value: true },
+      ],
+      bun: [
+        { name: "exitCode", value: 0 },
+        { name: "databaseExec", value: true },
+        { name: "statementRun", value: true },
+        { name: "statementClose", value: false },
+      ],
+      remedy:
+        "The persistence adapter never calls `statement.close()`; it lets the database finalize its statements. The API measures the driver's surface at startup (`api.sqlite_runtime`) and refuses the one broken combination it knows about: Bun on Windows, where `close()` fails with EBUSY while a statement is alive.",
+      evidence:
+        "ADR 0061; audit §BUN-06. Measured by `pnpm runtime:capabilities`.",
+    },
+    {
+      capability: "connection-reuse",
+      title: "Reusing a connection after the server closed it",
+      sameAcrossRuntimes: false,
+      node: [
+        { name: "exitCode", value: 0 },
+        { name: "secondRequestAnswered", value: true },
+        { name: "secondRequestFailedWith", value: null },
+      ],
+      bun: [
+        { name: "exitCode", value: 0 },
+        { name: "secondRequestAnswered", value: true },
+        { name: "secondRequestFailedWith", value: null },
+      ],
+      remedy:
+        "The server never closes a connection it promised to keep. A response whose request body was left unread carries `Connection: close` and says so, so no client pools a connection that is about to die. The two runtimes answer the same way once the server keeps its promise, and the connection-level comparison in `pnpm runtime:web-wire-parity` is what proves it.",
+      evidence:
+        "ADR 0062; audit §F.2.2. Measured by `pnpm runtime:capabilities` on every run: the difference this entry used to describe is **gone** in Bun 1.4.5, and the gate says so rather than leaving a stale claim in the table.",
+    },
+    {
+      capability: "sqlite-close-under-windows",
+      title: "Closing a SQLite database on Windows",
+      sameAcrossRuntimes: false,
+      node: [{ name: "exitCode", value: 0 }],
+      bun: [{ name: "exitCode", value: 0 }],
+      remedy:
+        "The API measures the driver at startup and **refuses to start** under Bun on Windows, naming the two ways out: run under Node.js, or use PostgreSQL (`DATABASE_PROVIDER=postgres`). Every close goes through one helper that translates the failure into a sentence instead of a bare `EBUSY`.",
+      evidence:
+        "Reported defect (oven-sh/bun#40001). The probe only measures this on Windows; on any other platform the gate says the capability could not be measured here rather than guessing.",
+    },
+  ]);
+
+/**
+ * The expectation for one capability.
+ *
+ * A capability with no expectation is a defect in this module, so the
+ * lookup raises rather than returning nothing.
+ */
+export function capabilityExpectation(
+  capability: string,
+): CapabilityExpectation {
+  const expectation = CAPABILITY_EXPECTATIONS.find(
+    (entry) => entry.capability === capability,
+  );
+  if (!expectation) {
+    throw new Error(`No expectation covers the capability "${capability}".`);
+  }
+  return expectation;
+}

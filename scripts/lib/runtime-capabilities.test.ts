@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { probedCapabilities } from "./capability-measurements.ts";
 import {
   capabilityAnswer,
   capabilityIsUsable,
@@ -50,8 +51,9 @@ test("every capability names both runtimes, a remedy and its evidence", () => {
 
 test("the capabilities that are silently ignored are named as such", () => {
   // "Silently ignored" is the dangerous level: nothing fails, the behaviour
-  // is simply wrong. Those two flags are the reason this repository has its
-  // own launcher at all.
+  // is simply wrong. Every one of them is measured by
+  // `pnpm runtime:capabilities`, so the list here and the list the gate
+  // checks are the same list.
   const ignored = RUNTIME_CAPABILITIES.filter(
     (capability) =>
       capability.node.support === "ignored" ||
@@ -59,7 +61,9 @@ test("the capabilities that are silently ignored are named as such", () => {
   );
   assert.deepEqual(ignored.map((capability) => capability.id).sort(), [
     "env-file-if-exists",
+    "unknown-flag",
     "use-system-ca",
+    "watch-preserve-output",
   ]);
 });
 
@@ -68,8 +72,22 @@ test("the watch flags are the ones the runtime actually has", () => {
     [...runtimeWatchFlags("node")],
     ["--watch", "--watch-preserve-output"],
   );
-  // Bun has no `--watch-preserve-output`: passing it fails the start.
+  // Bun accepts `--watch-preserve-output` — it accepts every flag it is
+  // given — but it does not understand it, so the repository does not
+  // pass it. See the `watch-preserve-output` capability.
   assert.deepEqual([...runtimeWatchFlags("bun")], ["--watch"]);
+});
+
+test("every capability in the table is measured by a probe", () => {
+  // A capability with no probe is a claim nobody checks, which is the
+  // thing this gate exists to prevent.
+  const probed = new Set(probedCapabilities());
+  for (const capability of RUNTIME_CAPABILITIES) {
+    assert.ok(
+      probed.has(capability.id),
+      `no probe measures the capability "${capability.id}"`,
+    );
+  }
 });
 
 test("only Node.js trusts the system certificate store", () => {

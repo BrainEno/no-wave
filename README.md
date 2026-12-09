@@ -146,11 +146,14 @@ The API's own package scripts already go through the launcher, so `NW_RUNTIME` r
 ### Check what the two runtimes do differently
 
 ```sh
-pnpm runtime:doctor      # the differences, measured on this machine
-pnpm runtime:inventory   # which roles are switchable, and which are not
+pnpm runtime:doctor       # the differences, measured on this machine
+pnpm runtime:inventory    # which roles are switchable, and which are not
+pnpm runtime:capabilities # prove the capability table is still true
 ```
 
-`pnpm runtime:doctor` lists each difference and the repository's answer to it — the environment-file semantics, the watch flags, the SQLite driver's surface, the certificate store. `pnpm runtime:parity` compares what the two runtimes *answer*; `pnpm runtime:api-wire-parity` and `pnpm runtime:web-wire-parity` compare the bytes on the wire for the requests that never reach the application.
+`pnpm runtime:doctor` lists each difference and the repository's answer to it — the environment-file semantics, the watch flags, the SQLite driver's surface, the certificate store — and says whether each one is **measured** by a probe or only written down. `pnpm runtime:capabilities` is that probe: it runs each capability under both runtimes, compares what it measured against what the table claims, and **exits non-zero** when the two disagree. Use it after a runtime upgrade. `pnpm runtime:capabilities --only watch` measures a single capability.
+
+`pnpm runtime:parity` compares what the two runtimes *answer*; `pnpm runtime:api-wire-parity` and `pnpm runtime:web-wire-parity` compare the bytes on the wire for the requests that never reach the application.
 
 ## Persistence runtime and deployment guidance
 
@@ -302,6 +305,7 @@ This repository ships one deployment path, not a platform manifest: the two cont
 | `pnpm dev --runtime node\|bun` | Choose the runtime the API and the worker run under; `NW_RUNTIME` does the same from the environment. |
 | `pnpm dev --check --exit` | Probe, then stop every supervised process; used by CI. |
 | `pnpm runtime:doctor` | List the differences between Node.js and Bun, measured on this machine. |
+| `pnpm runtime:capabilities` | Measure every runtime capability under both runtimes and fail if the table is out of date. |
 | `pnpm runtime:inventory` | List the runtime-bearing roles and say which ones are switchable. |
 | `pnpm runtime:parity` | Compare what the two runtimes answer, request by request. |
 | `pnpm runtime:api-wire-parity` | Compare the API's bytes on the wire under the two runtimes. |
