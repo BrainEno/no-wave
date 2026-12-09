@@ -11,6 +11,9 @@ overrides:
 packageExtensionsChecksum: sha256-VhNJj2I6mwwrAZSXLL/JYey9lrxz/dXYGUofouKm+l8=
 
 patchedDependencies:
+  globster@1.0.1:
+    hash: 52c44486f2d96ab84eca22ade320075b7f812020daac567147357bbc1eaed815
+    path: patches/globster@1.0.1.patch
   playwright@1.65.0:
     hash: 91859657538471ce21b919bb81cf4ce9a1da0c1ee5425d46974fe0dcd3d06e72
     path: patches/playwright@1.65.0.patch
@@ -5218,7 +5221,7 @@ snapshots:
       define-properties: 1.2.1
       gopd: 1.2.0
 
-  globster@1.0.1:
+  globster@1.0.1(patch_hash=52c44486f2d96ab84eca22ade320075b7f812020daac567147357bbc1eaed815):
     dependencies:
       picomatch: link:packages/glob-match
 
@@ -5422,7 +5425,7 @@ snapshots:
     dependencies:
       formatly: 0.12.3
       get-tsconfig: 4.14.3
-      globster: 1.0.1
+      globster: 1.0.1(patch_hash=52c44486f2d96ab84eca22ade320075b7f812020daac567147357bbc1eaed815)
       jiti: 2.7.0
       oxc-parser: 0.161.0
       oxc-resolver: 11.24.2

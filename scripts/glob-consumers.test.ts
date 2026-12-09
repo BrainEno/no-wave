@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { Script } from "node:vm";
 import { resolveConfig } from "prettier";
@@ -369,5 +370,62 @@ test("Playwright's actual bundled helpers execute the replacement for ordered an
     );
   } finally {
     Minimatch.prototype.match = original;
+  }
+});
+
+test("knip's glob walker runs on the non-recursive engine, with no regular-expression source", async () => {
+  // `globster` is knip's own file walker. It used to ask `picomatch` for a
+  // regular-expression source and concatenate the patterns into one
+  // backtracking regular expression. This repository resolves `picomatch` to
+  // `@no-wave/glob-match`, whose `makeRe` returns a predicate and refuses to
+  // produce a source — so the walker matches the patterns one by one instead.
+  //
+  // The test walks a real directory through the real walker: the point is
+  // not that the patch exists, but that the walker still finds the files and
+  // still refuses the ones it should.
+  const root = await mkdtemp(join(tmpdir(), "no-wave-glob-globster-"));
+  try {
+    for (const file of [
+      "src/a/index.ts",
+      "src/a/index.test.ts",
+      "src/b/view.tsx",
+      ".secret/private.ts",
+    ]) {
+      await mkdir(dirname(join(root, file)), { recursive: true });
+      await writeFile(join(root, file), "export {};\n");
+    }
+    // `globster` is knip's own dependency, so it is resolved from knip's
+    // entry point rather than from the repository root.
+    const knipRequire = createRequire(require.resolve("knip"));
+    const globsterEntry = knipRequire.resolve("globster");
+    assert.ok(globsterEntry, "knip must still walk files with globster");
+    const { GlobWalker } = (await import(
+      pathToFileURL(globsterEntry).href
+    )) as {
+      GlobWalker: new () => {
+        globSync(
+          patterns: string[],
+          options: { cwd: string; dot?: boolean },
+        ): Set<string>;
+      };
+    };
+    const walker = new GlobWalker();
+    // The walker answers with paths relative to the directory it was given.
+    const found = [...walker.globSync(["**/*.ts"], { cwd: root })]
+      .map((entry) => entry.replace(/\\/g, "/"))
+      .sort();
+    assert.deepEqual(found, ["src/a/index.test.ts", "src/a/index.ts"]);
+    // The hidden directory stays hidden: a glob that does not ask for dot
+    // files does not get them.
+    const withDot = [...walker.globSync(["**/*.ts"], { cwd: root, dot: true })]
+      .map((entry) => entry.replace(/\\/g, "/"))
+      .sort();
+    assert.deepEqual(withDot, [
+      ".secret/private.ts",
+      "src/a/index.test.ts",
+      "src/a/index.ts",
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

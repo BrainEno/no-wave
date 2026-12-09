@@ -1,0 +1,63 @@
+diff --git a/dist/glob-walker.js b/dist/glob-walker.js
+index 6e3caeb97b2e3f8b1e003b2b1c29c3e0a6d70629..6c39163d49ef0bc26e0fd035ed95799008faac8c 100644
+--- a/dist/glob-walker.js
++++ b/dist/glob-walker.js
+@@ -82,9 +82,8 @@ export class GlobWalker {
+             return cached;
+         const exact = new Map();
+         const names = new Set();
+-        const pathRegexes = [];
+-        const nameRegexes = [];
+-        const captureRegexes = [];
++        const pathMatchers = [];
++        const nameMatchers = [];
+         const useScopedBraceLookup = base !== '';
+         for (const pattern of patterns) {
+             const relative = base ? pattern.slice(base.length + 1) : pattern;
+@@ -114,25 +113,33 @@ export class GlobWalker {
+                     continue;
+                 }
+             }
++            // This repository resolves `picomatch` to `@no-wave/glob-match`,
++            // whose `makeRe` returns a predicate and deliberately refuses to
++            // produce a regular-expression source: rebuilding a backtracking
++            // regular expression out of the patterns is exactly what that
++            // engine exists to prevent. So the patterns are matched one by
++            // one with `test()` rather than being concatenated into a single
++            // regular expression.
++            //
++            // The question asked is the same one either way — "does any of
++            // these patterns match this path?" — and the answer is the same
++            // for the patterns a build tool uses. The capture-group branch
++            // is gone with the sources: this engine has no capture groups to
++            // preserve.
+             const regex = this.compile(p, dot, nocase);
+-            if (/\\[1-9]|\(\?</.test(regex.source))
+-                captureRegexes.push(this.compile(pattern, dot, nocase));
+-            else
+-                (byName ? nameRegexes : pathRegexes).push(regex.source);
++            (byName ? nameMatchers : pathMatchers).push(regex);
+         }
+-        const flags = nocase ? 'i' : '';
+-        const nameRe = nameRegexes.length ? new RegExp(nameRegexes.join('|'), flags) : undefined;
+-        const pathRe = pathRegexes.length ? new RegExp(pathRegexes.join('|'), flags) : undefined;
+         const match = (dir, name) => {
+-            if ((names.size && names.has(name)) || nameRe?.test(name) || exact.get(dir)?.has(name))
++            if ((names.size && names.has(name)) || exact.get(dir)?.has(name))
+                 return true;
+-            if (!pathRe && !captureRegexes.length)
++            for (const matcher of nameMatchers)
++                if (matcher.test(name))
++                    return true;
++            if (!pathMatchers.length)
+                 return false;
+             const path = relativeChild(dir, name);
+-            if (pathRe?.test(path))
+-                return true;
+-            for (const re of captureRegexes)
+-                if (re.test(path))
++            for (const matcher of pathMatchers)
++                if (matcher.test(path))
+                     return true;
+             return false;
+         };
