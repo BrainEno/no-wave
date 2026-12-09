@@ -53,6 +53,17 @@ import type { RuntimeId } from "./runtime-target.ts";
 const ENV_FILE_MARKER = "no-wave-capability-env-file";
 
 /**
+ * The variable the environment file sets.
+ *
+ * It is named apart from the marker because it is what a runtime says
+ * when it takes the file for the program to run: the file sets a
+ * variable that does not exist, and the error names the variable. That
+ * is an answer that does not depend on how the runtime spells the
+ * path — and a Windows path is spelled differently.
+ */
+const ENV_FILE_VARIABLE = "NO_WAVE_CAPABILITY_PROBE";
+
+/**
  * Read a file a program may not have written yet.
  *
  * A program that is still starting has not written anything, and a probe
@@ -180,7 +191,7 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
       // of the error that says so.
       writeFileSync(
         file,
-        `# ${ENV_FILE_MARKER}\nNO_WAVE_CAPABILITY_PROBE=loaded\n`,
+        `# ${ENV_FILE_MARKER}\n${ENV_FILE_VARIABLE}=loaded\n`,
         "utf8",
       );
       const result = requireCompletedRun(
@@ -190,7 +201,7 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
             "--env-file-if-exists",
             file,
             "-e",
-            "console.log(process.env.NO_WAVE_CAPABILITY_PROBE ?? 'absent')",
+            `console.log(process.env.${ENV_FILE_VARIABLE} ?? 'absent')`,
           ],
           cwd: directory,
           timeoutMs: 20_000,
@@ -211,8 +222,18 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
           // The file's **whole path** is matched, not just its name: the
           // path belongs to this probe's own directory, so nothing else
           // can produce it by accident.
+          //
+          // Two more names are matched as well, because a path is spelled
+          // differently on Windows and a runtime that quotes it may spell
+          // it with escaped separators: the file's **name**, which is in
+          // the quoted path either way, and the **variable** the file
+          // sets, which is what the error names when the file is run as
+          // the program.
           ranTheFileAsTheProgram:
-            output.includes(ENV_FILE_MARKER) || output.includes(file),
+            output.includes(ENV_FILE_MARKER) ||
+            output.includes(file) ||
+            output.includes(basename(file)) ||
+            output.includes(ENV_FILE_VARIABLE),
         },
       };
     },

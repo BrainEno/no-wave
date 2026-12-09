@@ -452,10 +452,18 @@ jobs:
       # defect), `failed` or `unknown`. The exit code is 0 whether the
       # close worked or failed, so the probe looks at the **result**.
       #
-      # The step does not stop the job when the gate fails. The report
+      # Everything this job needs to say happens in **three** steps:
+      # measure, test, report. The report is written by a program
+      # rather than by a shell pipeline, because the pipeline that used
+      # to write it did not survive its own quoting: a fence made of
+      # three backticks inside a double-quoted PowerShell string
+      # escapes its own closing quote, and the step failed to parse
+      # before it ran a single command. A report that is lost exactly
+      # when it is needed is worse than no report at all.
+      #
+      # The steps do not stop the job when the gate fails: the report
       # is what says **which** capability failed and what it measured,
-      # and the report is published by the steps that follow — so those
-      # steps have to run.
+      # so it has to run either way.
       - name: Measure every runtime capability under Node and Bun on Windows
         id: measure
         continue-on-error: true
@@ -467,77 +475,34 @@ jobs:
           # which is a way of losing the report exactly when it is
           # needed.
           node scripts/runtime-capabilities.ts --json > capability-report.json
-          $code = $LASTEXITCODE
-          "exit=$code" >> $env:GITHUB_OUTPUT
-          Get-Content capability-report.json -ErrorAction SilentlyContinue
-          # The report is also written to the step's own output, which is
-          # readable from the API. Nothing else about this job's
-          # diagnostics depends on a storage that has been failing.
-          if (Test-Path capability-report.json) {
-            $report = (Get-Content capability-report.json -Raw) -replace "`r?`n", " "
-            "report=$report" >> $env:GITHUB_OUTPUT
-          }
-      # The report as a comment on the pull request. This is the channel
-      # that can always be read.
-      - name: Comment the capability report on the pull request
+          "exit=$LASTEXITCODE" >> $env:GITHUB_OUTPUT
+      # The gate's own tests on Windows: the four states, the six
+      # comparison branches, and the negative injections. The paths are
+      # relative, so they are spelled the way this platform spells
+      # them — a hand-written path with forward slashes is not a path
+      # on Windows.
+      - name: Run the capability gate's own tests on Windows
+        id: tests
         if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          node --test --test-concurrency=1 --test-reporter=spec scripts/lib/capability-gate.test.ts scripts/lib/capability-probes.test.ts scripts/lib/capability-measurements.test.ts scripts/lib/capability-injection.test.ts scripts/lib/windows-runtime-identity.test.ts scripts/lib/runtime-parity.test.ts scripts/runtime-capabilities.test.ts scripts/lib/runtime-capabilities.test.ts *> windows-test-output.txt
+          "exit=$LASTEXITCODE" >> $env:GITHUB_OUTPUT
+      # The report: the job summary, the log, and a comment on the
+      # pull request. The comment is the channel that can always be
+      # read — the log and the artifacts live in storage that has been
+      # returning EOF for every attempt to read them.
+      - name: Publish the capability report
+        if: always()
+        continue-on-error: true
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          EXIT_CODE: ${{ steps.measure.outputs.exit }}
-        run: |
-          $report = ""
-          if (Test-Path capability-report.json) {
-            $report = Get-Content capability-report.json -Raw
-          }
-          $lines = @(
-            "## Capability report (Windows)",
-            "",
-            "gate exit code: $env:EXIT_CODE",
-            "",
-            "```json",
-            $report,
-            "```"
-          )
-          $body = $lines -join [Environment]::NewLine
-          $payload = @{ body = $body } | ConvertTo-Json -Depth 5
-          # The comment is posted through the REST API with
-          # `Invoke-RestMethod` rather than through the `gh` CLI: the
-          # CLI is not installed on every runner image, and a missing
-          # CLI would cost the report.
-          try {
-            $headers = @{
-              Authorization = "Bearer $env:GH_TOKEN"
-              Accept = "application/vnd.github+json"
-            }
-            Invoke-RestMethod `
-              -Method Post `
-              -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/issues/$env:PR_NUMBER/comments" `
-              -Headers $headers `
-              -Body ([System.Text.Encoding]::UTF8.GetBytes($payload)) `
-              -ContentType "application/json" | Out-Null
-          } catch {
-            # The comment is best-effort: the job's own result must not
-            # depend on whether the platform let this step post. The
-            # gate's exit code is what decides the job.
-            Write-Warning "the capability report could not be posted: $_"
-          }
-      # The report as the job's **summary**. The summary is rendered on
-      # the run page and, unlike the log and the artifact, it does not
-      # live in the blob storage that has been returning EOF.
-      - name: Publish the capability report to the job summary
-        if: always()
-        shell: pwsh
-        run: |
-          if (Test-Path capability-report.json) {
-            $report = Get-Content capability-report.json -Raw
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## Capability report (Windows)"
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ""
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "```json"
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $report
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "```"
-          }
+          GATE_EXIT_CODE: ${{ steps.measure.outputs.exit }}
+          TEST_EXIT_CODE: ${{ steps.tests.outputs.exit }}
+        run: node scripts/ci/capability-report.ts
       # The same report as an artifact, for the record.
       - name: Upload the capability report
         if: always()
@@ -546,40 +511,21 @@ jobs:
           name: capability-report-windows
           path: capability-report.json
           if-no-files-found: warn
-      # The runtime's identity: a path that names Bun must be recognised
-      # as Bun on Windows as well, with the `.exe` suffix, the drive
-      # letter and the backslashes.
-      # The gate's own tests on Windows: the four states, the six
-      # comparison branches, and the negative injections. The paths are
-      # built by the repository's own discovery, so they are spelled the
-      # way this platform spells them — a hand-written path with forward
-      # slashes is not a path on Windows.
-      - name: Run the capability gate's tests on Windows
-        if: always()
-        shell: pwsh
-        run: |
-          $files = @(
-            "scripts/lib/capability-gate.test.ts",
-            "scripts/lib/capability-probes.test.ts",
-            "scripts/lib/capability-measurements.test.ts",
-            "scripts/lib/capability-injection.test.ts",
-            "scripts/lib/windows-runtime-identity.test.ts",
-            "scripts/lib/runtime-parity.test.ts",
-            "scripts/runtime-capabilities.test.ts",
-            "scripts/lib/runtime-capabilities.test.ts"
-          )
-          $paths = $files | ForEach-Object { (Resolve-Path $_).Path }
-          pnpm exec node --test --test-reporter=spec @paths
       # The job fails at the end if the gate did, whatever the report
       # said.
       - name: Fail when the gate did
         if: always()
         shell: pwsh
         env:
-          EXIT_CODE: ${{ steps.measure.outputs.exit }}
+          GATE_EXIT_CODE: ${{ steps.measure.outputs.exit }}
+          TEST_EXIT_CODE: ${{ steps.tests.outputs.exit }}
         run: |
-          if ($env:EXIT_CODE -ne "0") {
-            Write-Error "the capability gate failed on Windows (exit $env:EXIT_CODE)"
+          if ($env:GATE_EXIT_CODE -ne "0") {
+            Write-Error "the capability gate failed on Windows (exit $env:GATE_EXIT_CODE)"
+            exit 1
+          }
+          if ($env:TEST_EXIT_CODE -ne "0") {
+            Write-Error "the capability gate's own tests failed on Windows (exit $env:TEST_EXIT_CODE)"
             exit 1
           }
 

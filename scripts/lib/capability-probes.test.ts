@@ -372,12 +372,31 @@ test("the runtime is recognised on Linux and on Windows alike", () => {
 
 test("a file that may be executed is recognised", () => {
   const directory = mkdtempSync(join(tmpdir(), "no-wave-executable-"));
-  const path = join(directory, "runnable");
+  // The file is named the way the platform names a runnable file:
+  // Windows has no executable bit, and what makes a file runnable there
+  // is its extension.
+  const windows = process.platform === "win32";
+  const path = join(directory, windows ? "runnable.cmd" : "runnable");
   writeFileSync(path, "#!/bin/sh\nexit 0\n");
-  assert.equal(isExecutableFile(path), false);
-  chmodSync(path, 0o755);
+  if (!windows) {
+    // Without the executable bit the file cannot be run, and the
+    // operating system says so.
+    assert.equal(isExecutableFile(path), false);
+    chmodSync(path, 0o755);
+  }
   assert.equal(isExecutableFile(path), true);
   assert.equal(isExecutableFile(join(directory, "absent")), false);
+});
+
+test("a file Windows cannot run is not executable there", () => {
+  // The rule is asked about **both** platforms, whichever one the test
+  // runs on: a file with no executable extension is not a program on
+  // Windows, whatever the operating system's existence check says.
+  const directory = mkdtempSync(join(tmpdir(), "no-wave-not-executable-"));
+  const path = join(directory, "notes.txt");
+  writeFileSync(path, "just words\n");
+  assert.equal(isExecutableFile(path, "win32"), false);
+  assert.equal(isExecutableFile(join(directory, "absent"), "win32"), false);
 });
 
 function directoryThatDoesNotExist(): string {
