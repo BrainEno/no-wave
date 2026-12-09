@@ -27,9 +27,6 @@
  * everything never reads like a run that checked everything and found
  * nothing wrong.
  */
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-
 import {
   CAPABILITY_EXPECTATIONS,
   capabilityExpectation,
@@ -495,10 +492,15 @@ async function main(): Promise<number> {
   }
 }
 
-const invokedDirectly =
-  process.argv[1] !== undefined &&
-  resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
-
-if (invokedDirectly) {
+// Whether this file is the program that was started.
+//
+// The answer comes from `import.meta.main`, which the runtime computes
+// from the same path it was given, rather than from comparing two
+// strings. A comparison of `process.argv[1]` with the module's own URL
+// is **case-sensitive**, and a Windows path is not: the drive letter in
+// a file URL and the drive letter the shell typed can differ in case,
+// and then the command believes it was imported rather than started,
+// and does nothing at all.
+if (import.meta.main) {
   process.exitCode = await main();
 }

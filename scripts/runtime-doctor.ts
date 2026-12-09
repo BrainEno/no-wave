@@ -14,8 +14,6 @@
  * person: a deployment checking whether the image it just pulled can serve
  * under the runtime it asked for.
  */
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import {
   buildRuntimeReport,
@@ -85,9 +83,6 @@ export function runDoctor(argv: readonly string[]): number {
   return report.satisfied ? 0 : 1;
 }
 
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+if (import.meta.main) {
   process.exitCode = runDoctor(process.argv.slice(2));
 }

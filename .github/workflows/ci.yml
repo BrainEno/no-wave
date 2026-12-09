@@ -461,7 +461,12 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          pnpm runtime:capabilities --json > capability-report.json
+          # The command is run with `node` directly, not through
+          # `pnpm run`. pnpm prints its own banner on **stdout**, and a
+          # banner in front of the JSON makes the file unparseable —
+          # which is a way of losing the report exactly when it is
+          # needed.
+          node scripts/runtime-capabilities.ts --json > capability-report.json
           $code = $LASTEXITCODE
           "exit=$code" >> $env:GITHUB_OUTPUT
           Get-Content capability-report.json -ErrorAction SilentlyContinue
@@ -545,6 +550,7 @@ jobs:
             "scripts/lib/capability-probes.test.ts",
             "scripts/lib/capability-measurements.test.ts",
             "scripts/lib/capability-injection.test.ts",
+            "scripts/lib/windows-runtime-identity.test.ts",
             "scripts/lib/runtime-parity.test.ts",
             "scripts/runtime-capabilities.test.ts",
             "scripts/lib/runtime-capabilities.test.ts"

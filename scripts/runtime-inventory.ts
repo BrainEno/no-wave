@@ -8,8 +8,6 @@
  * no longer in the code it names has drifted, and the command says so and
  * exits non-zero. A declaration nobody checks is a comment.
  */
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import {
   driftedRoles,
@@ -49,9 +47,6 @@ export function runInventory(argv: readonly string[]): number {
   return 0;
 }
 
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+if (import.meta.main) {
   process.exitCode = runInventory(process.argv.slice(2));
 }
