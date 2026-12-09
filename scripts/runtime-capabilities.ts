@@ -104,7 +104,15 @@ export function runtimeBinaries(input: {
   // process's own. A caller that asks "what would this machine look like
   // with this environment?" must get an answer about **that** environment,
   // or the gate's answer stops depending on the question that was asked.
-  const bun = findBun(environment["BUN_PATH"] ?? undefined, environment);
+  //
+  // `BUN_PATH` names a **directory**, not a binary, so it is handed to
+  // the lookup as part of the environment rather than as the explicit
+  // path. Passing it as the explicit path made the lookup answer the
+  // directory — which exists, so the lookup was happy — and the gate
+  // then tried to run a **directory** as a runtime. On the platforms
+  // where `BUN_PATH` is set that is what happened; on the ones where it
+  // is not, the same code passed.
+  const bun = findBun(undefined, environment);
   return [
     node,
     bun

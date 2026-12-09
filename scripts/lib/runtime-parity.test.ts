@@ -274,6 +274,57 @@ test("an explicit Bun path that does not exist is not silently replaced", () => 
   assert.equal(findBun("/nonexistent/bun", { PATH: "" }), null);
 });
 
+test("an explicit path that names a directory finds the Bun inside it", () => {
+  // `BUN_PATH` names a **directory**. A lookup that answered with the
+  // directory would have the caller try to run a directory as a
+  // runtime, and the failure would read as "the runtime could not be
+  // started" rather than as "the path was a directory".
+  const directory = mkdtempSync(join(tmpdir(), "bun-lookup-"));
+  try {
+    const executable = join(directory, "bun");
+    writeFileSync(executable, "");
+    assert.equal(findBun(directory, { PATH: "" }), executable);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a directory without a Bun inside it is not a Bun", () => {
+  const directory = mkdtempSync(join(tmpdir(), "bun-lookup-"));
+  try {
+    assert.equal(findBun(directory, { PATH: "" }), null);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the Windows binary inside a directory is found by its Windows name", () => {
+  const directory = mkdtempSync(join(tmpdir(), "bun-lookup-"));
+  try {
+    const executable = join(directory, "bun.exe");
+    writeFileSync(executable, "");
+    assert.equal(findBun(directory, { PATH: "" }, "win32"), executable);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("BUN_PATH names a directory, and the Bun inside it is found", () => {
+  // The environment variable points at a directory. A lookup that
+  // answered with the directory would have the caller run a directory.
+  const directory = mkdtempSync(join(tmpdir(), "bun-lookup-"));
+  try {
+    const executable = join(directory, "bun");
+    writeFileSync(executable, "");
+    assert.equal(
+      findBun(undefined, { BUN_PATH: directory, PATH: "" }),
+      executable,
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("no Bun anywhere is reported as none, not as a guess", () => {
   const directory = mkdtempSync(join(tmpdir(), "bun-lookup-"));
   try {

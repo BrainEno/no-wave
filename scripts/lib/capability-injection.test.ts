@@ -26,6 +26,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+/**
+ * Whether Bun is installed on this machine.
+ *
+ * Some of the tests below ask a question about **both** runtimes, and
+ * a machine without Bun cannot answer it. Those tests **skip** rather
+ * than fail: a test that fails because a runtime is missing is a test
+ * that gets deleted, and a deleted test is a test that stops being run.
+ */
+const bunIsInstalled = (): boolean => bunBinary().length > 0;
+
 import {
   compareCapabilityMeasurements,
   type CapabilityMeasurement,
@@ -130,7 +140,15 @@ async function realValues(capability: string): Promise<{
 test("an expectation that does not match what was measured fails the gate", async () => {
   const values = await realValues("string-raw-non-ascii");
   const bun = values.bun;
-  assert.ok(bun, "Bun was not measured");
+  // Bun is not installed on every machine. The test asks a question
+  // about **both** runtimes, so without Bun it has nothing to ask.
+  if (!bun) {
+    assert.ok(
+      !bunIsInstalled(),
+      "Bun was not measured although it is installed",
+    );
+    return;
+  }
   // Node keeps the characters; the table says it does. Make the table
   // say the opposite and the gate has to notice.
   const wrong: CapabilityExpectation = {
@@ -427,7 +445,13 @@ test("a difference in a real capability the table says should agree fails the ga
   const expectation = expectationFor("use-system-ca");
   const values = await realValues("use-system-ca");
   const bun = values.bun;
-  assert.ok(bun, "Bun was not measured");
+  if (!bun) {
+    assert.ok(
+      !bunIsInstalled(),
+      "Bun was not measured although it is installed",
+    );
+    return;
+  }
   const comparison = compareCapabilityMeasurements({
     expectations: [expectation],
     measurements: [
@@ -451,7 +475,13 @@ test("a difference in a capability the table says should differ is allowed", asy
   const expectation = expectationFor("string-raw-non-ascii");
   const values = await realValues("string-raw-non-ascii");
   const bun = values.bun;
-  assert.ok(bun, "Bun was not measured");
+  if (!bun) {
+    assert.ok(
+      !bunIsInstalled(),
+      "Bun was not measured although it is installed",
+    );
+    return;
+  }
   const comparison = compareCapabilityMeasurements({
     expectations: [expectation],
     measurements: [
