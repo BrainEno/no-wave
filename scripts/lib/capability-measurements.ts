@@ -24,7 +24,7 @@
  * there and found nothing" are different answers.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import {
   binaryMatchesRuntime,
@@ -398,10 +398,21 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
           // decided by the **runtime under test**, which the gate knows,
           // and not by the shape of the binary's path: a path is not an
           // identity, and `bun.exe` on Windows is not `bun` on Linux.
+          //
+          // The files are named by their **base name**, not by their
+          // absolute path, and the runner is started **in** the
+          // directory that holds them. The reason is Bun's: `bun test`
+          // treats its arguments as **filters** — patterns matched
+          // against the paths it walks — so an absolute path is a
+          // pattern, not a file. On Windows that path is spelled with
+          // backslashes, which match nothing, and the runner then runs
+          // **no file at all**. The probe would answer "the global did
+          // not leak", which is the same answer Node is expected to
+          // give, and the gate would pass on a runner that had not run.
           args:
             runtime === "bun"
-              ? ["test", first, second]
-              : ["--test", first, second],
+              ? ["test", basename(first), basename(second)]
+              : ["--test", basename(first), basename(second)],
           cwd: directory,
           timeoutMs: 60_000,
         }),
@@ -667,10 +678,18 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
           "import { DatabaseSync } from 'node:sqlite';",
           "const database = new DatabaseSync(':memory:');",
           "database.exec('CREATE TABLE t (value INTEGER)');",
-          "database.prepare('INSERT INTO t VALUES (1)');",
+          // The statement is **held** in a variable on purpose. A
+          // statement that is prepared and immediately dropped may be
+          // collected before the close is attempted, and then the close
+          // succeeds — which would report the defect as absent on the
+          // very platform where it is present. The defect is about a
+          // statement that is **still alive**.
+          "const statement = database.prepare('INSERT INTO t VALUES (1)');",
           "let closed = 'closed';",
           "try { database.close(); } catch (failure) { closed = failure.code ?? 'failed'; }",
-          "console.log(JSON.stringify({ closed }));",
+          // The statement is used after the close so that it cannot be
+          // collected before it.
+          "console.log(JSON.stringify({ closed, heldAStatement: statement !== undefined }));",
           "",
         ].join("\n"),
       );

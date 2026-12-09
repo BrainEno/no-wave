@@ -76,8 +76,16 @@ function measurementOf(
  * The lookup is the **real** one, so the test measures the runtime it
  * claims to measure. `BUN_BINARY` overrides it, for a machine where Bun
  * is installed somewhere the lookup does not look.
+ *
+ * The lookup happens when the test asks for it, not when the module is
+ * loaded: a lookup at load time answers a question about the
+ * environment as it was when the file was read, and a test that runs
+ * after another test has changed the environment gets an answer about
+ * a moment that has passed.
  */
-const bunBinary: string = process.env["BUN_BINARY"] ?? findBun() ?? "";
+function bunBinary(): string {
+  return process.env["BUN_BINARY"] ?? findBun() ?? "";
+}
 
 /**
  * The values Node and Bun really produce for one capability, measured
@@ -97,11 +105,11 @@ async function realValues(capability: string): Promise<{
       run: spawnProbeRunner,
     });
     const bun =
-      bunBinary.length > 0
+      bunBinary().length > 0
         ? await measureCapability({
             capability,
             runtime: "bun",
-            binary: bunBinary,
+            binary: bunBinary(),
             directory,
             run: spawnProbeRunner,
           })
@@ -519,7 +527,7 @@ test("the whole table, against the real runtimes, has no difference nobody allow
   // This is the check the command makes. It is here as well so that a
   // change to the table that nobody measured fails in a **unit** test,
   // not only in CI where somebody has to read the log.
-  if (bunBinary.length === 0) {
+  if (bunBinary().length === 0) {
     // Bun is not installed here. The command reports that, and so does
     // this test: it is not a pass, it is a skip.
     assert.ok(true);
@@ -532,7 +540,7 @@ test("the whole table, against the real runtimes, has no difference nobody allow
       if (!probe.measurable(process.platform)) continue;
       for (const [runtime, binary] of [
         ["node", nodeBinary()],
-        ["bun", bunBinary],
+        ["bun", bunBinary()],
       ] as const) {
         const observation = await measureCapability({
           capability: probe.capability,

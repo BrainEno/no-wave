@@ -443,12 +443,20 @@ jobs:
       # what closing the database did — `closed`, `busy` (the reported
       # defect), `failed` or `unknown`. The exit code is 0 whether the
       # close worked or failed, so the probe looks at the **result**.
+      #
+      # The report is written to a file **as well as** to the log, and
+      # the file is uploaded whatever happens: a job that fails without
+      # saying which capability failed and what it measured is a job
+      # nobody can act on.
       - name: Measure every runtime capability under Node and Bun on Windows
-        run: pnpm runtime:capabilities
-      # The gate has to be **readable** on Windows too: the report is
-      # what a person looks at when a capability has drifted.
-      - name: Check the capability report on Windows
-        run: pnpm runtime:capabilities --json
+        run: pnpm runtime:capabilities --json | tee capability-report.json
+      - name: Upload the capability report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capability-report-windows
+          path: capability-report.json
+          if-no-files-found: warn
       # The runtime's identity: a path that names Bun must be recognised
       # as Bun on Windows as well, with the `.exe` suffix, the drive
       # letter and the backslashes.
