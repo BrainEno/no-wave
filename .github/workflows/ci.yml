@@ -465,6 +465,13 @@ jobs:
           $code = $LASTEXITCODE
           "exit=$code" >> $env:GITHUB_OUTPUT
           Get-Content capability-report.json -ErrorAction SilentlyContinue
+          # The report is also written to the step's own output, which is
+          # readable from the API. Nothing else about this job's
+          # diagnostics depends on a storage that has been failing.
+          if (Test-Path capability-report.json) {
+            $report = (Get-Content capability-report.json -Raw) -replace "`r?`n", " "
+            "report=$report" >> $env:GITHUB_OUTPUT
+          }
       # The report as a comment on the pull request. This is the channel
       # that can always be read.
       - name: Comment the capability report on the pull request
@@ -489,9 +496,15 @@ jobs:
             "```"
           )
           $body = $lines -join [Environment]::NewLine
-          $payload = @{ body = $body } | ConvertTo-Json
+          $payload = @{ body = $body } | ConvertTo-Json -Depth 5
           $payload | Out-File -FilePath payload.json -Encoding utf8
+          # The comment is best-effort: the job's own result must not
+          # depend on whether the platform let this step post. The gate's
+          # exit code is what decides the job.
           gh api --method POST "repos/$env:GITHUB_REPOSITORY/issues/$env:PR_NUMBER/comments" --input payload.json
+          if ($LASTEXITCODE -ne 0) {
+            Write-Warning "the capability report could not be posted as a comment"
+          }
       # The same report as an artifact, for the record.
       - name: Upload the capability report
         if: always()
@@ -504,10 +517,12 @@ jobs:
       # as Bun on Windows as well, with the `.exe` suffix, the drive
       # letter and the backslashes.
       - name: Check that the runtimes are recognised on Windows
+        if: always()
         run: pnpm exec node --test --experimental-strip-types scripts/lib/capability-probes.test.ts scripts/lib/runtime-parity.test.ts
       # The gate's own tests: the four states, the six comparison
       # branches, and the negative injections.
       - name: Run the capability gate's tests on Windows
+        if: always()
         run: pnpm exec node --test --experimental-strip-types scripts/lib/capability-gate.test.ts scripts/lib/capability-measurements.test.ts scripts/lib/capability-injection.test.ts scripts/runtime-capabilities.test.ts
       # The job fails at the end if the gate did, whatever the report
       # said.
