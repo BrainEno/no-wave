@@ -27,9 +27,14 @@ import {
   type RuntimeResolution,
 } from "./runtime-target.ts";
 import {
+  capabilityAnswer,
   runtimeCapabilityDifferences,
   type RuntimeCapability,
 } from "./runtime-capabilities.ts";
+import {
+  measurableCapabilities,
+  probedCapabilities,
+} from "./capability-measurements.ts";
 import {
   sqliteHazards,
   sqlitePlatform,
@@ -67,6 +72,19 @@ export type RuntimeReport = {
   readonly platform: SqlitePlatform;
   /** The known runtime/platform combinations that are refused. */
   readonly hazards: readonly SqliteHazard[];
+  /**
+   * The capabilities a probe measures, so a reader can tell a difference
+   * that is **checked** from one that is only written down.
+   */
+  readonly measured: readonly string[];
+  /**
+   * The capabilities that are measured on another platform.
+   *
+   * A capability that no probe covers anywhere is a claim nobody checks;
+   * a capability that is checked on Windows but not on Linux is a claim
+   * checked **somewhere**, and a reader deserves to know which it is.
+   */
+  readonly measuredElsewhere: readonly string[];
 };
 
 /** The inputs of a report. Every one of them is injectable for tests. */
@@ -139,7 +157,11 @@ export function buildRuntimeReport({
       isExecutable,
     }),
   );
-  const differences = runtimeCapabilityDifferences();
+  // The differences are the ones **on this platform**: a capability the
+  // two runtimes answer differently on POSIX may be answered the same way
+  // on Windows, and a report that lists it here would be describing a
+  // difference this machine does not have.
+  const differences = runtimeCapabilityDifferences(sqlitePlatformName);
   const switches = [
     `${RUNTIME_OPTION} bun — run the script under Bun (the option wins over the environment).`,
     `${RUNTIME_OPTION} node — run the script under Node.js.`,
@@ -172,6 +194,17 @@ export function buildRuntimeReport({
     satisfied,
     platform: sqlitePlatformName,
     hazards,
+    // The capabilities a probe can measure **on this platform**. A probe
+    // that only runs on Windows is not "measured" on a Linux machine, and
+    // saying it is would be the same mistake the capability gate used to
+    // make: a check that did not happen, described as one that did.
+    measured: measurableCapabilities(platform),
+    // The capabilities that are measured somewhere else, so a reader on
+    // this platform can tell the difference between "nobody checks it"
+    // and "it is checked on another platform".
+    measuredElsewhere: probedCapabilities().filter(
+      (capability) => !measurableCapabilities(platform).includes(capability),
+    ),
   };
 }
 
@@ -207,10 +240,24 @@ export function formatRuntimeReport(report: RuntimeReport): string {
     lines.push("Where the two runtimes differ:");
     for (const difference of report.differences) {
       lines.push(`- ${difference.title}`);
-      lines.push(`    Node.js: ${difference.node.detail}`);
-      lines.push(`    Bun:     ${difference.bun.detail}`);
+      lines.push(
+        `    Node.js: ${capabilityAnswer("node", difference.id, report.platform).detail}`,
+      );
+      lines.push(
+        `    Bun:     ${capabilityAnswer("bun", difference.id, report.platform).detail}`,
+      );
       lines.push(`    -> ${difference.remedy}`);
-      lines.push(`    (${difference.evidence})`);
+      // A difference that a probe measures is one that somebody checks;
+      // one that no probe measures is a claim that only a person can
+      // keep true. Saying which is which is the whole point of the
+      // doctor: a reader should know how much to trust the line above.
+      lines.push(
+        report.measured.includes(difference.id)
+          ? `    (measured by \`pnpm runtime:capabilities\`; ${difference.evidence})`
+          : report.measuredElsewhere.includes(difference.id)
+            ? `    (measured by \`pnpm runtime:capabilities\` on another platform; ${difference.evidence})`
+            : `    (written down, not measured; ${difference.evidence})`,
+      );
     }
   }
   lines.push("");
@@ -270,6 +317,8 @@ export function formatRuntimeReportJson(report: RuntimeReport): string {
         node: difference.node.detail,
         bun: difference.bun.detail,
         remedy: difference.remedy,
+        measured: report.measured.includes(difference.id),
+        measuredElsewhere: report.measuredElsewhere.includes(difference.id),
       })),
       hazards: report.hazards.map((hazard) => ({
         id: hazard.id,
@@ -277,6 +326,8 @@ export function formatRuntimeReportJson(report: RuntimeReport): string {
         symptom: hazard.symptom,
         remedy: hazard.remedy,
       })),
+      measured: report.measured,
+      measuredElsewhere: report.measuredElsewhere,
       switches: report.switches,
     },
     null,

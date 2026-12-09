@@ -64,6 +64,30 @@ test("the report lists the differences between the two runtimes", () => {
   assert.ok(ids.includes("env-file-if-exists"));
 });
 
+test("the differences are the ones **on this platform**", () => {
+  // Bun's `--watch` restart is the case that needs this: on POSIX it
+  // replaces the running process, and on Windows it starts a new one —
+  // exactly as Node does there. A report that listed the difference on
+  // Windows would describe something this machine does not do.
+  const posix = buildRuntimeReport({ ...bare, platform: "linux" });
+  assert.ok(
+    posix.differences.some((capability) => capability.id === "watch"),
+    "on POSIX the restart happens in a different process",
+  );
+  const windows = buildRuntimeReport({ ...bare, platform: "win32" });
+  assert.equal(
+    windows.differences.some((capability) => capability.id === "watch"),
+    false,
+    "on Windows both runtimes start a new process",
+  );
+  // The sentence the reader sees is the one for the platform too.
+  const text = formatRuntimeReport(windows);
+  assert.ok(
+    !text.includes("in the process that was already running"),
+    "the POSIX sentence must not be printed on Windows",
+  );
+});
+
 test("the report says how to switch", () => {
   const report = buildRuntimeReport(bare);
   const text = report.switches.join("\n");
@@ -98,7 +122,7 @@ test("the report names the platform and the combinations that are refused there"
   assert.equal(windows.platform, "win32");
   const refused = windows.hazards.filter((hazard) => hazard.applies);
   assert.equal(refused.length, 1);
-  assert.equal(refused[0]!.id, "bun-windows-close-ebusy");
+  assert.equal(refused[0]!.id, "bun-windows-unvalidated");
   assert.match(refused[0]!.remedy, /PostgreSQL/);
 });
 
@@ -107,7 +131,7 @@ test("the report says which combinations are refused, even when they do not appl
   // The user still learns that Bun is refused on Windows: that is what
   // decides whether the switch is worth making at all.
   const ids = report.hazards.map((hazard) => hazard.id);
-  assert.ok(ids.includes("bun-windows-close-ebusy"));
+  assert.ok(ids.includes("bun-windows-unvalidated"));
   const text = formatRuntimeReport(report);
   assert.match(text, /No runtime is refused on linux/);
 });
@@ -115,7 +139,7 @@ test("the report says which combinations are refused, even when they do not appl
 test("the refused combinations are named in the readable report", () => {
   const text = formatRuntimeReport(buildRuntimeReport({ platform: "win32" }));
   assert.match(text, /Refused on win32/);
-  assert.match(text, /bun-windows-close-ebusy/);
+  assert.match(text, /bun-windows-unvalidated/);
   assert.match(text, /EBUSY/);
 });
 

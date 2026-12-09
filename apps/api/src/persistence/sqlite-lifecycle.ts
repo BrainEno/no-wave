@@ -2,10 +2,11 @@
  * Closing a SQLite database without leaving an unexplained failure behind.
  *
  * The repository prepares statements in many places and closes the database
- * at shutdown. Under Node.js that is uneventful. Under Bun on Windows it is
- * not: the driver refuses to close a database whose statements are still
- * alive and throws `EBUSY`, and a caller who sees that has no way to tell
- * what went wrong.
+ * at shutdown. Under Node.js that is uneventful. Under Bun on Windows it
+ * used to be not: the driver refused to close a database whose statements
+ * were still alive and threw `EBUSY`, and a caller who saw that had no way
+ * to tell what went wrong. The defect is fixed in Bun 1.4.5, but a close
+ * that fails still has to be explained, so the translation stays.
  *
  * So the close path is made explicit:
  *
@@ -78,7 +79,7 @@ export function sqliteCloseRemedy({
   readonly platform: string;
 }): string {
   if (runtime === "bun" && platform === "win32") {
-    return "Bun on Windows cannot close a database with live statements. Run this process under Node.js, or use PostgreSQL (DATABASE_PROVIDER=postgres).";
+    return "Bun on Windows has been known to leave the database's file locked when it is closed with live statements (bun#40001; fixed in Bun 1.4.5). Run this process under Node.js, or use PostgreSQL (DATABASE_PROVIDER=postgres).";
   }
   return "Release the statements before closing the database, or close the database before the statements that use it.";
 }

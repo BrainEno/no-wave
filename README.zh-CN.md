@@ -157,14 +157,52 @@ API 自己的 package 脚本本来就走启动器，所以 `NW_RUNTIME` 不需�
 ### 看看两个运行时到底哪里不同
 
 ```sh
-pnpm runtime:doctor      # 差异，逐条在这台机器上量出来
-pnpm runtime:inventory   # 哪些角色带运行时、哪些能切换
+pnpm runtime:doctor       # 差异，逐条在这台机器上量出来
+pnpm runtime:inventory    # 哪些角色带运行时、哪些能切换
+pnpm runtime:capabilities # 证明能力表还成立
 ```
 
 `pnpm runtime:doctor` 会列出每一处差异和仓库对它的回答——环境文件的语义、watch 的
-开关、SQLite 驱动的接口面、证书库。`pnpm runtime:parity` 比较两个运行时**回答**了
-什么；`pnpm runtime:api-wire-parity` 与 `pnpm runtime:web-wire-parity` 比较那些**根本
-到不了应用**的请求在**线上字节**上的差别。
+开关、SQLite 驱动的接口面、证书库——并标明每一条是**被探针量过**的，还是**只是写下
+来**的。`pnpm runtime:capabilities` 就是那个探针：它在两个运行时下逐项测量，和表里
+写的对比，**不一致就以非零码退出**。升级运行时之后跑它。`pnpm runtime:capabilities
+--only watch` 只测一项能力。
+
+闸门报告**四种**状态，它们之间的区别正是重点：
+
+| 状态 | 含义 |
+| --- | --- |
+| **PASS** | 两个运行时下都测了，全部吻合。 |
+| **FAIL** | 测了，有东西不吻合。报告会指出是哪个值、期望是什么、差别在哪。 |
+| **SKIP** | **这个平台测不了**，问题**从未被问过**。报告会逐条列出跳过了哪些能力，并在末尾说明——跳过的检查**永远不会**读起来像通过的检查。 |
+| **ERROR** | 测量**做不成**：探针抛了、运行时挂了、或者根本没起来。 |
+
+**没有测到**的字段、**类型错误**的值、**没有结果**的探针、**执行失败**的探针，是四件
+不同的事，四件都**不允许**通过。SQLite 释放探针报告数据库的**文件实际**发生了什么——
+`released`、`busy`（已报告的 Bun-on-Windows 缺陷：文件仍然被锁住）、`failed` 或
+`unknown`——因为退出码无论文件被释放还是被锁住都是 0，它在这件事上什么也没说。这个
+探针**只在 Windows 上**测：POSIX 上**开着的文件也能删**，所以那个问题在别的平台上
+根本没有答案。闸门还会把两个运行时
+**互相比**，所以**没人写下来的差异**同样会被报告，哪怕表里已经写明了一处已知的差异。
+
+`pnpm runtime:parity` 比较两个运行时**回答**了什么；`pnpm runtime:api-wire-parity` 与
+`pnpm runtime:web-wire-parity` 比较那些**根本到不了应用**的请求在**线上字节**上的
+差别。
+
+有两条探针是**被 Windows 作业实测纠正**的，纠正写在**期望**里，而不是藏在代码里。
+SQLite 关闭探针原先问的是「`close()` 抛不抛异常」，而缺陷说的是**文件**被锁住，
+于是探针改成问「关掉之后文件能不能被删掉」——量到的答案是这个缺陷在 Bun 1.4.5 上
+**不再复现**，因此两个运行时现在都被要求报 `released`，文件一旦又被锁住，闸门就会
+失败。watch 探针原先把文件放在临时目录的**短拼法**里，而运行时把它们解析成**长拼法**，
+Bun 的 watcher（按字符串比较路径）因此认为「自己工作目录之内的文件」在目录之外；
+探针现在让文件、工作目录与解析出来的路径**只有一种拼法**。
+
+实测还量出一件事：**平台本身就是答案的一部分**。Bun 的 `--watch` 重启在 POSIX 上是
+「把运行中的进程换成同一个程序的新映像」（那儿有 `execve`，进程号不变），在 Windows
+上只能**另起一个**（那儿没有 `execve`）。于是期望表里有了 `windows:`——它在 Windows
+上**整体替换**通用期望；静态能力表里「两个运行时答得是否一样」由**行为**
+（`behaviour`）决定，而不是由**句子**决定，所以 doctor 在 Windows 上**不再**报告
+一条并不存在的差异。
 
 <a id="persistence-runtime-and-deployment-guidance"></a>
 ## 持久化运行时与部署建议
@@ -317,6 +355,7 @@ pnpm dev
 | `pnpm dev --runtime node\|bun` | 选择 API 与 worker 跑在哪个运行时上；`NW_RUNTIME` 做同样的事，只是写在环境里。 |
 | `pnpm dev --check --exit` | 探针完成后停止全部受监督进程；CI 使用。 |
 | `pnpm runtime:doctor` | 列出 Node.js 与 Bun 的差异，逐条在这台机器上量出来。 |
+| `pnpm runtime:capabilities` | 在两个运行时下测量每一项运行时能力；表过时了就失败。报告 PASS / FAIL / SKIP / ERROR 四种状态；跳过的能力**绝不**报成通过。`--json` 出机器可读结果，`--only <能力>` 只测一项。 |
 | `pnpm runtime:inventory` | 列出带运行时的角色，以及哪些能切换。 |
 | `pnpm runtime:parity` | 逐个请求比较两个运行时**回答**了什么。 |
 | `pnpm runtime:api-wire-parity` | 比较两个运行时下 API 的**线上字节**。 |

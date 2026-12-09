@@ -315,7 +315,7 @@ HTTP 400                              # 错误
 | `node:crypto`（scrypt/HMAC/ed25519/`timingSafeEqual`） | ✅ 逐字节一致 | HMAC 摘要前 12 位相同 |
 | `node:fs/promises`、`node:stream/promises`、`node:zlib` | ✅ | gzip 输出一致（4920 vs 4922 字节，压缩参数差异不影响解压） |
 | `process.loadEnvFile()` | ✅ | 正确读取 |
-| **`--env-file-if-exists=`（CLI 旗标）** | ❌ **静默忽略** | 见 F.2.4 |
+| **`--env-file-if-exists=`（CLI 旗标）** | ❌ **不加载**（并把文件当程序跑，见 F.2.4 的 2026-12-08 更正） | 见 F.2.4 |
 | **`NODE_OPTIONS=--use-system-ca`** | ❌ **静默忽略** | 见 F.2.5 |
 | `sharp` 0.35.5（原生插件） | ✅ | 版本矩阵 29 项完全一致，输出 70 字节相同 |
 | `@aws-sdk/client-s3` 3.1178.0 | ✅ 可加载 | 未做真实 S3 往返（无 MinIO） |
@@ -369,6 +369,13 @@ TypeError: ECONNRESET: The socket connection was closed unexpectedly.
 > 这条纪律在 Node 与 Bun 下是同一段代码（两个运行时的 `readableDidRead` /
 > `readableEnded` 语义逐条相同），且只作用于「拒绝且没读 body」的路径——真正读了
 > body 的写入仍然复用连接。
+>
+> **2026-12-08 复测补充**：客户端这一侧的差异**在 Bun 1.4.5 上已经消失**。用
+> 「服务端声明 `keep-alive` 之后强行掐断该连接」的场景实测，Node 与 Bun 的
+> `fetch` **都会**在新连接上重试，失败到不了调用方（`secondRequestAnswered`
+> 两边都是 `true`）。能力表里原先记着的那条 Bun 侧差异，是 Bun 1.4.5 **之前**的
+> 行为；表已按实测改写，并由 `pnpm runtime:capabilities` 的 `connection-reuse`
+> 探针持续测量（见 ADR 0065）。
 
 #### F.2.3 `bun --test` 不能替代 `node --test`
 
@@ -389,6 +396,22 @@ $ bun --env-file-if-exists=/tmp/nope.env -e 'console.log("ran")'        → ran 
 ```
 
 而仓库的**9 个 package script 与整个 dev 链**都用这个旗标（`apps/api/package.json:8-20`）。迁移时它不会失败，只会**静默地以没有配置的环境启动**——这是「生产才暴露」的那类问题。
+
+> **2026-12-08 复测更正**：这条描述**低估了后果**。Bun 1.4.5 并非「跳过旗标、
+> 继续运行」——它跳过旗标后，把**旗标指名的文件当成程序执行**，于是环境文件里的
+> `KEY=value` 被当作 JavaScript 跑，进程以 `ReferenceError` 结束（`value` 不是
+> 已定义的标识符）。实测：
+>
+> ```
+> $ bun --env-file-if-exists=/tmp/e.env -e 'console.log("ran")'
+> 1 | NO_WAVE_CAPABILITY_PROBE=loaded
+>                             ^
+> ReferenceError: loaded is not defined
+>       at /tmp/e.env:1:26
+> ```
+>
+> 「不加载」与「把文件当程序跑」是**两种**失败，后者的后果更重。这一条现在由
+> `pnpm runtime:capabilities` 的 `env-file-if-exists` 探针持续测量（见 ADR 0065）。
 
 #### F.2.5 `NODE_OPTIONS=--use-system-ca` 被忽略
 
@@ -634,7 +657,7 @@ api.github.com/rate_limit：
 | **BUN-03** | `--env-file-if-exists=` 静默失效 | §F.2.4 | 阻塞（静默） | **已关**（ADR 0060） |
 | **BUN-04** | `NODE_OPTIONS=--use-system-ca` 静默失效 | §F.2.5 | 阻塞（静默） | **已关**（ADR 0060） |
 | **BUN-05** | `--test` 不兼容 `node:test`；`bun test` 46 失败 | §F.2.3 | 阻塞 | **已关**（ADR 0060/0062） |
-| **BUN-06** | Windows `node:sqlite` close 句柄（EBUSY） | oven-sh/bun#40001；本仓库 121 处 `.prepare` | 未验证的高风险 | **已降级**（ADR 0061：Bun+Windows 拒绝启动） |
+| **BUN-06** | Windows `node:sqlite` close 句柄（EBUSY） | oven-sh/bun#40001；本仓库 121 处 `.prepare` | **已在 Windows CI 实测：缺陷不再复现（Bun 1.4.5 释放文件）** | **已降级**（ADR 0061：Bun+Windows 拒绝启动——现为策略而非绕开缺陷） |
 | **BUN-07** | CJS/TS 导出形状差异 | §F.2.6 | 低 | 已记录 |
 | **BUN-08** | `patchedDependencies`（3 个 patch，含 `vite`）语义缺失 | `pnpm-workspace.yaml:20-23` | 中 | **已关**（ADR 0061：`pnpm patches:check`） |
 | **BUN-09** | API 的协议错误由运行时给出，两边不同 | §F.2.6、§J.4e | 中 | **已关**（ADR 0063） |
@@ -778,14 +801,34 @@ T5 交付了「运行时可切换」。T6 回答的是**切换之后是否安全
 | 大整数默认读取 | 抛 `ERR_OUT_OF_RANGE` | 抛 `ERR_OUT_OF_RANGE` | 相同（`setReadBigInts(true)` 后均为 bigint） |
 | Windows 上带活语句 `close()` | 正常 | **EBUSY** | 无法在 Linux 复现 |
 
+> **更正一（症状写错了）**：上面这一行的**症状**写错了。Windows 作业里的
+> 闸门量到的事实是：两个运行时的 `close()` **都没有抛异常**（Node.js 走
+> `sqlite3_close_v2`，这个 API 永远不会报 `SQLITE_BUSY`；Bun 的 `close()` 也不抛），
+> 真正的缺陷是**文件在 `close()` 之后仍然被锁住**，于是删除数据库目录报 `EBUSY`
+> ——这正是已报告缺陷（oven-sh/bun#40001）描述的样子。探针因此改成问「**文件能不能
+> 被删掉**」，而不是问「关闭抛不抛异常」；问错对象的探针会把缺陷的**存在**误报成
+> **不存在**。POSIX 上开着的文件也能删，所以这个问题**只在 Windows 上有答案**。
+>
+> **更正二（缺陷不再复现）**：Windows 作业把探针改成问对对象之后，量到的答案是
+> **两个运行时都 `released`**：Bun 1.4.5 在 `close()` 之后**释放了**文件，句柄不再
+> 占用，数据库目录可以删除。已报告的缺陷（oven-sh/bun#40001，针对 Bun 1.4.0）因此
+> **不再复现**——能力表里这条从「Bun 不支持」改成「两个运行时一致」，期望也从
+> `busy` 改成 `released`，闸门从「允许两者不同」改成「要求两者相同」：**缺陷一旦
+> 回来，闸门会失败**。
+>
+> **Bun + Windows 的拒绝启动因此从「绕开坏驱动」变成「策略」**：这个仓库的数据层
+> 从未在 Bun + Windows 上跑过，所以仍然拒绝，但理由已经换了；ADR 0061 的相关段落
+> 加了更正说明。
+
 因此：
 
 - 能力表新增两条**逐条事实**（`sqlite-driver` 改为 `different`，并写明
-  `statement.close()` 的缺失；新增 `sqlite-close-under-windows` 为 `unsupported`）；
+  `statement.close()` 的缺失；新增 `sqlite-close-under-windows`——**实测之后**两个
+  运行时都是 `supported`，因为缺陷不再复现）；
 - API 启动时**测量**驱动表面并发出 `api.sqlite_runtime` 事件；
-- **Bun + Windows 在启动时被拒绝**，错误信息给出两条出路（改用 Node.js，或改用
-  PostgreSQL）。把一个无法在 Linux 复现的风险变成「会失败且能解释的失败」，是这里
-  能做到的最好结果；
+- **Bun + Windows 在启动时被拒绝**（**策略**，不再是绕开缺陷），错误信息给出两条出路
+  （改用 Node.js，或改用 PostgreSQL）。把一个无法在 Linux 复现的风险变成「会失败
+  且能解释的失败」，是这里能做到的最好结果；
 - 所有 SQLite 关闭路径走同一个助手（`closeSqliteDatabase`），失败时把 `EBUSY`
   翻译成「哪个运行时、哪个平台、怎么办」，并且**重复关闭不再是错误**。
 
@@ -1297,6 +1340,138 @@ Web 层的判据改成两个信号合起来：
 这不影响 CI 的门禁；但**审计里 Bun 的用例数只有在两次运行的 `PATH` 相同时才可比**，
 而「偶发失败」这件事本身与「两个 runner 不一致」是两件事，不能混为一谈。
 
+### J.4g 第六轮迁移：运行时能力声明变成双运行时闸门（T10，2026-12-08 实现）
+
+`scripts/lib/runtime-capabilities.ts` 是仓库里最后一张**没有被机器检查过**的运行时
+声明表。它写着两个运行时在十一个能力上的差别，每一条都附「在 Node.js 24.23.0 和
+Bun 1.4.5 上实测」——但**散文不会大声地过时**。
+
+#### 1. 闸门的三段结构
+
+| 文件 | 职责 | 关键性质 |
+| --- | --- | --- |
+| `scripts/lib/capability-probes.ts` | 探针框架：只**问**，不下结论 | 探针只把**程序打印的值**读回来 |
+| `scripts/lib/capability-measurements.ts` | 十一个能力的具体测量 | 每个探针问**行为**，不只是**旗标** |
+| `scripts/lib/capability-expectations.ts` | 每个能力在两个运行时下的期望值 | 期望值**由人改**，闸门不自己改 |
+| `scripts/lib/capability-gate.ts` | 测量 vs 期望，以及两个运行时之间 | 三种差异：期望不符 / 意外差异 / 缺测量 |
+| `scripts/runtime-capabilities.ts` | `pnpm runtime:capabilities` 命令 | 退出码 `0` 一致 / `1` 有差异 / `2` 用法错 |
+
+#### 2. 闸门第一次跑就抓到表里的三条错
+
+| 能力 | 表里写的 | 实测（Bun 1.4.5） | 处理 |
+| --- | --- | --- | --- |
+| `watch-preserve-output` | 旗标**不存在**，传入会启动失败 | 旗标**被接受**（Bun 接受任何旗标），只是不理解 | 失败断言删掉；补上「Bun 不拒绝不认识的旗标」这条新能力 `unknown-flag` |
+| `env-file-if-exists` | **静默忽略** | 跳过旗标后**把文件当程序跑**，进程以 `ReferenceError` 结束 | 措辞改准；探针新增 `ranTheFileAsTheProgram` |
+| `connection-reuse` | Bun 的 `fetch` 会把坏连接变成 `ECONNRESET` | Bun 1.4.5 **和 Node 一样**会重试 | 这条差异**已消失**；表按实测改写并注明 |
+
+#### 3. 探针补上表里**没写**的两条差别
+
+| 能力 | Node | Bun | 怎么量的 |
+| --- | --- | --- | --- |
+| `watch` | 重启**换新进程** | 重启在**原进程**里重跑，全局状态留着 | 被看的程序把自己的 PID 写进文件，比对两次的 PID |
+| `test-runner` | `node --test` **每文件一进程**，全局不泄漏 | `bun test` **默认一进程跑所有文件**，全局泄漏 | 第一个文件设全局，第二个文件报告看没看见 |
+
+`watch` 的**触发集合**两边**一样**（依赖变了都重启、无关文件变了都不重启、传递依赖
+变了都重启）——差别在**重启发生在哪个进程**。`--isolate` 能消掉 Bun 的全局泄漏，
+但它是**线程**隔离：PID 相同，全局变量不泄漏。
+
+#### 4. 闸门**真的能失败**
+
+把 `watch` 的期望值改成错的：
+
+```
+$ node scripts/runtime-capabilities.ts
+The two runtimes no longer behave the way the repository says (1 differences):
+- watch (expected-value)
+    bun was expected to produce true for "restartedInANewProcess", and produced false.
+$ echo $?
+1
+```
+
+#### 5. 平台不能测的就说**不能测**
+
+`sqlite-close-under-windows` 在 Linux 上被列进「此处不可测」，写明原因，**既不算
+通过也不算失败**。
+
+Windows CI 上第一次真的量到这条能力时，量到的结果和表里写的不一样，于是**闸门按
+设计失败了**（这正是它存在的理由）。查下来的结论是**探针问错了对象**：缺陷说的是
+「`close()` 之后文件仍然被锁住」，探针问的却是「`close()` 有没有抛异常」——
+Node.js 走 `sqlite3_close_v2`，永远不会报 `SQLITE_BUSY`，两个运行时于是都「没抛」，
+探针把缺陷的**存在**误报成了**不存在**。探针改成量「文件能不能被删掉」，四种结局
+（`released` / `busy` / `failed` / `unknown`）不变，判定仍然只在一个纯函数里决定。
+
+同一次 Windows 运行还量出一条**表里没有**的差异：Bun 的 `--watch` 在 Windows 上
+**没有因为依赖文件改变而重启**。闸门把它报成 FAIL（`unexpected-difference`），
+并且报告里带上了 watcher 自己的输出——诊断信息以前**被记录了但没有出现在报告里**，
+这一轮把它补上了。
+
+> **更正三（探针问错了对象，第二次）**：watch 的失败**不是** Bun 的行为，而是**探针
+> 把路径摆错了位置**。Windows 报告里 Bun 的 watcher 自己说了话：
+> `File C:\Users\runneradmin\AppData\Local\Temp\...\entry.mjs is not in the
+> project directory and will not be watched`。Bun 的 Windows watcher **只监听进程
+> 工作目录之内的路径**，而它判断「在不在里面」的方式是**按字符串比较前缀**。Windows
+> 上一条路径有**两种拼法**：`TEMP` 环境变量给的是短名
+> （`C:\Users\RUNNER~1\...`），而操作系统解析出来的路径是长名
+> （`C:\Users\runneradmin\...`）。探针把文件放在短拼法里，Bun 把它们解析成
+> 长拼法，于是**同一个目录**被当成了两个，文件被判为「不在项目目录里」。
+>
+> 修法不是放宽期望，而是**让探针只用一种拼法**：临时目录先 `realpath` 成规范形式，
+> 探针的文件、进程的工作目录、以及 Bun 解析出来的路径于是三者一致。Node 不受影响
+> ——它不拿工作目录做前缀比较。
+
+同样地，**SQLite 那条**也在 Windows 上量到了**缺陷不再复现**的事实（Bun 1.4.5
+释放文件），期望因此从 `busy` 改成 `released`，并且从「允许两者不同」改成
+「要求两者相同」。
+
+> **更正五（平台本身就是期望的一部分）**：探针修好之后，Windows 量到的 `watch`
+> 答案**和 Linux 不一样**——Node 在两边都换新进程，Bun 在 POSIX 上换新进程、在
+> Windows 上**换新进程**（那里没有 `execve`，Bun 只能终止进程再另起一个）。
+> 于是「两个运行时在这条能力上不同」这句话**只对 POSIX 成立**。期望表因此带上
+> **平台**这一维（`windows:` 块在 Windows 上整体替换通用期望，少写一个值就会
+> 变成「没人期望的值」而大声失败），静态能力表里「两者答得是否一样」改由
+> **行为**（`behaviour`）决定——Windows 上两者的**句子**不同、**行为**相同，
+> 说「有差异」就是假的，所以 doctor 在 Windows 上不再列出 `watch`。
+>
+> **更正四（同一个问题，第三次）**：仓库里有**两处**在回答「这个文件能不能运行」。
+> 探针框架按**扩展名**回答（Windows 上没有可执行位，可执行位在那儿等于「文件存在」），
+> 运行时查找却去问操作系统——于是**一个文本文件**在查找那边被当成了程序。现在这条
+> 规则**只有一处**（`scripts/lib/runtime-target.ts`），平台是参数，两条规则在测试里
+> **都被问到**。跟着一起改掉的还有最后一个 POSIX 专属假设：写一个假的 Bun 的那个
+> 测试现在在 Windows 上写 `bun.exe`——那才是 Bun 在 Windows 上的名字。
+>
+> 这三处纠正有一个共同点值得记下来：**它们都不是「运行时有问题」，而是「探针问错了
+> 对象」**。闸门能报出「失败」，只是失败**指向了错误的地方**；真正把它掰回正的是
+> 报告里**运行时自己说的话**（watcher 的警告、驱动的释放结果），而不是闸门的判断。
+
+#### 6. doctor 说出**哪些差异是量过的**
+
+`pnpm runtime:doctor` 现在在每条差异后面标 `measured by \`pnpm runtime:capabilities\``、
+`measured by ... on another platform` 或 `written down, not measured`。目前 11 条能力
+**全部**有探针覆盖。
+
+#### 7. 代码量
+
+| 口径 | 本轮前 | 初版（2026-12-08） | 质量返工后（2026-12-04，PR #459） |
+| --- | --- | --- | --- |
+| 原始新增行 | 7895 | 9757 | **11208** |
+| 可执行生产代码 | 2021 | 2537 | **2898** |
+| 保守口径 | 1822 | 2305 | **2647** |
+
+门槛是 2000 行。初版新增约 600 行可执行生产代码；质量返工再增约 260 行——
+这些行买到的不是功能，而是**闸门自己的可靠性**：四种状态、六类比较分支、
+超时与启动失败的区分、临时目录的清理、跨运行时比较的真正启用。
+
+#### 8. 质量返工的验收手段：负向注入
+
+`scripts/lib/capability-injection.test.ts` 把**故意制造**的缺陷注进**真实测出来的值**
+里，然后要求闸门**准确失败**：期望不符、字段缺失、类型错误、探针无结果、
+探针超时/没启动/抛异常、没人计划过的跨运行时差异、探针测到但期望没写的值、
+只有一个运行时测到的值——共 8 类。同时要求**已知的**差异**必须不失败**。
+
+返工期间这套测试自己抓到一个**真的**缺陷：多个探针与两个运行时共用一个目录时，
+watcher 的运行记录和测试运行器的观察结果**互相污染**，答案取决于探针运行顺序。
+现在每个「能力 × 运行时」有自己的目录。
+
 ### J.5 代码证据索引
 
 | 结论 | 位置 |
@@ -1329,6 +1504,11 @@ Web 层的判据改成两个信号合起来：
 | API 传输层此前从未被对照 | `scripts/runtime-api-wire-parity.ts`、`scripts/lib/api-wire-parity.ts`、`.github/workflows/ci.yml`（`runtime:api-wire-parity`） |
 | 同一连接上两个答案（Bun） | `apps/api/src/transport/rest/protocol.ts`（`clientError` 的「谁欠着答案」判据）、`apps/api/src/transport/rest/protocol-wire.test.ts`（裸 socket 回归）、ADR 0063 |
 | 解析错误与应用答案的先后顺序两边不同 | `apps/api/src/transport/rest/protocol.ts`（压后一轮事件循环）、`docs/architecture/decisions/0063-*.md`（规则 22、23） |
+| 能力表此前从未被机器检查 | `scripts/lib/runtime-capabilities.ts`（表）、`scripts/lib/capability-probes.ts`（探针框架）、`scripts/lib/capability-measurements.ts`（测量）、`scripts/lib/capability-expectations.ts`（期望）、`scripts/lib/capability-gate.ts`（比较）、`scripts/runtime-capabilities.ts`（命令）、ADR 0065 |
+| Bun 接受它不认识的旗标 | `scripts/lib/capability-measurements.ts`（`unknown-flag` 探针）、`scripts/lib/runtime-capabilities.ts`（`unknown-flag` 条目） |
+| `--env-file-if-exists` 在 Bun 下把文件当程序跑 | `scripts/lib/capability-measurements.ts`（`ranTheFileAsTheProgram`）、§F.2.4 的 2026-12-08 更正 |
+| Bun 的 `--watch` 在原进程里重跑 | `scripts/lib/capability-measurements.ts`（`watch` 探针的 PID 比对）、ADR 0065 |
+| `bun test` 默认一个进程跑所有文件 | `scripts/lib/capability-measurements.ts`（`test-runner` 探针的全局泄漏检测）、`scripts/lib/bun-test.ts`（`--isolate` 补救） |
 
 ### J.6 未验证事项（不做推断）
 

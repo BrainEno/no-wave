@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { probedCapabilities } from "./capability-measurements.ts";
 import {
   capabilityAnswer,
   capabilityIsUsable,
@@ -50,8 +51,9 @@ test("every capability names both runtimes, a remedy and its evidence", () => {
 
 test("the capabilities that are silently ignored are named as such", () => {
   // "Silently ignored" is the dangerous level: nothing fails, the behaviour
-  // is simply wrong. Those two flags are the reason this repository has its
-  // own launcher at all.
+  // is simply wrong. Every one of them is measured by
+  // `pnpm runtime:capabilities`, so the list here and the list the gate
+  // checks are the same list.
   const ignored = RUNTIME_CAPABILITIES.filter(
     (capability) =>
       capability.node.support === "ignored" ||
@@ -59,7 +61,9 @@ test("the capabilities that are silently ignored are named as such", () => {
   );
   assert.deepEqual(ignored.map((capability) => capability.id).sort(), [
     "env-file-if-exists",
+    "unknown-flag",
     "use-system-ca",
+    "watch-preserve-output",
   ]);
 });
 
@@ -68,8 +72,22 @@ test("the watch flags are the ones the runtime actually has", () => {
     [...runtimeWatchFlags("node")],
     ["--watch", "--watch-preserve-output"],
   );
-  // Bun has no `--watch-preserve-output`: passing it fails the start.
+  // Bun accepts `--watch-preserve-output` — it accepts every flag it is
+  // given — but it does not understand it, so the repository does not
+  // pass it. See the `watch-preserve-output` capability.
   assert.deepEqual([...runtimeWatchFlags("bun")], ["--watch"]);
+});
+
+test("every capability in the table is measured by a probe", () => {
+  // A capability with no probe is a claim nobody checks, which is the
+  // thing this gate exists to prevent.
+  const probed = new Set(probedCapabilities());
+  for (const capability of RUNTIME_CAPABILITIES) {
+    assert.ok(
+      probed.has(capability.id),
+      `no probe measures the capability "${capability.id}"`,
+    );
+  }
 });
 
 test("only Node.js trusts the system certificate store", () => {
@@ -87,23 +105,83 @@ test("the SQLite driver answers under both runtimes, and the one difference is n
     capabilityAnswer("bun", "sqlite-driver").detail,
     /`statement\.close\(\)` does not exist/,
   );
-  // The one combination that is refused outright rather than adapted to.
+  // The close of a database with a live statement used to be a
+  // difference: the driver left the file locked on Windows. The defect
+  // is fixed (Bun 1.4.5, measured on the Windows runner), so the two
+  // runtimes answer the **same** way and the entry is no longer a
+  // difference. The assertion is here so that a regression — the file
+  // staying locked again — cannot pass unnoticed.
   assert.equal(
     capabilityAnswer("bun", "sqlite-close-under-windows").support,
-    "unsupported",
+    "supported",
   );
   assert.equal(
     capabilityAnswer("node", "sqlite-close-under-windows").support,
     "supported",
   );
-  assert.match(
+  assert.equal(
     capabilityAnswer("bun", "sqlite-close-under-windows").detail,
-    /EBUSY/,
+    capabilityAnswer("node", "sqlite-close-under-windows").detail,
+    "the two runtimes no longer differ here",
   );
 });
 
+test("the answers are the platform's, and both are asked about", () => {
+  // Bun's `--watch` restart is the case that needs this: on POSIX it
+  // replaces the running process (the same process id), and on Windows
+  // it cannot — there is no `execve` there — so it starts a new one.
+  // A table that says only one of the two answers is wrong on one of
+  // the two platforms.
+  assert.equal(
+    capabilityAnswer("bun", "watch", "linux").behaviour,
+    "restarts-in-the-same-process",
+  );
+  assert.equal(
+    capabilityAnswer("bun", "watch", "win32").behaviour,
+    "restarts-in-a-new-process",
+  );
+  assert.equal(
+    capabilityAnswer("node", "watch", "win32").behaviour,
+    "restarts-in-a-new-process",
+  );
+  // On Windows the two runtimes therefore do the **same thing**, and the
+  // table must not report a difference there.
+  assert.ok(
+    runtimeCapabilityDifferences("linux").some(
+      (capability) => capability.id === "watch",
+    ),
+    "on POSIX the restart happens in a different process",
+  );
+  assert.equal(
+    runtimeCapabilityDifferences("win32").some(
+      (capability) => capability.id === "watch",
+    ),
+    false,
+    "on Windows both runtimes start a new process",
+  );
+});
+
+test("a difference is a difference of behaviour, not of wording", () => {
+  // Two sentences can differ while the behaviour does not. The table
+  // carries a name for what each runtime **does**, and that is what the
+  // difference is decided by — otherwise a difference that is not there
+  // would be reported, and one that is there could be missed.
+  for (const capability of RUNTIME_CAPABILITIES) {
+    for (const runtime of ["node", "bun"] as const) {
+      const answer = capabilityAnswer(runtime, capability.id, "linux");
+      assert.ok(
+        answer.behaviour.length > 0,
+        `${capability.id}/${runtime} has no behaviour`,
+      );
+    }
+  }
+});
+
 test("the differences are the ones the repository has measured", () => {
-  const differences = runtimeCapabilityDifferences().map(
+  // The general answer — the one every platform gets unless it says
+  // otherwise. Windows answers `watch` the same way under both runtimes,
+  // so that platform's list is asked about separately.
+  const differences = runtimeCapabilityDifferences("linux").map(
     (capability) => capability.id,
   ) as CapabilityId[];
   for (const expected of [
@@ -114,7 +192,6 @@ test("the differences are the ones the repository has measured", () => {
     "use-system-ca",
     "string-raw-non-ascii",
     "test-runner",
-    "sqlite-close-under-windows",
   ] as CapabilityId[]) {
     assert.ok(
       differences.includes(expected),

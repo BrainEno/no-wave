@@ -72,6 +72,7 @@ which of two `0011`s meant what.
 | [0062](0062-runtime-migration-phase-7-connection-lifecycle-and-web-tier-parity.md) | 连接的生命周期由声明与行为共同决定，Web 层也纳入运行时对照 | Accepted | Done | 2026-12-06 |
 | [0063](0063-runtime-migration-phase-8-api-transport-contract.md) | 传输层拥有协议错误的答案，声明与行为一致由传输层统一执行 | Accepted | Done | 2026-12-07 |
 | [0064](0064-runtime-migration-phase-9-web-transport-contract.md) | Web 层自己拥有协议错误的答案，两个运行时的线上字节一致 | Accepted | Done | 2026-12-08 |
+| [0065](0065-runtime-capability-gate.md) | 运行时能力声明变成可回归的双运行时闸门 | Accepted | Done | 2026-12-08 |
 
 The status column carries the leading word of each file's `- Status:` line —
 read the file for the qualifier ("Superseded by ADR 0012", "Accepted as the

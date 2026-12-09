@@ -2,21 +2,26 @@
  * What this runtime's SQLite driver actually offers, checked at startup.
  *
  * The audit left one high-risk item open: on Windows, Bun's `node:sqlite`
- * refuses to close a database while a statement is still prepared
- * (`EBUSY`). This repository prepares statements in 182 places, so a
- * shutdown under Bun on Windows could fail in a way nothing explains.
+ * used to leave a database's file locked when it was closed while a
+ * statement was still prepared, and removing the database's directory then
+ * failed with `EBUSY`. This repository prepares statements in 182 places,
+ * so a shutdown under Bun on Windows could fail in a way nothing explains.
  *
- * That defect cannot be reproduced on Linux — the same `close()` returns
- * normally there — so it cannot be *tested* here, and pretending otherwise
- * would be a false reassurance. What **can** be done is:
+ * **The defect is fixed.** The Windows job of the capability gate measures
+ * it on every run (`pnpm runtime:capabilities`): under Bun 1.4.5 the file
+ * is released, exactly as it is under Node.js. The refusal below therefore
+ * no longer works around a broken driver — it is a **policy**: this
+ * repository's own data layer has never been run under Bun on Windows, and
+ * it is refused until it has.
+ *
+ * What the check does, either way:
  *
  *   1. **Measure** the driver's surface at startup and state the facts, so
  *      the operator sees what this runtime offers rather than what the
  *      documentation assumed.
- *   2. **Refuse** the one combination that is known to be broken. Bun on
- *      Windows is refused at startup, with the two ways out spelled out.
- *      Failing at startup with a sentence is infinitely better than failing
- *      at shutdown with `EBUSY`.
+ *   2. **Refuse** the one combination this repository does not support, with
+ *      the two ways out spelled out. Failing at startup with a sentence is
+ *      infinitely better than failing at shutdown with `EBUSY`.
  *
  * The measured differences (Node.js 24.23.0 and Bun 1.4.5, same machine)
  * are in `scripts/lib/runtime-capabilities.ts`. The short version: the two
@@ -83,10 +88,20 @@ export type SqliteHazard = {
 /**
  * The known hazards, in one place.
  *
- * Each entry is a *runtime and platform combination* with a measured or
- * reported failure. The Bun/Windows entry is the one the audit recorded
- * (bun#40001): the driver refuses to close a database whose statements are
- * still alive.
+ * Each entry is a *runtime and platform combination* this repository does
+ * not run. The Bun/Windows entry is the one the audit recorded (bun#40001):
+ * the driver used to leave the database's file locked when it was closed
+ * with statements still alive.
+ *
+ * The defect itself is **fixed** — the capability gate measures it on the
+ * Windows runner, and under Bun 1.4.5 the file is released. The refusal
+ * therefore remains as a **policy**, not as a workaround: this repository's
+ * data layer has never been run under Bun on Windows, and it is refused
+ * until it has. A driver that regresses is caught by the gate, which
+ * fails when the measured behaviour stops matching the table.
+ *
+ * The id says what the entry is *about* — an unvalidated combination — so
+ * that it does not claim a defect that is no longer there.
  */
 export function sqliteHazards({
   runtime,
@@ -97,10 +112,10 @@ export function sqliteHazards({
 }): readonly SqliteHazard[] {
   return [
     {
-      id: "bun-windows-close-ebusy",
+      id: "bun-windows-unvalidated",
       applies: runtime === "bun" && platform === "win32",
       symptom:
-        "Bun's node:sqlite refuses to close a database while a statement is still prepared (EBUSY).",
+        "This repository does not run the API under Bun on Windows: the driver used to leave the database's file locked when it was closed with statements still alive (EBUSY; bun#40001 — fixed in Bun 1.4.5 and measured on the Windows runner), and this repository's data layer has never been run under that combination.",
       remedy:
         "Run this API under Node.js on Windows, or use PostgreSQL instead of SQLite (set DATABASE_PROVIDER=postgres), which has no such handle.",
     },

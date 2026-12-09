@@ -397,6 +397,137 @@ jobs:
         run: pnpm runtime:parity --provider=postgres
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/no_wave_test
+      # The **capability table** under both runtimes: every claim in
+      # `scripts/lib/runtime-capabilities.ts` is measured again and compared
+      # against what the table says. The table used to be prose — "measured on
+      # Node 24.23.0 and Bun 1.4.5" — and prose does not go stale loudly: Bun
+      # accepted a flag the table said it refused, and nothing noticed. This
+      # check is what makes a runtime upgrade a measurement rather than a bet
+      # (ADR 0065).
+      - name: Measure every runtime capability under Node and Bun
+        run: pnpm runtime:capabilities
+
+  # The capability gate on **Windows**.
+  #
+  # One capability cannot be measured anywhere else: closing a SQLite
+  # database while a prepared statement is still alive fails with EBUSY
+  # under Bun on Windows, and works everywhere else. The Linux and macOS
+  # jobs report that capability as **skipped** — the question was never
+  # asked there — so without this job the defect the repository refuses to
+  # start under would only ever be measured by the person who reported
+  # it.
+  #
+  # This job also checks the thing the gate depends on that only Windows
+  # exercises: that a runtime is recognised by its **path** on Windows
+  # (`bun.exe`, `bun.cmd`, backslashes, a drive letter), and that the
+  # right runner is chosen for the right runtime.
+  windows-capabilities:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      # The capability report is posted as a comment on the pull request.
+      # A comment is readable through the ordinary API, which matters:
+      # the artifact storage has been returning EOF for every attempt to
+      # read a log or an artifact, and a failure that cannot be read is a
+      # failure nobody can act on.
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+        with:
+          version: "10.20.0"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      # The capability gate itself, on Windows. The Windows-only probe
+      # runs here: it opens a database, prepares a statement, and asks
+      # what closing the database did — `closed`, `busy` (the reported
+      # defect), `failed` or `unknown`. The exit code is 0 whether the
+      # close worked or failed, so the probe looks at the **result**.
+      #
+      # Everything this job needs to say happens in **three** steps:
+      # measure, test, report. The report is written by a program
+      # rather than by a shell pipeline, because the pipeline that used
+      # to write it did not survive its own quoting: a fence made of
+      # three backticks inside a double-quoted PowerShell string
+      # escapes its own closing quote, and the step failed to parse
+      # before it ran a single command. A report that is lost exactly
+      # when it is needed is worse than no report at all.
+      #
+      # The steps do not stop the job when the gate fails: the report
+      # is what says **which** capability failed and what it measured,
+      # so it has to run either way.
+      - name: Measure every runtime capability under Node and Bun on Windows
+        id: measure
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          # The command is run with `node` directly, not through
+          # `pnpm run`. pnpm prints its own banner on **stdout**, and a
+          # banner in front of the JSON makes the file unparseable —
+          # which is a way of losing the report exactly when it is
+          # needed.
+          node scripts/runtime-capabilities.ts --json > capability-report.json
+          "exit=$LASTEXITCODE" >> $env:GITHUB_OUTPUT
+      # The gate's own tests on Windows: the four states, the six
+      # comparison branches, and the negative injections. The paths are
+      # relative, so they are spelled the way this platform spells
+      # them — a hand-written path with forward slashes is not a path
+      # on Windows.
+      - name: Run the capability gate's own tests on Windows
+        id: tests
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          node --test --test-concurrency=1 --test-reporter=spec scripts/lib/capability-gate.test.ts scripts/lib/capability-probes.test.ts scripts/lib/capability-measurements.test.ts scripts/lib/capability-injection.test.ts scripts/lib/windows-runtime-identity.test.ts scripts/lib/runtime-parity.test.ts scripts/runtime-capabilities.test.ts scripts/lib/runtime-capabilities.test.ts *> windows-test-output.txt
+          "exit=$LASTEXITCODE" >> $env:GITHUB_OUTPUT
+      # The report: the job summary, the log, and a comment on the
+      # pull request. The comment is the channel that can always be
+      # read — the log and the artifacts live in storage that has been
+      # returning EOF for every attempt to read them.
+      - name: Publish the capability report
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GATE_EXIT_CODE: ${{ steps.measure.outputs.exit }}
+          TEST_EXIT_CODE: ${{ steps.tests.outputs.exit }}
+        run: node scripts/ci/capability-report.ts
+      # The same report as an artifact, for the record.
+      - name: Upload the capability report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capability-report-windows
+          path: capability-report.json
+          if-no-files-found: warn
+      # The job fails at the end if the gate did, whatever the report
+      # said.
+      - name: Fail when the gate did
+        if: always()
+        shell: pwsh
+        env:
+          GATE_EXIT_CODE: ${{ steps.measure.outputs.exit }}
+          TEST_EXIT_CODE: ${{ steps.tests.outputs.exit }}
+        run: |
+          if ($env:GATE_EXIT_CODE -ne "0") {
+            Write-Error "the capability gate failed on Windows (exit $env:GATE_EXIT_CODE)"
+            exit 1
+          }
+          if ($env:TEST_EXIT_CODE -ne "0") {
+            Write-Error "the capability gate's own tests failed on Windows (exit $env:TEST_EXIT_CODE)"
+            exit 1
+          }
 
   # Phase 6, item 1: the whole stack has to come up on plain Node.js with only
   # the variables documented in `.env.example`. `pnpm stack:check` builds the

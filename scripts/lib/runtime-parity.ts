@@ -16,8 +16,20 @@
  * 本来就该有不同的地方：生成的 id、墙上时钟、时间戳、耗时、端口。这些不是行为
  * 差异。规范化把它们换成占位符，让剩下的差异露出来——那才是行为差异。
  */
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
+
+/**
+ * The file names Bun is installed under on this platform.
+ *
+ * On Windows the binary is `bun.exe`, and some package managers add a
+ * `bun.cmd` shim next to it. A lookup that only asks for `bun` finds
+ * neither, and the caller then reports "Bun is not installed" on a
+ * machine where it plainly is.
+ */
+function bunBinaryNames(platform: NodeJS.Platform): readonly string[] {
+  return platform === "win32" ? ["bun.exe", "bun.cmd", "bun"] : ["bun"];
+}
 
 /**
  * 找到可用的 Bun。找不到返回 `null`，由调用方决定怎么办。
@@ -33,23 +45,54 @@ import { delimiter, join } from "node:path";
 export function findBun(
   explicit?: string | undefined,
   environment: Readonly<Record<string, string | undefined>> = process.env,
+  platform: NodeJS.Platform = process.platform,
 ): string | null {
-  if (explicit) return existsSync(explicit) ? explicit : null;
+  if (explicit) {
+    // An explicit path is the **binary** itself. A path that names a
+    // directory is not a binary, and answering with it would have the
+    // caller try to run a directory.
+    if (!existsSync(explicit)) return null;
+    try {
+      if (statSync(explicit).isDirectory()) {
+        // The caller meant a directory. The binary inside it is found
+        // the way any other installation is.
+        for (const name of bunBinaryNames(platform)) {
+          const inside = join(explicit, name);
+          if (existsSync(inside)) return inside;
+        }
+        return null;
+      }
+    } catch {
+      return null;
+    }
+    return explicit;
+  }
   const home = environment["HOME"] ?? "";
-  const fixed = [
-    environment["BUN_PATH"] ?? "",
-    home === "" ? "" : join(home, ".bun", "bin", "bun"),
-    "/usr/local/bin/bun",
-    "/usr/bin/bun",
-  ];
+  // The file names Bun is installed under on this platform. On Windows
+  // the binary is `bun.exe`, and some package managers add a `bun.cmd`
+  // shim next to it — a lookup that only asks for `bun` finds neither,
+  // and the caller then reports "Bun is not installed" on a machine
+  // where it plainly is.
+  const names = bunBinaryNames(platform);
+  const fixed: string[] = [];
+  for (const name of names) {
+    fixed.push(
+      environment["BUN_PATH"] ? join(environment["BUN_PATH"], name) : "",
+    );
+    if (home !== "") fixed.push(join(home, ".bun", "bin", name));
+    fixed.push(join("/usr/local/bin", name));
+    fixed.push(join("/usr/bin", name));
+  }
   for (const candidate of fixed) {
     if (!candidate) continue;
     if (existsSync(candidate)) return candidate;
   }
   for (const directory of (environment["PATH"] ?? "").split(delimiter)) {
     if (!directory) continue;
-    const candidate = join(directory, "bun");
-    if (existsSync(candidate)) return candidate;
+    for (const name of names) {
+      const candidate = join(directory, name);
+      if (existsSync(candidate)) return candidate;
+    }
   }
   return null;
 }
