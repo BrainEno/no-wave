@@ -56,7 +56,7 @@ micromatch；Prettier 内置的 micromatch 副本另由 `scripts/glob-consumers.
 Unicode 大小写仍使用单字符或已转义字面量的正则。它并不承诺任意超大输入、
 插件函数或所有多项式工作量都没有拒绝服务风险。
 
-## 为什么还需要三个补丁
+## 为什么还需要四个补丁
 
 - `vite@8.3.6`：有自定义 `assetsInclude` 时不把 glob 转成 native RegExp
   前置过滤器，直接进入原有 `config.assetsInclude` 权威判断；默认资源仍保留
@@ -65,6 +65,11 @@ Unicode 大小写仍使用单字符或已转义字面量的正则。它并不承
   只替换锁文件不能改变这些执行入口，补丁将 bundle 的匹配出口导向本包；
   原 bundle 中未调用的编译器文本不构成备用执行路径。packageExtensions
   显式声明其真实新增依赖，不依靠偶然的根目录 hoist。
+- `globster@1.0.1`：knip 自己的文件遍历器。它向 `picomatch` 索要**正则源码**，
+  再把各 pattern 的源码拼成**一条回溯正则**——而本包**故意**不提供正则源码
+  （那正是它存在的理由）。补丁改成**逐个 pattern** 用 `test()` 匹配：问的
+  还是同一个问题（「这些 pattern 里有没有一个匹配这条路径」），但**不重建**
+  回溯正则。本引擎没有捕获组，因此原来那条「有捕获组」的分支随之消失。
 
 补丁使用 pnpm 的 hash 锁定与 frozen install，**没有修改依赖审计命令、报告、
 severity、registry、忽略项或 CI 门禁**。当前 fdir 的可选 peer 仍会报告旧包名
@@ -89,5 +94,5 @@ Playwright bundle 出口、Vite 自定义资源和真实 HTTP 私有文件拒绝
 [本次复核](../../docs/audit/glob-engine-replacement.md)。第三方完整 API 测试不等于
 本项目协议测试；已确认的非目标兼容性差异必须如实报告，不得声称完整兼容。
 
-官方安全发行版可用后，应另做依赖回归再撤销 override、三个补丁和本包；
+官方安全发行版可用后，应另做依赖回归再撤销 override、四个补丁和本包；
 不能仅因 audit 名称匹配变化而移除安全测试。此变更不授权部署或合并。
