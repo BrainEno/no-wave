@@ -449,7 +449,12 @@ jobs:
       # saying which capability failed and what it measured is a job
       # nobody can act on.
       - name: Measure every runtime capability under Node and Bun on Windows
-        run: pnpm runtime:capabilities --json | tee capability-report.json
+        shell: pwsh
+        run: |
+          pnpm runtime:capabilities --json > capability-report.json
+          $code = $LASTEXITCODE
+          Get-Content capability-report.json
+          exit $code
       # The report goes into the job summary as well as into an artifact.
       # The summary is readable from the API even when the artifact
       # storage is not, and a failure that cannot be read is a failure
