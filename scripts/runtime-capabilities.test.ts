@@ -360,9 +360,15 @@ test("a runtime installed under another name is found on the search path", () =>
   // so the test does not depend on what is installed — and does not fail
   // under Bun, where this process is not Node.js at all.
   const directory = mkdtempSync(join(tmpdir(), "no-wave-capability-test-"));
-  const bunBinary = join(directory, "bun");
+  // The binary is named the way the platform names a runnable file:
+  // Windows has no executable bit, and what makes a file runnable there
+  // is its extension. A test that wrote a POSIX script under the name
+  // `bun` would pass on Linux and find nothing on Windows — where the
+  // real Bun is `bun.exe`.
+  const windows = process.platform === "win32";
+  const bunBinary = join(directory, windows ? "bun.exe" : "bun");
   writeFileSync(bunBinary, "#!/bin/sh\nexit 0\n");
-  chmodSync(bunBinary, 0o755);
+  if (!windows) chmodSync(bunBinary, 0o755);
   const binaries = runtimeBinaries({
     environment: { PATH: directory, HOME: directory },
     searchPath: directory,

@@ -198,6 +198,7 @@ test("a file that exists but cannot be executed is not a runtime binary", () => 
   assert.equal(
     isExecutableFile(
       path,
+      process.platform,
       () => true,
       () => false,
     ),
@@ -206,6 +207,7 @@ test("a file that exists but cannot be executed is not a runtime binary", () => 
   assert.equal(
     isExecutableFile(
       path,
+      process.platform,
       () => true,
       () => true,
     ),
@@ -214,10 +216,59 @@ test("a file that exists but cannot be executed is not a runtime binary", () => 
   assert.equal(
     isExecutableFile(
       path,
+      process.platform,
       () => false,
       () => true,
     ),
     false,
+  );
+});
+
+test("the executable rule is the platform's, and both are asked about", () => {
+  // POSIX answers with the executable bit; Windows answers with the
+  // extension. The same repository must not answer this question two
+  // ways, so the rule lives in one place and both platforms are asked
+  // about it — whichever one the test happens to run on.
+  const path = resolve(here, "runtime-target.ts");
+  assert.equal(
+    isExecutableFile(
+      path,
+      "linux",
+      () => true,
+      () => true,
+    ),
+    true,
+    "on POSIX the executable bit decides",
+  );
+  assert.equal(
+    isExecutableFile(
+      path,
+      "win32",
+      () => true,
+      () => true,
+    ),
+    false,
+    "on Windows the extension decides, and a TypeScript file has none",
+  );
+  assert.equal(
+    isExecutableFile(
+      `${path}.exe`,
+      "win32",
+      () => true,
+      () => true,
+    ),
+    true,
+    "on Windows the extension decides",
+  );
+  assert.equal(
+    isExecutableFile(
+      `${path}.exe`,
+      "win32",
+      () => false,
+      () => true,
+    ),
+    false,
+    "a runnable name that is not there is not runnable",
   );
 });
 

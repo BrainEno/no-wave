@@ -27,7 +27,6 @@ import {
   binaryMatchesRuntime,
   canonicalTempRoot,
   describeOutcome,
-  isExecutableFile,
   mentionsBadOption,
   mentionsMissingFile,
   probeDirectory,
@@ -40,6 +39,7 @@ import {
   waitFor,
   type ProbeRun,
 } from "./capability-probes.ts";
+import { isExecutableFile } from "./runtime-target.ts";
 
 // The tests below assert **Node's** behaviour, so they need Node. Under
 // Bun, `process.execPath` is Bun — asking Bun to behave like Node would

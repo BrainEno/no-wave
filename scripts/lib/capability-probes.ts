@@ -38,16 +38,9 @@
  * returning a value that would be compared against an expectation.
  */
 import { spawn } from "node:child_process";
-import {
-  accessSync,
-  constants,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, extname, join } from "node:path";
+import { basename, join } from "node:path";
 
 import type { RuntimeId } from "./runtime-target.ts";
 
@@ -613,55 +606,4 @@ export async function waitFor(
     await new Promise((resolve) => setTimeout(resolve, stepMs));
   }
   return condition();
-}
-
-/**
- * The extensions a file may be run under on Windows.
- *
- * Windows has no executable bit at all. `access(path, X_OK)` is an
- * existence check there, so asking the operating system would answer
- * "yes" for every file that exists — including a text file that cannot
- * be run by anything. What makes a file runnable on Windows is its
- * **extension**, and that is what is checked there.
- */
-const WINDOWS_EXECUTABLE_EXTENSIONS: readonly string[] = Object.freeze([
-  ".exe",
-  ".cmd",
-  ".bat",
-  ".com",
-  ".ps1",
-]);
-
-/**
- * Whether a file may be run as a program.
- *
- * The answer is the platform's, because the platforms disagree about
- * what "may be run" means: on POSIX it is the executable bit, and on
- * Windows it is the extension. A check that only understood one of them
- * would either pass files that cannot be run or reject files that can.
- *
- * The platform is a parameter so that the rule can be **tested** for
- * both: a test that ran only on the platform it was written on would
- * never notice that the other platform answers differently.
- */
-export function isExecutableFile(
-  path: string,
-  platform: NodeJS.Platform = process.platform,
-): boolean {
-  if (platform === "win32") {
-    const extension = extname(path).toLowerCase();
-    if (!WINDOWS_EXECUTABLE_EXTENSIONS.includes(extension)) return false;
-    try {
-      accessSync(path, constants.F_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-  try {
-    accessSync(path, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
 }

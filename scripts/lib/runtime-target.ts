@@ -35,7 +35,7 @@
  * (`scripts/run.ts`, `scripts/dev.ts`) do the starting.
  */
 import { accessSync, constants, existsSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, extname, join } from "node:path";
 
 /** The runtimes this repository knows how to start. */
 export type RuntimeId = "node" | "bun";
@@ -181,9 +181,36 @@ export function runtimeBinaryCandidates(
   return [`${name}.exe`, `${name}.cmd`, name];
 }
 
-/** Whether a path names a file this process may execute. */
+/**
+ * The extensions Windows treats as runnable.
+ *
+ * Windows has no executable bit: what makes a file a program is what it
+ * is **named**. These are the names the operating system will run.
+ */
+const WINDOWS_EXECUTABLE_EXTENSIONS: readonly string[] = Object.freeze([
+  ".exe",
+  ".cmd",
+  ".bat",
+  ".com",
+  ".ps1",
+]);
+
+/**
+ * Whether a path names a file this process may execute.
+ *
+ * The answer is the platform's, because the platforms disagree about
+ * what "may be run" means: on POSIX it is the executable bit, and on
+ * Windows it is the extension. A check that only understood one of them
+ * would either accept files that cannot be run or reject files that can
+ * — and the same repository must not answer this question two ways.
+ *
+ * The platform is a parameter so that the rule can be **tested** for
+ * both: a test that ran only on the platform it was written on would
+ * never notice that the other platform answers differently.
+ */
 export function isExecutableFile(
   path: string,
+  platform: NodeJS.Platform = process.platform,
   exists: (path: string) => boolean = existsSync,
   accessible: (path: string) => boolean = (candidate) => {
     try {
@@ -194,6 +221,11 @@ export function isExecutableFile(
     }
   },
 ): boolean {
+  if (platform === "win32") {
+    const extension = extname(path).toLowerCase();
+    if (!WINDOWS_EXECUTABLE_EXTENSIONS.includes(extension)) return false;
+    return exists(path);
+  }
   if (!exists(path)) return false;
   return accessible(path);
 }
@@ -242,7 +274,7 @@ export function resolveRuntime({
   searchPath = environment["PATH"] ?? "",
   currentRuntime = currentRuntimeId(),
   platform = process.platform,
-  isExecutable = isExecutableFile,
+  isExecutable = (candidate: string) => isExecutableFile(candidate, platform),
 }: RuntimeResolutionInput = {}): RuntimeResolution {
   if (request === "auto") {
     return {
