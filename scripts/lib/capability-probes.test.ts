@@ -11,7 +11,13 @@
  * answered.
  */
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -19,6 +25,7 @@ import test from "node:test";
 import { nodeBinary } from "./node-binary.ts";
 import {
   binaryMatchesRuntime,
+  canonicalTempRoot,
   describeOutcome,
   isExecutableFile,
   mentionsBadOption,
@@ -38,6 +45,29 @@ import {
 // Bun, `process.execPath` is Bun — asking Bun to behave like Node would
 // turn a test into a question nobody meant to ask.
 const node = nodeBinary();
+
+test("the probes live in the canonical spelling of the temporary directory", () => {
+  // **Why this matters.** On the Windows runner the environment's `TEMP`
+  // is the short spelling (`C:\\Users\\RUNNER~1\\...`) while a path the
+  // operating system resolves comes back long (`C:\\Users\\runneradmin\\...`).
+  // Bun's watcher decides whether a file is inside its working directory
+  // by comparing the two **as strings**, so a file in the short spelling
+  // is "not in the project directory" to a watcher that resolves paths to
+  // the long one — and the probe then reports that Bun does not restart,
+  // which is not what Bun does.
+  //
+  // The fix is not to relax the expectation. It is to give the probe one
+  // spelling, the canonical one, so that the comparison Bun makes is
+  // between two paths that really do name the same directory.
+  const root = canonicalTempRoot();
+  assert.ok(root.length > 0);
+  // The canonical root and the temporary directory name the same place.
+  assert.equal(realpathSync(root), realpathSync(tmpdir()));
+  // A probe directory is inside it, and is canonical itself.
+  const directory = probeDirectory();
+  assert.ok(directory.startsWith(root));
+  assert.equal(realpathSync(directory), directory);
+});
 
 test("a probe's answer is the program's own output", async () => {
   const directory = probeDirectory();

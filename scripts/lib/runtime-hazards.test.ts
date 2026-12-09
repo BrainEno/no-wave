@@ -16,7 +16,7 @@ test("Linux refuses nothing, because the defect is Windows-only", () => {
 test("Windows refuses Bun for the SQLite close defect, and not Node.js", () => {
   const bun = runtimeHazards({ runtime: "bun", platform: "win32" });
   assert.equal(bun.length, 1);
-  assert.equal(bun[0]!.id, "bun-windows-close-ebusy");
+  assert.equal(bun[0]!.id, "bun-windows-unvalidated");
   assert.match(bun[0]!.symptom, /EBUSY/);
   assert.match(bun[0]!.remedy, /Node\.js/);
   assert.match(bun[0]!.remedy, /PostgreSQL/);

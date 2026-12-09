@@ -105,18 +105,24 @@ test("the SQLite driver answers under both runtimes, and the one difference is n
     capabilityAnswer("bun", "sqlite-driver").detail,
     /`statement\.close\(\)` does not exist/,
   );
-  // The one combination that is refused outright rather than adapted to.
+  // The close of a database with a live statement used to be a
+  // difference: the driver left the file locked on Windows. The defect
+  // is fixed (Bun 1.4.5, measured on the Windows runner), so the two
+  // runtimes answer the **same** way and the entry is no longer a
+  // difference. The assertion is here so that a regression — the file
+  // staying locked again — cannot pass unnoticed.
   assert.equal(
     capabilityAnswer("bun", "sqlite-close-under-windows").support,
-    "unsupported",
+    "supported",
   );
   assert.equal(
     capabilityAnswer("node", "sqlite-close-under-windows").support,
     "supported",
   );
-  assert.match(
+  assert.equal(
     capabilityAnswer("bun", "sqlite-close-under-windows").detail,
-    /EBUSY/,
+    capabilityAnswer("node", "sqlite-close-under-windows").detail,
+    "the two runtimes no longer differ here",
   );
 });
 
@@ -132,7 +138,6 @@ test("the differences are the ones the repository has measured", () => {
     "use-system-ca",
     "string-raw-non-ascii",
     "test-runner",
-    "sqlite-close-under-windows",
   ] as CapabilityId[]) {
     assert.ok(
       differences.includes(expected),

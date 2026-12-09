@@ -52,7 +52,7 @@ test("Bun on Windows is refused with the two ways out", () => {
   assert.match(capabilities.refusal, /Node\.js/);
   assert.match(capabilities.refusal, /PostgreSQL/);
   // The hazard is reported as a hazard, not only as a refusal.
-  const hazard = capabilities.hazards.find(item => item.id === "bun-windows-close-ebusy");
+  const hazard = capabilities.hazards.find(item => item.id === "bun-windows-unvalidated");
   assert.ok(hazard);
   assert.equal(hazard.applies, true);
 });
@@ -76,7 +76,7 @@ test("the hazard table is empty of surprises: exactly one combination is refused
       }
     }
   }
-  assert.deepEqual(refused, ["bun/win32:bun-windows-close-ebusy"]);
+  assert.deepEqual(refused, ["bun/win32:bun-windows-unvalidated"]);
 });
 
 test("the startup event names the driver, the platform and what is missing", () => {

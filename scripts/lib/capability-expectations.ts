@@ -324,16 +324,26 @@ export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
     {
       capability: "sqlite-close-under-windows",
       title: "Releasing a SQLite database's file on Windows",
-      // The known defect: Bun closes a database but leaves its file
-      // locked while a statement is still alive. Node releases it.
-      sameAcrossRuntimes: false,
+      // The two runtimes answer the **same** way here.
+      //
+      // This entry used to say they differed: the reported defect
+      // (oven-sh/bun#40001) was that Bun's `close()` left the database's
+      // file locked while a statement was still alive, so removing the
+      // directory failed with `EBUSY`. The Windows job measured it, and
+      // the defect no longer reproduces: Bun 1.4.5 releases the file, and
+      // so does Node.js.
+      //
+      // Saying "the same" is what makes the gate watch for the defect
+      // coming **back** — the same way the `watch-preserve-output` entry
+      // watches a difference that has already been fixed.
+      sameAcrossRuntimes: true,
       node: [
         { name: "exitCode", value: 0 },
         // The close itself does not fail. Node.js closes through
         // `sqlite3_close_v2`, which never reports a busy connection — so
         // "the close threw" says nothing about the defect either way.
         { name: "closeError", value: null },
-        // What the defect is about: the **file**. On Windows an open
+        // What the defect was about: the **file**. On Windows an open
         // file cannot be removed, so the directory cannot be removed
         // either — and that is the symptom the defect was reported
         // with. The outcome is `released`, `busy` (the reported defect),
@@ -344,17 +354,15 @@ export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
       bun: [
         { name: "exitCode", value: 0 },
         { name: "closeError", value: null },
-        // The defect, measured rather than remembered. If Bun ever
-        // releases the file — or fails for some other reason — this
-        // value changes and the gate says so, because the repository's
-        // answer to the defect (refusing to start under Bun on Windows)
-        // would then be answering a problem that no longer exists.
-        { name: "releasedKind", value: "busy" },
+        // Measured on the Windows runner under Bun 1.4.5: the file is
+        // released. If a future Bun leaves it locked again, this value
+        // changes and the gate says so.
+        { name: "releasedKind", value: "released" },
       ],
       remedy:
-        "The API measures the driver at startup and **refuses to start** under Bun on Windows, naming the two ways out: run under Node.js, or use PostgreSQL (`DATABASE_PROVIDER=postgres`). Every close goes through one helper that translates the failure into a sentence instead of a bare `EBUSY`.",
+        "The repository's own answer to the defect was to refuse the combination: the API measures its driver at startup and **refuses to start** under Bun on Windows, naming the two ways out — run under Node.js, or use PostgreSQL (`DATABASE_PROVIDER=postgres`). That refusal was written against the defect, and the defect no longer reproduces; it is kept as a **policy** until this repository's data layer has been run under Bun on Windows. Every close goes through one helper that translates a failure into a sentence instead of a bare `EBUSY`.",
       evidence:
-        "Reported defect (oven-sh/bun#40001): `DatabaseSync.close()` leaves the file locked on Windows when a statement was prepared, so removing the directory fails with `EBUSY`. Measured by `pnpm runtime:capabilities`; the probe only measures this on Windows — on POSIX an open file can be removed, so the question has no answer there — and on any other platform the gate reports the capability as **skipped** rather than as passed.",
+        "Reported defect (oven-sh/bun#40001), against Bun 1.4.0. Measured by `pnpm runtime:capabilities` on the Windows runner under Bun 1.4.5: the file is released, and the driver holds no handle on it after the close. The probe only measures this on Windows — on POSIX an open file can be removed, so the question has no answer there — and on any other platform the gate reports the capability as **skipped** rather than as passed.",
     },
   ]);
 

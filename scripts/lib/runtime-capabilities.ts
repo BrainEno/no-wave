@@ -204,17 +204,17 @@ export const RUNTIME_CAPABILITIES: readonly RuntimeCapability[] = Object.freeze(
       node: {
         support: "supported",
         detail:
-          "`close()` releases the database and its file; a second close reports `ERR_INVALID_STATE`.",
+          "`close()` releases the database and its file, even while a statement is still prepared; a second close reports `ERR_INVALID_STATE`.",
       },
       bun: {
-        support: "unsupported",
+        support: "supported",
         detail:
-          "On Windows, `close()` leaves the database's file locked while a statement is still prepared, so removing the database's directory fails with EBUSY (bun#40001).",
+          "`close()` releases the database and its file, even while a statement is still prepared; a second close reports `ERR_INVALID_STATE`.",
       },
       remedy:
-        "The API measures the driver at startup and **refuses to start** under Bun on Windows, naming the two ways out: run under Node.js, or use PostgreSQL (`DATABASE_PROVIDER=postgres`). Every close goes through one helper that translates the failure into a sentence instead of a bare `EBUSY`.",
+        "The repository refuses Bun on Windows for the API anyway, as a **policy** rather than a workaround: the defect that made it unsafe (bun#40001) is fixed and measured, and the refusal stays until this repository's own data layer has been run under Bun on Windows. The API measures its driver at startup, so a driver that regresses is caught with evidence rather than with a remembered platform rule. Every close goes through one helper that translates a failure into a sentence instead of a bare `EBUSY`.",
       evidence:
-        "Reported defect (oven-sh/bun#40001); not reproducible on Linux, where an open file can still be removed, so the question has no answer there. Measured by `pnpm runtime:capabilities`. ADR 0061; audit §BUN-06.",
+        "Reported defect (oven-sh/bun#40001), against Bun 1.4.0; measured on the Windows runner under Bun 1.4.5, which releases the file. Not measurable on Linux, where an open file can still be removed, so the question has no answer there. Measured by `pnpm runtime:capabilities`. ADR 0061; ADR 0065; audit §BUN-06.",
     },
     {
       id: "string-raw-non-ascii",

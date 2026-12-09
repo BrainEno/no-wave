@@ -42,6 +42,7 @@ import {
   accessSync,
   constants,
   mkdtempSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -397,13 +398,53 @@ export const spawnProbeSession: ProbeSessionRunner = async ({
 const probeDirectories = new Set<string>();
 
 /**
+ * The temporary directory, spelled the way the platform spells it.
+ *
+ * **A Windows path has two spellings.** The long one
+ * (`C:\Users\runneradmin\AppData\Local\Temp`) and the short 8.3 one
+ * (`C:\Users\RUNNER~1\AppData\Local\Temp`). The runner's `TEMP` is the
+ * short one, and a runtime that resolves a path to its canonical form
+ * — Bun does, when it decides which files it may watch — then compares
+ * the two spellings **as strings** and concludes that a file inside its
+ * own working directory is outside it. The watcher then never sees the
+ * change, and the probe answers "the runtime did not restart" for a
+ * runtime that restarts perfectly well.
+ *
+ * The probe's files therefore live in the **canonical** spelling of the
+ * temporary directory: one spelling, everywhere.
+ */
+export function canonicalTempRoot(): string {
+  const root = tmpdir();
+  try {
+    // `realpathSync.native` is the one that asks the operating system for
+    // the canonical form. On Windows that is the long spelling
+    // (`C:\Users\runneradmin\...`), where the environment's `TEMP` may
+    // be the short one (`C:\Users\RUNNER~1\...`). Not every runtime
+    // implements the `native` variant, so the portable one is the
+    // fallback — both answer the same question.
+    const native = (
+      realpathSync as unknown as {
+        native?: (path: string) => string;
+      }
+    ).native;
+    return native ? native(root) : realpathSync(root);
+  } catch {
+    // A temporary directory that cannot be resolved is still a
+    // temporary directory; the probes do not depend on the spelling.
+    return root;
+  }
+}
+
+/**
  * A fresh directory for a probe's files.
  *
  * The directory is remembered so that `removeProbeDirectories` can clean
  * it up.
  */
 export function probeDirectory(): string {
-  const directory = mkdtempSync(join(tmpdir(), "no-wave-capability-"));
+  const directory = mkdtempSync(
+    join(canonicalTempRoot(), "no-wave-capability-"),
+  );
   probeDirectories.add(directory);
   return directory;
 }

@@ -657,7 +657,7 @@ api.github.com/rate_limit：
 | **BUN-03** | `--env-file-if-exists=` 静默失效 | §F.2.4 | 阻塞（静默） | **已关**（ADR 0060） |
 | **BUN-04** | `NODE_OPTIONS=--use-system-ca` 静默失效 | §F.2.5 | 阻塞（静默） | **已关**（ADR 0060） |
 | **BUN-05** | `--test` 不兼容 `node:test`；`bun test` 46 失败 | §F.2.3 | 阻塞 | **已关**（ADR 0060/0062） |
-| **BUN-06** | Windows `node:sqlite` close 句柄（EBUSY） | oven-sh/bun#40001；本仓库 121 处 `.prepare` | 未验证的高风险 | **已降级**（ADR 0061：Bun+Windows 拒绝启动） |
+| **BUN-06** | Windows `node:sqlite` close 句柄（EBUSY） | oven-sh/bun#40001；本仓库 121 处 `.prepare` | **已在 Windows CI 实测：缺陷不再复现（Bun 1.4.5 释放文件）** | **已降级**（ADR 0061：Bun+Windows 拒绝启动——现为策略而非绕开缺陷） |
 | **BUN-07** | CJS/TS 导出形状差异 | §F.2.6 | 低 | 已记录 |
 | **BUN-08** | `patchedDependencies`（3 个 patch，含 `vite`）语义缺失 | `pnpm-workspace.yaml:20-23` | 中 | **已关**（ADR 0061：`pnpm patches:check`） |
 | **BUN-09** | API 的协议错误由运行时给出，两边不同 | §F.2.6、§J.4e | 中 | **已关**（ADR 0063） |
@@ -801,22 +801,34 @@ T5 交付了「运行时可切换」。T6 回答的是**切换之后是否安全
 | 大整数默认读取 | 抛 `ERR_OUT_OF_RANGE` | 抛 `ERR_OUT_OF_RANGE` | 相同（`setReadBigInts(true)` 后均为 bigint） |
 | Windows 上带活语句 `close()` | 正常 | **EBUSY** | 无法在 Linux 复现 |
 
-> **更正（Windows CI 实测之后）**：上面这一行的**症状**写错了。Windows 作业里的
+> **更正一（症状写错了）**：上面这一行的**症状**写错了。Windows 作业里的
 > 闸门量到的事实是：两个运行时的 `close()` **都没有抛异常**（Node.js 走
 > `sqlite3_close_v2`，这个 API 永远不会报 `SQLITE_BUSY`；Bun 的 `close()` 也不抛），
 > 真正的缺陷是**文件在 `close()` 之后仍然被锁住**，于是删除数据库目录报 `EBUSY`
 > ——这正是已报告缺陷（oven-sh/bun#40001）描述的样子。探针因此改成问「**文件能不能
 > 被删掉**」，而不是问「关闭抛不抛异常」；问错对象的探针会把缺陷的**存在**误报成
 > **不存在**。POSIX 上开着的文件也能删，所以这个问题**只在 Windows 上有答案**。
+>
+> **更正二（缺陷不再复现）**：Windows 作业把探针改成问对对象之后，量到的答案是
+> **两个运行时都 `released`**：Bun 1.4.5 在 `close()` 之后**释放了**文件，句柄不再
+> 占用，数据库目录可以删除。已报告的缺陷（oven-sh/bun#40001，针对 Bun 1.4.0）因此
+> **不再复现**——能力表里这条从「Bun 不支持」改成「两个运行时一致」，期望也从
+> `busy` 改成 `released`，闸门从「允许两者不同」改成「要求两者相同」：**缺陷一旦
+> 回来，闸门会失败**。
+>
+> **Bun + Windows 的拒绝启动因此从「绕开坏驱动」变成「策略」**：这个仓库的数据层
+> 从未在 Bun + Windows 上跑过，所以仍然拒绝，但理由已经换了；ADR 0061 的相关段落
+> 加了更正说明。
 
 因此：
 
 - 能力表新增两条**逐条事实**（`sqlite-driver` 改为 `different`，并写明
-  `statement.close()` 的缺失；新增 `sqlite-close-under-windows` 为 `unsupported`）；
+  `statement.close()` 的缺失；新增 `sqlite-close-under-windows`——**实测之后**两个
+  运行时都是 `supported`，因为缺陷不再复现）；
 - API 启动时**测量**驱动表面并发出 `api.sqlite_runtime` 事件；
-- **Bun + Windows 在启动时被拒绝**，错误信息给出两条出路（改用 Node.js，或改用
-  PostgreSQL）。把一个无法在 Linux 复现的风险变成「会失败且能解释的失败」，是这里
-  能做到的最好结果；
+- **Bun + Windows 在启动时被拒绝**（**策略**，不再是绕开缺陷），错误信息给出两条出路
+  （改用 Node.js，或改用 PostgreSQL）。把一个无法在 Linux 复现的风险变成「会失败
+  且能解释的失败」，是这里能做到的最好结果；
 - 所有 SQLite 关闭路径走同一个助手（`closeSqliteDatabase`），失败时把 `EBUSY`
   翻译成「哪个运行时、哪个平台、怎么办」，并且**重复关闭不再是错误**。
 
@@ -1393,6 +1405,24 @@ Node.js 走 `sqlite3_close_v2`，永远不会报 `SQLITE_BUSY`，两个运行时
 并且报告里带上了 watcher 自己的输出——诊断信息以前**被记录了但没有出现在报告里**，
 这一轮把它补上了。
 
+> **更正三（探针问错了对象，第二次）**：watch 的失败**不是** Bun 的行为，而是**探针
+> 把路径摆错了位置**。Windows 报告里 Bun 的 watcher 自己说了话：
+> `File C:\Users\runneradmin\AppData\Local\Temp\...\entry.mjs is not in the
+> project directory and will not be watched`。Bun 的 Windows watcher **只监听进程
+> 工作目录之内的路径**，而它判断「在不在里面」的方式是**按字符串比较前缀**。Windows
+> 上一条路径有**两种拼法**：`TEMP` 环境变量给的是短名
+> （`C:\Users\RUNNER~1\...`），而操作系统解析出来的路径是长名
+> （`C:\Users\runneradmin\...`）。探针把文件放在短拼法里，Bun 把它们解析成
+> 长拼法，于是**同一个目录**被当成了两个，文件被判为「不在项目目录里」。
+>
+> 修法不是放宽期望，而是**让探针只用一种拼法**：临时目录先 `realpath` 成规范形式，
+> 探针的文件、进程的工作目录、以及 Bun 解析出来的路径于是三者一致。Node 不受影响
+> ——它不拿工作目录做前缀比较。
+
+同样地，**SQLite 那条**也在 Windows 上量到了**缺陷不再复现**的事实（Bun 1.4.5
+释放文件），期望因此从 `busy` 改成 `released`，并且从「允许两者不同」改成
+「要求两者相同」。
+
 #### 6. doctor 说出**哪些差异是量过的**
 
 `pnpm runtime:doctor` 现在在每条差异后面标 `measured by \`pnpm runtime:capabilities\``、
@@ -1403,9 +1433,9 @@ Node.js 走 `sqlite3_close_v2`，永远不会报 `SQLITE_BUSY`，两个运行时
 
 | 口径 | 本轮前 | 初版（2026-12-08） | 质量返工后（2026-12-04，PR #459） |
 | --- | --- | --- | --- |
-| 原始新增行 | 7895 | 9757 | **10990** |
-| 可执行生产代码 | 2021 | 2537 | **2853** |
-| 保守口径 | 1822 | 2305 | **2602** |
+| 原始新增行 | 7895 | 9757 | **11048** |
+| 可执行生产代码 | 2021 | 2537 | **2856** |
+| 保守口径 | 1822 | 2305 | **2605** |
 
 门槛是 2000 行。初版新增约 600 行可执行生产代码；质量返工再增约 260 行——
 这些行买到的不是功能，而是**闸门自己的可靠性**：四种状态、六类比较分支、
