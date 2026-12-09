@@ -423,6 +423,14 @@ jobs:
   # right runner is chosen for the right runtime.
   windows-capabilities:
     runs-on: windows-latest
+    permissions:
+      contents: read
+      # The capability report is posted as a comment on the pull request.
+      # A comment is readable through the ordinary API, which matters:
+      # the artifact storage has been returning EOF for every attempt to
+      # read a log or an artifact, and a failure that cannot be read is a
+      # failure nobody can act on.
+      pull-requests: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -444,32 +452,47 @@ jobs:
       # defect), `failed` or `unknown`. The exit code is 0 whether the
       # close worked or failed, so the probe looks at the **result**.
       #
-      # The report is written to a file **as well as** to the log, and
-      # the file is uploaded whatever happens: a job that fails without
-      # saying which capability failed and what it measured is a job
-      # nobody can act on.
+      # The step does not stop the job when the gate fails. The report
+      # is what says **which** capability failed and what it measured,
+      # and the report is published by the steps that follow — so those
+      # steps have to run.
       - name: Measure every runtime capability under Node and Bun on Windows
+        id: measure
+        continue-on-error: true
         shell: pwsh
         run: |
           pnpm runtime:capabilities --json > capability-report.json
           $code = $LASTEXITCODE
-          Get-Content capability-report.json
-          exit $code
-      # The report goes into the job summary as well as into an artifact.
-      # The summary is readable from the API even when the artifact
-      # storage is not, and a failure that cannot be read is a failure
-      # nobody can act on.
-      - name: Publish the capability report to the job summary
+          "exit=$code" >> $env:GITHUB_OUTPUT
+          Get-Content capability-report.json -ErrorAction SilentlyContinue
+      # The report as a comment on the pull request. This is the channel
+      # that can always be read.
+      - name: Comment the capability report on the pull request
         if: always()
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EXIT_CODE: ${{ steps.measure.outputs.exit }}
         run: |
+          $report = ""
           if (Test-Path capability-report.json) {
             $report = Get-Content capability-report.json -Raw
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## Capability report (Windows)"
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "```json"
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $report
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "```"
           }
+          $lines = @(
+            "## Capability report (Windows)",
+            "",
+            "gate exit code: $env:EXIT_CODE",
+            "",
+            "```json",
+            $report,
+            "```"
+          )
+          $body = $lines -join [Environment]::NewLine
+          $payload = @{ body = $body } | ConvertTo-Json
+          $payload | Out-File -FilePath payload.json -Encoding utf8
+          gh api --method POST "repos/$env:GITHUB_REPOSITORY/issues/$env:PR_NUMBER/comments" --input payload.json
+      # The same report as an artifact, for the record.
       - name: Upload the capability report
         if: always()
         uses: actions/upload-artifact@v4
@@ -477,24 +500,6 @@ jobs:
           name: capability-report-windows
           path: capability-report.json
           if-no-files-found: warn
-      # The same report as a comment on the pull request. A comment is
-      # readable without any special tooling, which matters when the
-      # point of the report is to say what a reader has to fix.
-      - name: Comment the capability report on the pull request
-        if: always()
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          if (Test-Path capability-report.json) {
-            $report = Get-Content capability-report.json -Raw
-            $lines = @("## Capability report (Windows)", "", "```json", $report, "```")
-            $body = $lines -join [Environment]::NewLine
-            $payload = @{ body = $body } | ConvertTo-Json
-            $payload | Out-File -FilePath payload.json -Encoding utf8
-            gh api --method POST "repos/$env:GITHUB_REPOSITORY/issues/$env:PR_NUMBER/comments" --input payload.json
-          }
       # The runtime's identity: a path that names Bun must be recognised
       # as Bun on Windows as well, with the `.exe` suffix, the drive
       # letter and the backslashes.
@@ -504,6 +509,18 @@ jobs:
       # branches, and the negative injections.
       - name: Run the capability gate's tests on Windows
         run: pnpm exec node --test --experimental-strip-types scripts/lib/capability-gate.test.ts scripts/lib/capability-measurements.test.ts scripts/lib/capability-injection.test.ts scripts/runtime-capabilities.test.ts
+      # The job fails at the end if the gate did, whatever the report
+      # said.
+      - name: Fail when the gate did
+        if: always()
+        shell: pwsh
+        env:
+          EXIT_CODE: ${{ steps.measure.outputs.exit }}
+        run: |
+          if ($env:EXIT_CODE -ne "0") {
+            Write-Error "the capability gate failed on Windows (exit $env:EXIT_CODE)"
+            exit 1
+          }
 
   # Phase 6, item 1: the whole stack has to come up on plain Node.js with only
   # the variables documented in `.env.example`. `pnpm stack:check` builds the
