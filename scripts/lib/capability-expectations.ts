@@ -323,31 +323,38 @@ export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
     },
     {
       capability: "sqlite-close-under-windows",
-      title: "Closing a SQLite database on Windows",
-      // The known defect: Bun cannot close a database while a statement is
-      // still alive. Node can.
+      title: "Releasing a SQLite database's file on Windows",
+      // The known defect: Bun closes a database but leaves its file
+      // locked while a statement is still alive. Node releases it.
       sameAcrossRuntimes: false,
       node: [
         { name: "exitCode", value: 0 },
-        // The close has to **work**. The exit code is 0 whether the close
-        // worked or failed, so it says nothing about the close on its own:
-        // the outcome is `closed`, `busy` (the reported defect), `failed`
-        // (something nobody has looked at) or `unknown` (not measured).
-        { name: "closedKind", value: "closed" },
+        // The close itself does not fail. Node.js closes through
+        // `sqlite3_close_v2`, which never reports a busy connection — so
+        // "the close threw" says nothing about the defect either way.
+        { name: "closeError", value: null },
+        // What the defect is about: the **file**. On Windows an open
+        // file cannot be removed, so the directory cannot be removed
+        // either — and that is the symptom the defect was reported
+        // with. The outcome is `released`, `busy` (the reported defect),
+        // `failed` (something nobody has looked at) or `unknown` (not
+        // measured).
+        { name: "releasedKind", value: "released" },
       ],
       bun: [
         { name: "exitCode", value: 0 },
-        // The defect, measured rather than remembered. If Bun ever closes
-        // the database — or fails for some other reason — this value
-        // changes and the gate says so, because the repository's answer to
-        // the defect (refusing to start under Bun on Windows) would then
-        // be answering a problem that no longer exists.
-        { name: "closedKind", value: "busy" },
+        { name: "closeError", value: null },
+        // The defect, measured rather than remembered. If Bun ever
+        // releases the file — or fails for some other reason — this
+        // value changes and the gate says so, because the repository's
+        // answer to the defect (refusing to start under Bun on Windows)
+        // would then be answering a problem that no longer exists.
+        { name: "releasedKind", value: "busy" },
       ],
       remedy:
         "The API measures the driver at startup and **refuses to start** under Bun on Windows, naming the two ways out: run under Node.js, or use PostgreSQL (`DATABASE_PROVIDER=postgres`). Every close goes through one helper that translates the failure into a sentence instead of a bare `EBUSY`.",
       evidence:
-        "Reported defect (oven-sh/bun#40001). Measured by `pnpm runtime:capabilities`; the probe only measures this on Windows, and on any other platform the gate reports the capability as **skipped** rather than as passed.",
+        "Reported defect (oven-sh/bun#40001): `DatabaseSync.close()` leaves the file locked on Windows when a statement was prepared, so removing the directory fails with `EBUSY`. Measured by `pnpm runtime:capabilities`; the probe only measures this on Windows — on POSIX an open file can be removed, so the question has no answer there — and on any other platform the gate reports the capability as **skipped** rather than as passed.",
     },
   ]);
 

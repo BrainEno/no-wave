@@ -218,6 +218,9 @@ export type Report = {
     readonly reason: string | null;
     readonly node: Readonly<Record<string, ProbeValue>> | null;
     readonly bun: Readonly<Record<string, ProbeValue>> | null;
+    /** Facts recorded but not compared, per runtime. */
+    readonly nodeDiagnostics: Readonly<Record<string, ProbeValue>> | null;
+    readonly bunDiagnostics: Readonly<Record<string, ProbeValue>> | null;
     readonly differences: readonly {
       readonly capability: string;
       readonly kind: string;
@@ -266,6 +269,21 @@ export function formatReport(report: Report): string {
     if (outcome.reason) lines.push(`      ${outcome.reason}`);
     for (const difference of outcome.differences) {
       lines.push(`      (${difference.kind}) ${difference.message}`);
+    }
+    // The facts that were recorded but not compared. They are what a
+    // reader needs to decide what to do about the difference above, so
+    // a report that leaves them out asks the reader to guess.
+    for (const [runtime, diagnostics] of [
+      ["node", outcome.nodeDiagnostics],
+      ["bun", outcome.bunDiagnostics],
+    ] as const) {
+      if (!diagnostics) continue;
+      const entries = Object.entries(diagnostics);
+      if (entries.length === 0) continue;
+      lines.push(`      ${runtime}:`);
+      for (const [name, value] of entries) {
+        lines.push(`        ${name}: ${String(value)}`);
+      }
     }
   }
   if (report.satisfied && skip === 0) {
@@ -359,6 +377,11 @@ export function formatReportJson(report: Report): string {
         reason: outcome.reason,
         node: outcome.node,
         bun: outcome.bun,
+        // The facts that were recorded but not compared. They are part
+        // of what was measured, and a report that leaves them out
+        // cannot answer the question the measurement raised.
+        nodeDiagnostics: outcome.nodeDiagnostics,
+        bunDiagnostics: outcome.bunDiagnostics,
         differences: outcome.differences,
       })),
     },
@@ -395,6 +418,11 @@ export function buildReport(input: {
         reason: outcome.reason,
         node: node?.values ?? null,
         bun: bun?.values ?? null,
+        // The diagnostics travel with the values. They are facts about
+        // the run, not claims to be checked, and the report is where a
+        // reader finds out what the run actually did.
+        nodeDiagnostics: node?.diagnostics ?? null,
+        bunDiagnostics: bun?.diagnostics ?? null,
         differences: outcome.differences.map((difference) => ({
           capability: difference.capability,
           kind: difference.kind,

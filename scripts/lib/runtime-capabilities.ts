@@ -194,27 +194,27 @@ export const RUNTIME_CAPABILITIES: readonly RuntimeCapability[] = Object.freeze(
           "`node:sqlite` answers the same way for prepares, bindings, error codes, rollbacks and big integers — but `statement.close()` does not exist, so a statement can only be released by closing the database.",
       },
       remedy:
-        "The persistence adapter never calls `statement.close()`; it lets the database finalize its statements. The API measures the driver's surface at startup (`api.sqlite_runtime`) and refuses the one broken combination it knows about: Bun on Windows, where `close()` fails with EBUSY while a statement is alive.",
+        "The persistence adapter never calls `statement.close()`; it lets the database finalize its statements. The API measures the driver's surface at startup (`api.sqlite_runtime`) and refuses the one broken combination it knows about: Bun on Windows, where the database's file stays locked while a statement is alive.",
       evidence:
         "Measured under Node.js 24.23.0 and Bun 1.4.5 on the same machine: the instance surface, the statement surface, `ERR_SQLITE_ERROR`, the double-close `ERR_INVALID_STATE`, rollback semantics and the bigint `ERR_OUT_OF_RANGE` are identical; `StatementSync.close()` exists only under Node.js. ADR 0061; audit §BUN-06.",
     },
     {
       id: "sqlite-close-under-windows",
-      title: "Closing a SQLite database on Windows",
+      title: "Releasing a SQLite database's file on Windows",
       node: {
         support: "supported",
         detail:
-          "`close()` releases the database and finalizes its statements; a second close reports `ERR_INVALID_STATE`.",
+          "`close()` releases the database and its file; a second close reports `ERR_INVALID_STATE`.",
       },
       bun: {
         support: "unsupported",
         detail:
-          "On Windows, `close()` refuses to release a database whose statements are still prepared and fails with EBUSY (bun#40001).",
+          "On Windows, `close()` leaves the database's file locked while a statement is still prepared, so removing the database's directory fails with EBUSY (bun#40001).",
       },
       remedy:
         "The API measures the driver at startup and **refuses to start** under Bun on Windows, naming the two ways out: run under Node.js, or use PostgreSQL (`DATABASE_PROVIDER=postgres`). Every close goes through one helper that translates the failure into a sentence instead of a bare `EBUSY`.",
       evidence:
-        "Reported defect (oven-sh/bun#40001); not reproducible on Linux, where both runtimes close the same database without complaint. ADR 0061; audit §BUN-06.",
+        "Reported defect (oven-sh/bun#40001); not reproducible on Linux, where an open file can still be removed, so the question has no answer there. Measured by `pnpm runtime:capabilities`. ADR 0061; audit §BUN-06.",
     },
     {
       id: "string-raw-non-ascii",

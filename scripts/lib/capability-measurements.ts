@@ -116,32 +116,34 @@ function readBoolean(
 }
 
 /**
- * How a database close ended.
+ * How the release of a database's file ended.
  *
  * The four outcomes are kept apart because they mean four different
  * things:
  *
- * - `closed` — the database closed.
- * - `busy` — the close failed with `EBUSY`, which is the reported Bun
- *   defect on Windows and means a statement was still alive.
- * - `failed` — the close failed for some **other** reason. This is not a
- *   known defect; it is something nobody has looked at yet.
- * - `unknown` — the program did not say. The close was not measured.
+ * - `released` — the file was released: the directory could be removed
+ *   after the database was closed.
+ * - `busy` — the file was still locked: the removal failed with
+ *   `EBUSY`, which is the reported Bun defect on Windows and means a
+ *   statement was still alive.
+ * - `failed` — the removal failed for some **other** reason. This is not
+ *   a known defect; it is something nobody has looked at yet.
+ * - `unknown` — the program did not say. Nothing was measured.
  */
-export type DatabaseCloseKind = "closed" | "busy" | "failed" | "unknown";
+export type DatabaseReleaseKind = "released" | "busy" | "failed" | "unknown";
 
 /**
- * Classify what a database close reported.
+ * Classify what the removal of a database's directory reported.
  *
  * The classification is a pure function so that it can be tested without
  * a database, and so that the four outcomes are decided in **one** place
  * rather than in every probe that touches a close.
  */
-export function classifyDatabaseClose(
+export function classifyDatabaseRelease(
   raw: string | undefined,
-): DatabaseCloseKind {
+): DatabaseReleaseKind {
   if (raw === undefined) return "unknown";
-  if (raw === "closed") return "closed";
+  if (raw === "released") return "released";
   if (raw === "EBUSY") return "busy";
   return "failed";
 }
@@ -328,6 +330,8 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
             },
             diagnostics: {
               watcherOutput: session.stderr().trim().slice(0, 400),
+              watcherStdout: session.stdout().trim().slice(0, 400),
+              runCount: 0,
             },
           };
         }
@@ -365,6 +369,12 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
             firstProcessId: firstPid,
             secondProcessId: secondPid,
             runCount: lines.length,
+            // What the watcher said. A watcher that did not restart is
+            // a question the report has to answer, and the answer is in
+            // the watcher's own output — how many files it watches, and
+            // whether it said anything at all.
+            watcherOutput: session.stderr().trim().slice(0, 400),
+            watcherStdout: session.stdout().trim().slice(0, 400),
           },
         };
       } finally {
@@ -686,31 +696,55 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
   {
     capability: "sqlite-close-under-windows",
     question:
-      "Does closing a database with a prepared statement still alive fail?",
+      "Does closing a database with a prepared statement still alive release the file?",
     // The defect is reported for Windows only. On any other platform the
     // question has no answer to give, and a probe that guessed one would be
     // worse than a probe that says it could not be measured.
+    //
+    // On POSIX an open file can be removed, so the file is released
+    // whether the runtime kept the statement or not — the question only
+    // has an answer where an open file **locks** it.
     measurable: (platform) => platform === "win32",
     measure: async ({ binary, directory, run }) => {
       const program = valueProgram(
         directory,
-        "sqlite-close.mjs",
+        "sqlite-release.mjs",
         [
           "import { DatabaseSync } from 'node:sqlite';",
-          "const database = new DatabaseSync(':memory:');",
+          "import { mkdtempSync, rmSync } from 'node:fs';",
+          "import { join } from 'node:path';",
+          // A **file** database in a directory of its own. The defect is
+          // about the file staying locked, and an in-memory database has
+          // no file to lock.
+          "const directory = mkdtempSync(join(process.cwd(), 'database-'));",
+          "const database = new DatabaseSync(join(directory, 'data.db'));",
           "database.exec('CREATE TABLE t (value INTEGER)');",
           // The statement is **held** in a variable on purpose. A
           // statement that is prepared and immediately dropped may be
-          // collected before the close is attempted, and then the close
-          // succeeds — which would report the defect as absent on the
-          // very platform where it is present. The defect is about a
-          // statement that is **still alive**.
-          "const statement = database.prepare('INSERT INTO t VALUES (1)');",
-          "let closed = 'closed';",
-          "try { database.close(); } catch (failure) { closed = failure.code ?? 'failed'; }",
-          // The statement is used after the close so that it cannot be
-          // collected before it.
-          "console.log(JSON.stringify({ closed, heldAStatement: statement !== undefined }));",
+          // collected before the close is attempted, and then there is
+          // nothing left to keep the file locked — and the question
+          // would be answered by a runtime that had nothing to release.
+          "const statement = database.prepare('INSERT INTO t VALUES (?)');",
+          // Whether the close itself failed is recorded, but it is not
+          // the question: Node.js closes through `sqlite3_close_v2`,
+          // which never reports a busy connection, and the defect was
+          // never "the close throws". What the defect was is that the
+          // **file** stayed locked afterwards.
+          "let closeError = null;",
+          "try { database.close(); } catch (failure) { closeError = failure.code ?? 'failed'; }",
+          // The question: is the file released? On Windows an open file
+          // cannot be removed, so the directory cannot be removed either
+          // — and that is the symptom the defect was reported with.
+          "let released = 'unknown';",
+          "try {",
+          "  rmSync(directory, { recursive: true, force: true });",
+          "  released = 'released';",
+          "} catch (failure) {",
+          "  released = failure.code ?? 'failed';",
+          "}",
+          // The statement is used after the removal so that it cannot be
+          // collected before the close.
+          "console.log(JSON.stringify({ released, closeError, heldAStatement: statement !== undefined }));",
           "",
         ].join("\n"),
       );
@@ -721,21 +755,31 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
           cwd: directory,
           timeoutMs: 20_000,
         }),
-        "whether closing a database with a live statement fails",
+        "whether closing a database with a live statement releases the file",
       );
       const parsed = parseJsonObject(result.stdout);
       const raw =
-        typeof parsed?.["closed"] === "string" ? parsed["closed"] : undefined;
+        typeof parsed?.["released"] === "string"
+          ? parsed["released"]
+          : undefined;
+      const closeError =
+        parsed && "closeError" in parsed
+          ? ((parsed["closeError"] ?? null) as string | null)
+          : undefined;
       return {
         values: {
           exitCode: result.code,
-          // **What** the close did, not merely that the program ended. The
-          // exit code is 0 whether the close worked or failed, so on its
-          // own it says nothing about the close at all.
-          closedKind: classifyDatabaseClose(raw),
+          // **What** happened to the file, not merely that the program
+          // ended. The exit code is 0 whether the file was released or
+          // not, so on its own it says nothing about the release at all.
+          releasedKind: classifyDatabaseRelease(raw),
+          // Whether the close itself threw. Both runtimes are expected
+          // to close without an error: the defect is the file that stays
+          // locked, not an error the close reports.
+          closeError: closeError ?? null,
         },
         diagnostics: {
-          closedDetail: raw ?? null,
+          releaseDetail: raw ?? null,
         },
       };
     },

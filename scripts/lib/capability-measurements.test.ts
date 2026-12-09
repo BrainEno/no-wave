@@ -28,11 +28,11 @@ import test from "node:test";
 import {
   CAPABILITY_PROBES,
   capabilityProbe,
-  classifyDatabaseClose,
+  classifyDatabaseRelease,
   measurableCapabilities,
   measureCapability,
   probedCapabilities,
-  type DatabaseCloseKind,
+  type DatabaseReleaseKind,
 } from "./capability-measurements.ts";
 import {
   probeDirectory,
@@ -121,36 +121,36 @@ test("the capabilities a platform can measure are listed for it", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The SQLite close: the defect that the exit code hides.
+// The SQLite release: the defect that the exit code hides.
 // ---------------------------------------------------------------------------
 
-test("a close that worked is reported as a close", () => {
-  assert.equal(classifyDatabaseClose("closed"), "closed");
+test("a file that was released is reported as released", () => {
+  assert.equal(classifyDatabaseRelease("released"), "released");
 });
 
-test("a close that failed with EBUSY is reported as busy", () => {
+test("a file that was still locked is reported as busy", () => {
   // This is the reported Bun defect. It has to be distinguishable from
   // every other outcome, because the repository's remedy is written
   // against exactly this one.
-  assert.equal(classifyDatabaseClose("EBUSY"), "busy");
+  assert.equal(classifyDatabaseRelease("EBUSY"), "busy");
 });
 
-test("a close that failed for another reason is reported as failed", () => {
+test("a release that failed for another reason is reported as failed", () => {
   // Not a known defect: something nobody has looked at yet. It must not
-  // be folded into "busy" and must not be folded into "closed".
-  assert.equal(classifyDatabaseClose("EACCES"), "failed");
-  assert.equal(classifyDatabaseClose("SQLITE_BUSY"), "failed");
+  // be folded into "busy" and must not be folded into "released".
+  assert.equal(classifyDatabaseRelease("EACCES"), "failed");
+  assert.equal(classifyDatabaseRelease("SQLITE_BUSY"), "failed");
 });
 
-test("a close that was not measured is reported as unknown", () => {
-  // Not "closed". A parse failure that defaulted to a legal answer was
+test("a release that was not measured is reported as unknown", () => {
+  // Not "released". A parse failure that defaulted to a legal answer was
   // the second half of the Windows defect.
-  assert.equal(classifyDatabaseClose(undefined), "unknown");
+  assert.equal(classifyDatabaseRelease(undefined), "unknown");
 });
 
-test("the four close outcomes are four different things", () => {
-  const kinds: readonly DatabaseCloseKind[] = [
-    "closed",
+test("the four release outcomes are four different things", () => {
+  const kinds: readonly DatabaseReleaseKind[] = [
+    "released",
     "busy",
     "failed",
     "unknown",
@@ -158,10 +158,10 @@ test("the four close outcomes are four different things", () => {
   assert.equal(new Set(kinds).size, 4);
 });
 
-test("the close probe reports the close, not only the exit code", async () => {
-  // The exit code is 0 whether the close worked or failed. A probe that
-  // looked only at the exit code would report "the close worked" for a
-  // close that failed.
+test("the release probe reports the release, not only the exit code", async () => {
+  // The exit code is 0 whether the file was released or not. A probe
+  // that looked only at the exit code would report "the file was
+  // released" for a file that stayed locked.
   const probe = capabilityProbe("sqlite-close-under-windows");
   const measured = await probe.measure({
     runtime: "bun",
@@ -171,18 +171,19 @@ test("the close probe reports the close, not only the exit code", async () => {
       run({
         outcome: "exited",
         code: 0,
-        stdout: JSON.stringify({ closed: "EBUSY" }),
+        stdout: JSON.stringify({ released: "EBUSY", closeError: null }),
       }),
     ),
     session: async () => {
-      throw new Error("the close probe needs no session");
+      throw new Error("the release probe needs no session");
     },
   });
   assert.equal(measured.values["exitCode"], 0);
-  assert.equal(measured.values["closedKind"], "busy");
+  assert.equal(measured.values["releasedKind"], "busy");
+  assert.equal(measured.values["closeError"], null);
 });
 
-test("a close the program did not report is unknown, not closed", async () => {
+test("a release the program did not report is unknown, not released", async () => {
   const probe = capabilityProbe("sqlite-close-under-windows");
   const measured = await probe.measure({
     runtime: "bun",
@@ -190,13 +191,13 @@ test("a close the program did not report is unknown, not closed", async () => {
     directory: directory(),
     run: runner(run({ outcome: "exited", code: 0, stdout: "" })),
     session: async () => {
-      throw new Error("the close probe needs no session");
+      throw new Error("the release probe needs no session");
     },
   });
-  assert.equal(measured.values["closedKind"], "unknown");
+  assert.equal(measured.values["releasedKind"], "unknown");
 });
 
-test("a close that failed for another reason is not reported as busy", async () => {
+test("a release that failed for another reason is not reported as busy", async () => {
   const probe = capabilityProbe("sqlite-close-under-windows");
   const measured = await probe.measure({
     runtime: "bun",
@@ -206,14 +207,71 @@ test("a close that failed for another reason is not reported as busy", async () 
       run({
         outcome: "exited",
         code: 0,
-        stdout: JSON.stringify({ closed: "EACCES" }),
+        stdout: JSON.stringify({ released: "EACCES", closeError: null }),
       }),
     ),
     session: async () => {
-      throw new Error("the close probe needs no session");
+      throw new Error("the release probe needs no session");
     },
   });
-  assert.equal(measured.values["closedKind"], "failed");
+  assert.equal(measured.values["releasedKind"], "failed");
+});
+
+test("a close that threw is reported, because the defect is not the throw", async () => {
+  // Node.js closes through `sqlite3_close_v2`, which never reports a
+  // busy connection, so "the close threw" is not the defect. The
+  // defect is the file that stays locked — and a runtime whose close
+  // threw would be a different thing again, which the report has to
+  // say rather than hide.
+  const probe = capabilityProbe("sqlite-close-under-windows");
+  const measured = await probe.measure({
+    runtime: "bun",
+    binary: "bun",
+    directory: directory(),
+    run: runner(
+      run({
+        outcome: "exited",
+        code: 0,
+        stdout: JSON.stringify({ released: "released", closeError: "EBUSY" }),
+      }),
+    ),
+    session: async () => {
+      throw new Error("the release probe needs no session");
+    },
+  });
+  assert.equal(measured.values["releasedKind"], "released");
+  assert.equal(measured.values["closeError"], "EBUSY");
+});
+
+test("the release probe measures a file, not an in-memory database", async () => {
+  // The defect is about a file that stays locked. An in-memory
+  // database has no file, so a probe that used one could not see the
+  // defect at all — and would report "released" every time.
+  const probe = capabilityProbe("sqlite-close-under-windows");
+  const directoryPath = directory();
+  let written = "";
+  const measured = await probe.measure({
+    runtime: "bun",
+    binary: "bun",
+    directory: directoryPath,
+    run: runner(
+      run({
+        outcome: "exited",
+        code: 0,
+        stdout: JSON.stringify({ released: "released", closeError: null }),
+      }),
+    ),
+    session: async () => {
+      throw new Error("the release probe needs no session");
+    },
+  });
+  assert.equal(measured.values["releasedKind"], "released");
+  // The program is written into the probe's directory; it is the
+  // program that has to use a file, so the program is what is checked.
+  const { readFileSync } = await import("node:fs");
+  written = readFileSync(`${directoryPath}/sqlite-release.mjs`, "utf8");
+  assert.match(written, /data\.db/);
+  assert.match(written, /rmSync/);
 });
 
 // ---------------------------------------------------------------------------
