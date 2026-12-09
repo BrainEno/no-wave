@@ -27,6 +27,7 @@ import {
   type RuntimeResolution,
 } from "./runtime-target.ts";
 import {
+  capabilityAnswer,
   runtimeCapabilityDifferences,
   type RuntimeCapability,
 } from "./runtime-capabilities.ts";
@@ -156,7 +157,11 @@ export function buildRuntimeReport({
       isExecutable,
     }),
   );
-  const differences = runtimeCapabilityDifferences();
+  // The differences are the ones **on this platform**: a capability the
+  // two runtimes answer differently on POSIX may be answered the same way
+  // on Windows, and a report that lists it here would be describing a
+  // difference this machine does not have.
+  const differences = runtimeCapabilityDifferences(sqlitePlatformName);
   const switches = [
     `${RUNTIME_OPTION} bun — run the script under Bun (the option wins over the environment).`,
     `${RUNTIME_OPTION} node — run the script under Node.js.`,
@@ -235,8 +240,12 @@ export function formatRuntimeReport(report: RuntimeReport): string {
     lines.push("Where the two runtimes differ:");
     for (const difference of report.differences) {
       lines.push(`- ${difference.title}`);
-      lines.push(`    Node.js: ${difference.node.detail}`);
-      lines.push(`    Bun:     ${difference.bun.detail}`);
+      lines.push(
+        `    Node.js: ${capabilityAnswer("node", difference.id, report.platform).detail}`,
+      );
+      lines.push(
+        `    Bun:     ${capabilityAnswer("bun", difference.id, report.platform).detail}`,
+      );
       lines.push(`    -> ${difference.remedy}`);
       // A difference that a probe measures is one that somebody checks;
       // one that no probe measures is a claim that only a person can

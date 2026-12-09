@@ -45,9 +45,11 @@
  * one runtime measures and the other does not, or that the two measure
  * with different types, is a difference too.
  */
-import type {
-  CapabilityExpectation,
-  ExpectedValue,
+import {
+  expectationForPlatform,
+  type CapabilityExpectation,
+  type ExpectedValue,
+  type PlatformExpectation,
 } from "./capability-expectations.ts";
 import type { ProbeValue } from "./capability-probes.ts";
 import type { RuntimeId } from "./runtime-target.ts";
@@ -285,7 +287,7 @@ function expectedNames(
  *   - the value is named for neither — then nobody said anything.
  */
 function allowedToDiffer(
-  expectation: CapabilityExpectation,
+  expectation: PlatformExpectation,
   name: string,
 ): boolean {
   if (expectation.sameAcrossRuntimes) return false;
@@ -314,7 +316,7 @@ function allowedToDiffer(
  * else is a difference nobody planned for.
  */
 function compareAcrossRuntimes(input: {
-  readonly expectation: CapabilityExpectation;
+  readonly expectation: PlatformExpectation;
   readonly node: CapabilityMeasurement | undefined;
   readonly bun: CapabilityMeasurement | undefined;
 }): CapabilityDifference[] {
@@ -392,7 +394,7 @@ function compareAcrossRuntimes(input: {
  * The differences found in one runtime's measurement of one capability.
  */
 function compareRuntime(input: {
-  readonly expectation: CapabilityExpectation;
+  readonly expectation: PlatformExpectation;
   readonly measurement: CapabilityMeasurement;
 }): CapabilityDifference[] {
   const { expectation, measurement } = input;
@@ -465,10 +467,22 @@ function combineStatuses(
 export function compareCapabilityMeasurements(input: {
   readonly expectations: readonly CapabilityExpectation[];
   readonly measurements: readonly CapabilityMeasurement[];
+  /**
+   * The platform the measurement was made on.
+   *
+   * A runtime's answer is not the same everywhere — Bun's `--watch`
+   * restart keeps the process on POSIX and cannot on Windows — so the
+   * expectation that applies is the one for **this** platform. The
+   * platform is a parameter so that both answers can be tested on
+   * either machine.
+   */
+  readonly platform?: NodeJS.Platform;
 }): CapabilityComparison {
+  const platform = input.platform ?? process.platform;
   const differences: CapabilityDifference[] = [];
   const outcomes: CapabilityOutcome[] = [];
-  for (const expectation of input.expectations) {
+  for (const capabilityExpectation of input.expectations) {
+    const expectation = expectationForPlatform(capabilityExpectation, platform);
     const measurements = input.measurements.filter(
       (measurement) => measurement.capability === expectation.capability,
     );

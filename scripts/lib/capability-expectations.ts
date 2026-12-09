@@ -46,6 +46,29 @@ type RuntimeExpectation = {
 };
 
 /**
+ * What both runtimes are expected to do about one capability, **on one
+ * platform**.
+ *
+ * The platform is part of the expectation because a runtime's behaviour is
+ * not the same everywhere. Bun's `--watch` restart is the clearest case:
+ * on POSIX it replaces the running process with a new image of the same
+ * program (**the same process id**), while on Windows it cannot — there
+ * is no `execve` there — so the process is terminated and the watcher's
+ * parent starts **a new one**. The capability is the same; the answer
+ * is not.
+ */
+export type PlatformExpectation = {
+  /** The capability. */
+  readonly capability: string;
+  /** Whether the two runtimes are expected to behave the same here. */
+  readonly sameAcrossRuntimes: boolean;
+  /** What Node.js is expected to do here. */
+  readonly node: readonly ExpectedValue[];
+  /** What Bun is expected to do here. */
+  readonly bun: readonly ExpectedValue[];
+};
+
+/**
  * What both runtimes are expected to do about one capability.
  */
 export type CapabilityExpectation = {
@@ -73,11 +96,42 @@ export type CapabilityExpectation = {
   readonly node: readonly ExpectedValue[];
   /** What Bun is expected to do. */
   readonly bun: readonly ExpectedValue[];
+  /**
+   * What is expected on Windows, where the platform answers differently.
+   *
+   * It **replaces** the general expectation on that platform, wholesale:
+   * every value both runtimes are expected to produce has to be named
+   * again. A Windows expectation that forgot a value would then read as
+   * a value nobody expected — a loud failure rather than a quiet pass.
+   */
+  readonly windows?: PlatformExpectation;
   /** What the repository does about the difference. */
   readonly remedy: string;
   /** Where the behaviour was measured. */
   readonly evidence: string;
 };
+
+/**
+ * The expectation that applies on this platform.
+ *
+ * The general expectation is the one every platform gets, except on
+ * Windows when the capability says what Windows answers. The platform
+ * is a parameter so that both answers can be tested on either machine.
+ */
+export function expectationForPlatform(
+  expectation: CapabilityExpectation,
+  platform: NodeJS.Platform,
+): PlatformExpectation {
+  if (platform === "win32" && expectation.windows) {
+    return expectation.windows;
+  }
+  return {
+    capability: expectation.capability,
+    sameAcrossRuntimes: expectation.sameAcrossRuntimes,
+    node: expectation.node,
+    bun: expectation.bun,
+  };
+}
 
 /**
  * The expectations.
@@ -172,10 +226,33 @@ export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
         { name: "restartedInANewProcess", value: false },
         { name: "restartedWithTheNewValue", value: true },
       ],
+      // **On Windows the answer is different, and the difference is
+      // Bun's own design.** Bun's hot reload replaces the running
+      // process with a new image of the same program — `execve` — which
+      // keeps the process id. Windows has no `execve`: there, Bun
+      // terminates the process with a magic exit code and the watcher's
+      // parent starts a **new** one. So on Windows both runtimes restart
+      // in a new process, and there is **no difference** to know about.
+      windows: {
+        capability: "watch",
+        sameAcrossRuntimes: true,
+        node: [
+          { name: "ranAgain", value: true },
+          { name: "restartedInANewProcess", value: true },
+          { name: "restartedWithTheNewValue", value: true },
+        ],
+        bun: [
+          { name: "ranAgain", value: true },
+          // The restart happens in a new process here, because there is
+          // no way to replace the running one.
+          { name: "restartedInANewProcess", value: true },
+          { name: "restartedWithTheNewValue", value: true },
+        ],
+      },
       remedy:
         "The local development supervisor owns restarts for both runtimes: it monitors the readiness endpoint and re-launches a crashed role, so the difference never reaches the developer's terminal.",
       evidence:
-        "ADR 0060 (`pnpm dev` remained a Node tool for this reason). Measured by `pnpm runtime:capabilities`: the two runtimes watch the same files, and the difference is **which process** the restart happens in.",
+        "ADR 0060 (`pnpm dev` remained a Node tool for this reason). Measured by `pnpm runtime:capabilities`: the two runtimes watch the same files, and the difference is **which process** the restart happens in — on POSIX. Bun's own source explains the platform split: `reload_process` calls `execve` on Unix and terminates the process on Windows, where the watcher's parent starts a new one.",
     },
     {
       capability: "test-runner",

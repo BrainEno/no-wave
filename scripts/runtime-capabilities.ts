@@ -500,6 +500,9 @@ async function main(): Promise<number> {
         (expectation) => !parsed.only || expectation.capability === parsed.only,
       ),
       measurements: [...nodeMeasurement, ...bunMeasurement],
+      // The platform decides which expectation applies: a runtime's
+      // answer is not the same everywhere.
+      platform: process.platform,
     });
     const report = buildReport({
       comparison,

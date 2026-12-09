@@ -166,6 +166,8 @@ A value that was **never measured**, a value measured with the **wrong type**, a
 
 Two probes have been corrected by what the Windows job **measured**, and the corrections are in the expectations rather than hidden in the code. The SQLite close probe used to ask whether `close()` threw; the defect is about the **file** staying locked, so the probe now asks whether the file can be deleted afterwards — and the answer turned out to be that the defect **no longer reproduces** on Bun 1.4.5, so both runtimes are now required to report `released` and the gate fails if the file ever stays locked again. The watch probe used to put its files in the short spelling of the temporary directory while the runtime resolved them to the long one, so Bun's watcher (which compares paths as strings) concluded that files inside its own working directory were outside it; the probe now uses one canonical spelling for the files, the working directory and the resolved paths.
 
+The measurement also showed that **the platform is part of the answer**: Bun's `--watch` restart replaces the running process on POSIX (there is an `execve` there, so the process id stays the same) and starts a new one on Windows (there is not). The expectations therefore carry a `windows:` block that replaces the general expectation on that platform, and the capability table decides "do the two runtimes differ?" by **behaviour** rather than by wording — so the doctor no longer reports a difference on Windows that is not there.
+
 `pnpm runtime:parity` compares what the two runtimes *answer*; `pnpm runtime:api-wire-parity` and `pnpm runtime:web-wire-parity` compare the bytes on the wire for the requests that never reach the application.
 
 ## Persistence runtime and deployment guidance

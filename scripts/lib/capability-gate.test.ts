@@ -33,6 +33,7 @@ import {
 } from "./capability-gate.ts";
 import {
   CAPABILITY_EXPECTATIONS,
+  expectationForPlatform,
   type CapabilityExpectation,
 } from "./capability-expectations.ts";
 
@@ -389,6 +390,100 @@ test("an expectation that says 'the same' but names different values is reported
     (difference) => difference.kind === "unexpected-difference",
   );
   assert.ok(unexpected, "the contradiction was not reported");
+});
+
+// ---------------------------------------------------------------------------
+// The platform is part of the expectation.
+// ---------------------------------------------------------------------------
+
+test("the expectation that applies is the one for the platform", () => {
+  // Bun's `--watch` restart is the case that needs this: on POSIX it
+  // replaces the running process (the same process id), and on Windows
+  // it cannot — there is no `execve` there — so it starts a new one.
+  // The measurement is the same question on both platforms; the answer
+  // is not the same.
+  const watch = CAPABILITY_EXPECTATIONS.find(
+    (entry) => entry.capability === "watch",
+  );
+  assert.ok(watch, "the watch expectation is missing");
+  const posix = expectationForPlatform(watch, "linux");
+  const windows = expectationForPlatform(watch, "win32");
+  assert.equal(
+    posix.bun.find((value) => value.name === "restartedInANewProcess")?.value,
+    false,
+    "on POSIX Bun keeps the process",
+  );
+  assert.equal(
+    windows.bun.find((value) => value.name === "restartedInANewProcess")?.value,
+    true,
+    "on Windows Bun cannot, so it starts a new one",
+  );
+  // The two runtimes differ on POSIX and agree on Windows.
+  assert.equal(posix.sameAcrossRuntimes, false);
+  assert.equal(windows.sameAcrossRuntimes, true);
+  // Every platform gets an expectation, whether it has one of its own
+  // or not.
+  assert.equal(
+    expectationForPlatform(watch, "darwin").bun.length,
+    posix.bun.length,
+  );
+});
+
+test("a Windows expectation names every value the general one names", () => {
+  // The Windows expectation **replaces** the general one. A Windows
+  // expectation that forgot a value would read as a value nobody
+  // expected — and that is how a missing value stays missing.
+  for (const entry of CAPABILITY_EXPECTATIONS) {
+    if (!entry.windows) continue;
+    for (const runtime of ["node", "bun"] as const) {
+      const general = entry[runtime].map((value) => value.name).sort();
+      const windows = entry.windows[runtime].map((value) => value.name).sort();
+      assert.deepEqual(
+        windows,
+        general,
+        `${entry.capability}/${runtime}: the Windows expectation names a different set of values`,
+      );
+    }
+  }
+});
+
+test("the gate compares against the expectation for the platform it ran on", () => {
+  // The measurement Windows made: both runtimes restart in a new
+  // process. It fails on POSIX, where the expectation says Bun keeps the
+  // process, and passes on Windows, where the expectation says so.
+  const watch = CAPABILITY_EXPECTATIONS.find(
+    (entry) => entry.capability === "watch",
+  );
+  assert.ok(watch);
+  const measurements = [
+    measurement("watch", "node", {
+      ranAgain: true,
+      restartedInANewProcess: true,
+      restartedWithTheNewValue: true,
+    }),
+    measurement("watch", "bun", {
+      ranAgain: true,
+      restartedInANewProcess: true,
+      restartedWithTheNewValue: true,
+    }),
+  ];
+  const onPosix = compareCapabilityMeasurements({
+    expectations: [watch],
+    measurements,
+    platform: "linux",
+  });
+  assert.equal(
+    onPosix.satisfied,
+    false,
+    "POSIX expects Bun to keep the process",
+  );
+  const onWindows = compareCapabilityMeasurements({
+    expectations: [watch],
+    measurements,
+    platform: "win32",
+  });
+  assert.equal(onWindows.satisfied, true, "Windows expects a new process");
+  assert.deepEqual(onWindows.differences, []);
 });
 
 // ---------------------------------------------------------------------------

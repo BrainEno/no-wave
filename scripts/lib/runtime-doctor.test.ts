@@ -64,6 +64,30 @@ test("the report lists the differences between the two runtimes", () => {
   assert.ok(ids.includes("env-file-if-exists"));
 });
 
+test("the differences are the ones **on this platform**", () => {
+  // Bun's `--watch` restart is the case that needs this: on POSIX it
+  // replaces the running process, and on Windows it starts a new one —
+  // exactly as Node does there. A report that listed the difference on
+  // Windows would describe something this machine does not do.
+  const posix = buildRuntimeReport({ ...bare, platform: "linux" });
+  assert.ok(
+    posix.differences.some((capability) => capability.id === "watch"),
+    "on POSIX the restart happens in a different process",
+  );
+  const windows = buildRuntimeReport({ ...bare, platform: "win32" });
+  assert.equal(
+    windows.differences.some((capability) => capability.id === "watch"),
+    false,
+    "on Windows both runtimes start a new process",
+  );
+  // The sentence the reader sees is the one for the platform too.
+  const text = formatRuntimeReport(windows);
+  assert.ok(
+    !text.includes("in the process that was already running"),
+    "the POSIX sentence must not be printed on Windows",
+  );
+});
+
 test("the report says how to switch", () => {
   const report = buildRuntimeReport(bare);
   const text = report.switches.join("\n");

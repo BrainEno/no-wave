@@ -126,6 +126,57 @@ test("the SQLite driver answers under both runtimes, and the one difference is n
   );
 });
 
+test("the answers are the platform's, and both are asked about", () => {
+  // Bun's `--watch` restart is the case that needs this: on POSIX it
+  // replaces the running process (the same process id), and on Windows
+  // it cannot — there is no `execve` there — so it starts a new one.
+  // A table that says only one of the two answers is wrong on one of
+  // the two platforms.
+  assert.equal(
+    capabilityAnswer("bun", "watch", "linux").behaviour,
+    "restarts-in-the-same-process",
+  );
+  assert.equal(
+    capabilityAnswer("bun", "watch", "win32").behaviour,
+    "restarts-in-a-new-process",
+  );
+  assert.equal(
+    capabilityAnswer("node", "watch", "win32").behaviour,
+    "restarts-in-a-new-process",
+  );
+  // On Windows the two runtimes therefore do the **same thing**, and the
+  // table must not report a difference there.
+  assert.ok(
+    runtimeCapabilityDifferences("linux").some(
+      (capability) => capability.id === "watch",
+    ),
+    "on POSIX the restart happens in a different process",
+  );
+  assert.equal(
+    runtimeCapabilityDifferences("win32").some(
+      (capability) => capability.id === "watch",
+    ),
+    false,
+    "on Windows both runtimes start a new process",
+  );
+});
+
+test("a difference is a difference of behaviour, not of wording", () => {
+  // Two sentences can differ while the behaviour does not. The table
+  // carries a name for what each runtime **does**, and that is what the
+  // difference is decided by — otherwise a difference that is not there
+  // would be reported, and one that is there could be missed.
+  for (const capability of RUNTIME_CAPABILITIES) {
+    for (const runtime of ["node", "bun"] as const) {
+      const answer = capabilityAnswer(runtime, capability.id, "linux");
+      assert.ok(
+        answer.behaviour.length > 0,
+        `${capability.id}/${runtime} has no behaviour`,
+      );
+    }
+  }
+});
+
 test("the differences are the ones the repository has measured", () => {
   const differences = runtimeCapabilityDifferences().map(
     (capability) => capability.id,

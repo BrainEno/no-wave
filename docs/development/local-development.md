@@ -249,6 +249,7 @@ with the remedy for each:
 | `--watch-preserve-output` | supported | does not exist | The watch flags are chosen per runtime. |
 | `--use-system-ca` | supported | **silently ignored** | Font preparation always runs under Node. |
 | `node:sqlite` | available, `statement.close()` included | available, **`statement.close()` missing** | The adapter never calls it: statements are released by closing the database. |
+| `--watch` restart | a **new** process | a **new** process on Windows; the **same** process on POSIX | On POSIX Bun replaces the running process with a new image of the same program, so everything that process holds survives the restart. Windows has no `execve`, so Bun starts a new one there — and the two runtimes agree. |
 | `node:sqlite` on Windows | closes, and releases the file | closes, and releases the file | The defect that used to make this a difference (Bun left the file locked, `EBUSY`) is **fixed in Bun 1.4.5** and measured on the Windows runner. The API still **refuses to start** under Bun on Windows — as a policy, not a workaround: this repository's data layer has never been run under that combination. |
 | `String.raw` with non-ASCII | correct | escapes to `\uXXXX` | No production code puts non-ASCII text inside `String.raw`. |
 | Test runner | one process per file | one process, 5s timeout | The Bun runner restores Node's isolation and timeout. |
