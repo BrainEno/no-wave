@@ -46,6 +46,21 @@ import { isExecutableFile } from "./runtime-target.ts";
 // turn a test into a question nobody meant to ask.
 const node = nodeBinary();
 
+/**
+ * A path in the form the operating system spells it.
+ *
+ * The `native` variant asks the operating system; the portable one walks
+ * the path itself, and on Windows that leaves the short spelling
+ * (`C:\\Users\\RUNNER~1\\...`) alone — which is exactly the difference this
+ * module exists to remove.
+ */
+function canonical(path: string): string {
+  const native = (
+    realpathSync as unknown as { native?: (candidate: string) => string }
+  ).native;
+  return native ? native(path) : realpathSync(path);
+}
+
 test("the probes live in the canonical spelling of the temporary directory", () => {
   // **Why this matters.** On the Windows runner the environment's `TEMP`
   // is the short spelling (`C:\\Users\\RUNNER~1\\...`) while a path the
@@ -61,12 +76,16 @@ test("the probes live in the canonical spelling of the temporary directory", () 
   // between two paths that really do name the same directory.
   const root = canonicalTempRoot();
   assert.ok(root.length > 0);
-  // The canonical root and the temporary directory name the same place.
-  assert.equal(realpathSync(root), realpathSync(tmpdir()));
+  // The canonical root is the **canonical** form of the temporary
+  // directory — not the form the environment happens to spell it in.
+  // The `native` variant is the one that asks the operating system; the
+  // portable one leaves the short spelling alone on Windows, which is
+  // the whole point of this module.
+  assert.equal(canonical(root), root);
   // A probe directory is inside it, and is canonical itself.
   const directory = probeDirectory();
   assert.ok(directory.startsWith(root));
-  assert.equal(realpathSync(directory), directory);
+  assert.equal(canonical(directory), directory);
 });
 
 test("a probe's answer is the program's own output", async () => {

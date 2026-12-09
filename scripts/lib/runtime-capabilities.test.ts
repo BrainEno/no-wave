@@ -178,7 +178,10 @@ test("a difference is a difference of behaviour, not of wording", () => {
 });
 
 test("the differences are the ones the repository has measured", () => {
-  const differences = runtimeCapabilityDifferences().map(
+  // The general answer — the one every platform gets unless it says
+  // otherwise. Windows answers `watch` the same way under both runtimes,
+  // so that platform's list is asked about separately.
+  const differences = runtimeCapabilityDifferences("linux").map(
     (capability) => capability.id,
   ) as CapabilityId[];
   for (const expected of [
