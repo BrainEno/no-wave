@@ -1726,7 +1726,7 @@ Node/Bun 差异」。
 | 失败 | 是什么 | 单独重跑 |
 | --- | --- | --- |
 | `the published artifact is the tool's own output` | **这一轮造成的**：已发布的迁移代码量产物记着每个文件的 sha256，本轮改了 `apps/api/src/transport/rest/protocol.ts` 与 `packages/web-http/src/protocol.node.ts`，产物就**过期**了 | 重新发布产物后**通过**（Node 与 Bun 都是 3/3） |
-| `two actual monitor processes serialize the whole scrape …` | J.4f 第 9 节记过的**偶发**用例 | **通过**（3/3） |
+| `two actual monitor processes serialize the whole scrape …` | J.4f 第 9 节记过的**偶发**用例，**与这一轮无关**（监控那条链不碰传输守卫） | **通过**（见下） |
 | `knip's glob walker runs on the non-recursive engine …` | **环境**：本机 `node_modules` 里没有 `globster`（它在 lockfile 里，CI 的 `pnpm install --frozen-lockfile` 会装上） | 仍是同一个「找不到包」 |
 
 第一条是这一轮**真正该记住**的一条：审计发布的数字和产物**必须跟着代码走**。
@@ -1734,6 +1734,18 @@ Node/Bun 差异」。
 一个和交付对不上的数字，比没有数字更糟。这一轮改了迁移范围内的两个生产文件，
 所以产物被重新发布（**2898 → 2918** 行，保守口径 2647 → 2667，门槛 2000），
 ADR 0065 与 J.4 的代码量表也跟着改。
+
+第二条是**负载**敏感，不是不确定：它在 `monitor-process.test.ts:51` 的
+`assert.equal(active, 0)` 上失败——子进程退出后，**服务端**的 socket `close`
+事件是**异步**送达的，测试却同步地断言它已经发生。量出来的分布：
+
+| 环境 | Bun | Node |
+| --- | --- | --- |
+| 机器**空闲**（连续 20 次） | **20 通过 / 0 失败** | **20 通过 / 0 失败** |
+| 机器**有负载**（同时在跑全量套件） | 连续 10 次里 **7 次失败** | 未单独测 |
+
+这一轮**没有**去改它：一个与本轮无关、CI 上基线提交 `29e68542` 是**绿的**的
+偶发用例，不该混进这一轮的 diff。把它量清楚、记下来，就够了。
 
 #### 7. 这一轮**没有**证明的事
 
