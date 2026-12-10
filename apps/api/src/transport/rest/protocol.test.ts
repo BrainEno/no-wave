@@ -19,7 +19,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { EventEmitter } from "node:events";
+import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { connect } from "node:net";
+import type { Socket } from "node:net";
 
 import {
   bodyWasRead,
@@ -75,6 +78,10 @@ function fakeResponse(): ServerResponse & { sent: Record<string, string> } {
       }
       response.headersSent = true;
       return response;
+    },
+    write(chunk: Buffer | string) {
+      response.body += chunk.toString();
+      return true;
     },
     end(body?: string) {
       response.body = body ?? "";
@@ -336,4 +343,90 @@ test("the timeout code is the one the runtimes use", () => {
   assert.equal(isRequestTimeout(Object.assign(new Error("x"), { code: REQUEST_TIMEOUT_CODE })), true);
   assert.equal(isRequestTimeout(new Error("x")), false);
   assert.equal(isRequestTimeout(null), false);
+});
+
+test("a late application answer after the canonical one is a safe no-op", async () => {
+  // The parser rejected a request the application had taken, so the
+  // transport's canonical error is the one answer. The application answers
+  // anyway — Bun raises the parser error after the application's own chain
+  // of promises has run.
+  //
+  // The application's head is then the **second** one, and a real
+  // `ServerResponse` throws when its headers are written twice. The
+  // refusal is not worded the same under the two runtimes, so the test
+  // asks whether the call throws at all, and not what it says.
+  const guard = createProtocolGuard();
+  const failures: string[] = [];
+  let canonicalWritten = (): void => {};
+  const canonical = new Promise<void>((resolve) => {
+    canonicalWritten = resolve;
+  });
+  let lateAnswered = (): void => {};
+  const late = new Promise<void>((resolve) => {
+    lateAnswered = resolve;
+  });
+
+  const server = createServer((request, response) => {
+    guard.begin(request, response);
+    response.on("error", (error: Error) => {
+      failures.push(`response error: ${error.message}`);
+    });
+    void canonical.then(() => {
+      try {
+        response.writeHead(401, { "content-type": "application/json" });
+      } catch (error) {
+        failures.push(`writeHead threw: ${(error as Error).message}`);
+      }
+      try {
+        response.write("late body");
+      } catch (error) {
+        failures.push(`write threw: ${(error as Error).message}`);
+      }
+      try {
+        response.end("late end");
+      } catch (error) {
+        failures.push(`end threw: ${(error as Error).message}`);
+      }
+      lateAnswered();
+    });
+  });
+  server.on("clientError", (error, socket) => {
+    guard.clientError(error, socket as unknown as Socket);
+    canonicalWritten();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const port = (server.address() as { port: number }).port;
+
+  const wire = await new Promise<string>((resolve, reject) => {
+    const socket = connect(port, "127.0.0.1");
+    let buffer = "";
+    const timer = setTimeout(() => {
+      socket.destroy();
+      resolve(buffer);
+    }, 500);
+    socket.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString("latin1");
+    });
+    socket.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    socket.on("close", () => {
+      clearTimeout(timer);
+      resolve(buffer);
+    });
+    socket.on("connect", () => {
+      socket.write("POST /x HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\nZZ\r\n", "latin1");
+    });
+  });
+  await late;
+
+  assert.deepEqual(failures, [], "the late answer does not throw");
+  assert.match(wire, /^HTTP\/1\.1 400 Bad Request\r\n/, "the canonical answer is the answer");
+  const [head = "", body = ""] = wire.split("\r\n\r\n");
+  assert.equal(body, PROTOCOL_ERROR_BODY, "the canonical body is the whole body");
+  const declared = /content-length: (\d+)/i.exec(head)?.[1];
+  assert.equal(declared, String(Buffer.byteLength(body)), "the answer declares its own length");
+  server.close();
+  server.closeAllConnections();
 });

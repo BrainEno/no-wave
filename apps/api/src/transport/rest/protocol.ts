@@ -374,6 +374,7 @@ export function createProtocolGuard(): ProtocolGuard {
       // forgotten at one of them. `writeHead` is where the headers are
       // stored, and `end` covers the answers that never call it.
       const originalWriteHead = response.writeHead.bind(response);
+      const originalWrite = response.write.bind(response);
       const originalEnd = response.end.bind(response);
 
       /** The application's own answer, held while the parser has not spoken. */
@@ -423,6 +424,15 @@ export function createProtocolGuard(): ProtocolGuard {
       response.writeHead = ((...args: Parameters<ServerResponse["writeHead"]>) => {
         closeAfterUnreadBody(request, response);
         if (entry.rejected) {
+          // The transport owns this answer: the parser rejected the
+          // request, so the canonical error replaces the application's.
+          //
+          // If the canonical head is already out, a second head would be a
+          // second answer — and the runtime does not ignore it, it
+          // **throws**, because the headers are already sent. So the late
+          // answer is dropped, and the application is left with a response
+          // whose headers are already sent.
+          if (response.headersSent) return response;
           originalWriteHead(400, protocolErrorHeaders());
           return response;
         }
@@ -432,6 +442,17 @@ export function createProtocolGuard(): ProtocolGuard {
         heldHead = args;
         return response;
       }) as typeof response.writeHead;
+      response.write = ((...args: Parameters<ServerResponse["write"]>) => {
+        if (entry.rejected) {
+          // The parser rejected this request, so the transport's canonical
+          // error is the one answer. A body written now would ride along
+          // with it — and the canonical answer declares its own length, so
+          // the client would read the two as one malformed body. The body
+          // is dropped, and the answer stays the canonical one.
+          return false;
+        }
+        return originalWrite(...args);
+      }) as typeof response.write;
       response.end = ((...args: Parameters<ServerResponse["end"]>) => {
         closeAfterUnreadBody(request, response);
         if (entry.rejected) {
