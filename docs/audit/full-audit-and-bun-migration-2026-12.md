@@ -1451,11 +1451,11 @@ Node.js 走 `sqlite3_close_v2`，永远不会报 `SQLITE_BUSY`，两个运行时
 
 #### 7. 代码量
 
-| 口径 | 本轮前 | 初版（2026-12-08） | 质量返工后（2026-12-04，PR #459） |
-| --- | --- | --- | --- |
-| 原始新增行 | 7895 | 9757 | **11208** |
-| 可执行生产代码 | 2021 | 2537 | **2898** |
-| 保守口径 | 1822 | 2305 | **2647** |
+| 口径 | 本轮前 | 初版（2026-12-08） | 质量返工后（2026-12-04，PR #459） | 本轮后（2026-12-10，PR #460） |
+| --- | --- | --- | --- | --- |
+| 原始新增行 | 7895 | 9757 | **11208** | **11367** |
+| 可执行生产代码 | 2021 | 2537 | **2898** | **2918** |
+| 保守口径 | 1822 | 2305 | **2647** | **2667** |
 
 门槛是 2000 行。初版新增约 600 行可执行生产代码；质量返工再增约 260 行——
 这些行买到的不是功能，而是**闸门自己的可靠性**：四种状态、六类比较分支、
@@ -1697,11 +1697,13 @@ Node/Bun 差异」。
 | API 单元测试 | `pnpm --filter @no-wave/api test:unit` | **945 通过**，0 失败 |
 | API 类型 | `pnpm --filter @no-wave/api typecheck` | 通过 |
 | Web 层测试 | `pnpm --filter @no-wave/web-rr test` | **335 个测试：317 通过，0 失败，18 跳过** |
+| 全仓根组（CI `verify` 的门禁） | `pnpm test` | **4210 个测试：3733 通过，1 失败，476 跳过**；唯一的失败是本机 `node_modules` 里缺 `globster`（见 6.1） |
 | 全仓类型 | `pnpm typecheck` | 通过 |
 | 全仓 lint | `pnpm lint` | 通过 |
 | Web 层线上对照 | `pnpm runtime:web-wire-parity` | Node/Bun **一致**（6 个场景逐字节） |
 | API 层线上对照 | `pnpm runtime:api-wire-parity` | Node/Bun **一致** |
 | 对抗探针（两轮） | 仓库外脚本，真实生产进程 | 各 12 场景，**0 处差异** |
+| 已发布的迁移代码量产物 | `node docs/audit/runtime-migration-lines.ts` | 重新发布：**2918** 行（保守口径 **2667**），门槛 2000 |
 
 > 运行时说明：仓库要求 `node >=24 <25`。系统自带的 Node 22.22.3 会让
 > `apps/api/src/transport/rest/json-collection.test.ts` 的 7 个用例以
@@ -1715,6 +1717,23 @@ Node/Bun 差异」。
 - `the application's body reaches the client`（断言失败，body 被腰斩）；
 - `the wait used 0.98 of a core (idle: 0.01)`；
 - `'' !== 'bodybody'`（单元）与 **10.7 秒一个字节都没有**（生产进程）。
+
+##### 6.1 Bun 全量里的三个失败：**只有一个**是这一轮造成的
+
+这一轮也跑了 Bun 的全量套件（`bun scripts/test-bun.ts root`，455 个文件）。三个失败
+里**只有一个**是这一轮造成的，而且**不是**偶发：
+
+| 失败 | 是什么 | 单独重跑 |
+| --- | --- | --- |
+| `the published artifact is the tool's own output` | **这一轮造成的**：已发布的迁移代码量产物记着每个文件的 sha256，本轮改了 `apps/api/src/transport/rest/protocol.ts` 与 `packages/web-http/src/protocol.node.ts`，产物就**过期**了 | 重新发布产物后**通过**（Node 与 Bun 都是 3/3） |
+| `two actual monitor processes serialize the whole scrape …` | J.4f 第 9 节记过的**偶发**用例 | **通过**（3/3） |
+| `knip's glob walker runs on the non-recursive engine …` | **环境**：本机 `node_modules` 里没有 `globster`（它在 lockfile 里，CI 的 `pnpm install --frozen-lockfile` 会装上） | 仍是同一个「找不到包」 |
+
+第一条是这一轮**真正该记住**的一条：审计发布的数字和产物**必须跟着代码走**。
+产物过期**不会**让产品出错，但它会让**闸门**失败——而这正是产物存在的理由：
+一个和交付对不上的数字，比没有数字更糟。这一轮改了迁移范围内的两个生产文件，
+所以产物被重新发布（**2898 → 2918** 行，保守口径 2647 → 2667，门槛 2000），
+ADR 0065 与 J.4 的代码量表也跟着改。
 
 #### 7. 这一轮**没有**证明的事
 
