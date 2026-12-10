@@ -1698,6 +1698,7 @@ Node/Bun 差异」。
 | API 类型 | `pnpm --filter @no-wave/api typecheck` | 通过 |
 | Web 层测试 | `pnpm --filter @no-wave/web-rr test` | **335 个测试：317 通过，0 失败，18 跳过** |
 | 全仓根组（CI `verify` 的门禁） | `pnpm test` | **4210 个测试：3733 通过，1 失败，476 跳过**；唯一的失败是本机 `node_modules` 里缺 `globster`（见 6.1） |
+| CI 全量（`pull_request` run `48540247647`） | GitHub Actions | **17 个 job 全绿**，含 `bun-pilot` 与 `required-checks` |
 | 全仓类型 | `pnpm typecheck` | 通过 |
 | 全仓 lint | `pnpm lint` | 通过 |
 | Web 层线上对照 | `pnpm runtime:web-wire-parity` | Node/Bun **一致**（6 个场景逐字节） |
@@ -1746,6 +1747,47 @@ ADR 0065 与 J.4 的代码量表也跟着改。
 
 这一轮**没有**去改它：一个与本轮无关、CI 上基线提交 `29e68542` 是**绿的**的
 偶发用例，不该混进这一轮的 diff。把它量清楚、记下来，就够了。
+
+##### 6.2 CI 上同一次提交的两次 Bun 全量：一次绿，一次红
+
+同一个提交 `dd957198` 跑了两个 workflow：`pull_request`（run `48540247647`）和
+`push`（run `48540236046`）。结果**不一样**：
+
+| job | step | `pull_request` | `push` |
+| --- | --- | --- | --- |
+| `bun-pilot` | 10：`packages/web-http` 全量 | **通过** | **通过** |
+| `bun-pilot` | 11：根组全量 | **通过** | **通过** |
+| `bun-pilot` | 12：**Web 组全量** | **通过** | **失败** |
+| 其余全部 job | | **全绿** | `verify` 等全绿 |
+
+step 11 两次都**过了**，说明这一轮修的**产物过期**确实修好了——那是这一轮
+**唯一**能造成确定性失败的原因。step 12 那一次失败在
+`apps/web-rr/test/upstream-runtime.test.ts` 的
+`a real browser disconnect cancels its pending upstream and returns its
+physical capacity`：客户端断开后，服务器要在 **2000 毫秒**内取消上游请求并
+释放容量。
+
+这一轮**证明**了它与本轮无关，用的是**负向对照**：把这一轮改过的两个生产文件
+（`packages/web-http/src/protocol.node.ts` 与 `apps/api/src/transport/rest/protocol.ts`）
+**退回基线版本**，其余不动，同一条命令各跑 15 次：
+
+| 生产代码 | 通过 | 失败 |
+| --- | --- | --- |
+| 本轮的 HEAD | 11 | **4** |
+| 基线版本（负向对照） | 11 | **4** |
+
+**一模一样**。所以它是一个**先于**这一轮就存在的偶发用例，而这一轮只是**撞上了**
+它——就像 J.4f 第 9 节记的那一条一样。
+
+这也是为什么 `bun-pilot` **不在** `required-checks` 的名单里：仓库的策略是
+「Node 套件才是门禁，Bun 升级不能卡住合并」。`required-checks` 在
+`pull_request` 那次**通过**了，`verify`、`postgres-integration`、`local-dev-chain`、
+`react-router-prototype`、`portable-stack`、`container-image`、`e2e`、
+`full-local-suite` **全部**成功。
+
+这一轮**没有**去修那个偶发用例：它在 `apps/web-rr/` 里，与传输层守卫没有
+关系，而这一轮的交付是传输层。把它量清楚、给出负向对照、记下来，就够了。
+把它混进这一轮，只会让这一轮的 diff 多出一件**没有证据支撑**的改动。
 
 #### 7. 这一轮**没有**证明的事
 
