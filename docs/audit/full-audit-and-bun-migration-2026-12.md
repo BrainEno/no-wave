@@ -1708,6 +1708,8 @@ Node/Bun 差异」。
 | Web 层测试（Bun） | `bun scripts/test-bun.ts web` | **335 个测试：317 通过，0 失败，18 跳过**（连跑 3 次全绿） |
 | 容量归还用例的确定性 | 该用例单独重跑 | Bun **0/20 失败**、Node **0/15 失败**（修复前 Bun 5–7/20 失败） |
 | 容量归还用例的负向注入 | 让被取消的请求泄漏容量 | **报出**「The upstream capacity was never returned: the data lane still holds its slot.」 |
+| 静态资源 `content-length` 用例的确定性 | 该文件单独重跑 | Bun **0/15 失败**、Node **0/10 失败**（修复前 CI 连续 2 次红） |
+| 静态资源 `content-length` 用例的负向注入 | 让服务器不答 `content-length` | **报出**同样的 `AssertionError: false == true` |
 
 > 运行时说明：仓库要求 `node >=24 <25`。系统自带的 Node 22.22.3 会让
 > `apps/api/src/transport/rest/json-collection.test.ts` 的 7 个用例以
@@ -1849,6 +1851,57 @@ The upstream capacity was never returned: the data lane still holds its slot.
 这条修法的**纪律**和这一轮其余部分一样：**先证明自己会失败**。负向注入在
 这里不是「注入一个假缺陷」，而是把「容量不归还」这个**真的**后果造出来，
 看闸门是否拦得住——它拦住了，而且报出人能读懂的话。
+
+##### 6.4 第二个失败：**目录顺序**决定了断言的成败
+
+修好 6.3 之后，`bun-pilot` 的 step 12（Web 组全量）**还是红的**，而且是
+**连续两次**红在同一处：`apps/web-rr/test/browser-security.test.ts:111`，
+`AssertionError: false == true`。
+
+CI 的 job 日志存在 Azure blob 上，本沙箱的出网白名单够不到，所以证据是
+从 **check-run 的注解**里拿到的——注解带着文件、行号和断言文本，够定位。
+
+那一行是这个断言：
+
+```ts
+assert.ok(Number(response.headers.get("content-length")) > 0);
+```
+
+而它上面的那行是：
+
+```ts
+const name = assets.find(value => value.endsWith(extension));
+```
+
+**这就是根因。** 构建产物里，除了真正的客户端 chunk，还有 **48 个 0 字节的
+`.js` chunk**——那些**只在服务端渲染**的路由没有客户端代码，Vite 就为它们
+各发一个空文件。`readdir` 返回的顺序是**文件系统的**，不是契约，所以
+「目录里第一个 `.js`」在不同机器上是**不同的文件**：本机恰好是 17 KB 的
+`account-CVWQYgxe.js`，CI 上是某个 **0 字节**的 chunk。
+
+而 0 字节的资源**本来就应该**答 `content-length: 0`——服务器没做错，
+**断言挑错了对象**。探针量出来：
+
+| 请求的资源 | `content-length` | `Number(...) > 0` |
+| --- | --- | --- |
+| `account-CVWQYgxe.js`（17 KB） | 17268 | true |
+| `api.articles._slug.like-BvRk9kiK.js`（0 字节） | **0** | **false** |
+
+旧规则到底有多脆，可以**穷举**：把目录顺序打乱成 200 种，旧规则有
+**79 次（40%）**挑中空 chunk。这和 CI 上「两次都红」的频率是**吻合**的——
+它不是随机的，是**看运气**，而运气在 CI 上连着输了两次。
+
+修法是**按名字排序、取第一个非空的**：于是每台机器选的都是**同一个**资源，
+而且**与目录顺序无关**。负向注入（让服务器不答 `content-length`）报出
+**同样的** `false == true`，证明闸门没有因为这次修改而变松。
+
+| 环境 | 修复前 | 修复后 |
+| --- | --- | --- |
+| Bun（该文件单独重跑） | 本机 0/15，CI 连续 2 次红 | **0/15 失败** |
+| Node（该文件单独重跑） | 本机 0/10 | **0/10 失败** |
+
+这条和 6.3 是**同一种病**：**断言在错误的时刻、或者对错误的对象取值**。
+产品的行为（0 字节资源答 `content-length: 0`）从一开始就是对的。
 
 #### 7. 这一轮**没有**证明的事
 
