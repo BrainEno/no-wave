@@ -1698,7 +1698,7 @@ Node/Bun 差异」。
 | API 类型 | `pnpm --filter @no-wave/api typecheck` | 通过 |
 | Web 层测试 | `pnpm --filter @no-wave/web-rr test` | **335 个测试：317 通过，0 失败，18 跳过** |
 | 全仓根组（CI `verify` 的门禁） | `pnpm test` | **4210 个测试：3733 通过，1 失败，476 跳过**；唯一的失败是本机 `node_modules` 里缺 `globster`（见 6.1） |
-| CI 全量（`pull_request` run `48540247647`） | GitHub Actions | **17 个 job 全绿**，含 `bun-pilot` 与 `required-checks` |
+| CI 全量（`pull_request` run `48729552338`） | GitHub Actions | **19 个 job 全绿**，含 `bun-pilot`（13m59s）与 `required-checks` |
 | 全仓类型 | `pnpm typecheck` | 通过 |
 | 全仓 lint | `pnpm lint` | 通过 |
 | Web 层线上对照 | `pnpm runtime:web-wire-parity` | Node/Bun **一致**（6 个场景逐字节） |
