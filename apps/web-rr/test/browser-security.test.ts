@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readdir } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import { startMockRestApi } from "../mocks/rest-api.ts";
 import { startProductionWeb } from "./support/production-web.ts";
@@ -97,11 +97,36 @@ test("redirects, health JSON, malformed requests and unauthorized resources all 
   }
 });
 
+/**
+ * The asset the test serves, per extension.
+ *
+ * The build also emits **empty** chunks for the routes that have no client
+ * code, and the directory order is the filesystem's, not a contract — so
+ * "the first `.js` in the directory" is one of those empty chunks on some
+ * machines and a real one on others. An empty asset legitimately answers
+ * `content-length: 0`, so the choice would decide whether the assertions
+ * about a served body hold, and it would decide it differently on each
+ * machine.
+ *
+ * The asset under test therefore has to have bytes, and it is chosen by name
+ * so that every machine serves the same one.
+ */
+async function nonEmptyAsset(extension: string): Promise<string | undefined> {
+  const directory = new URL("../build/client/assets/", import.meta.url);
+  const names = (await readdir(directory))
+    .filter((value) => value.endsWith(extension))
+    .sort();
+  for (const name of names) {
+    const stats = await stat(new URL(name, directory));
+    if (stats.size > 0) return name;
+  }
+  return undefined;
+}
+
 test("immutable JS, CSS, fonts and icons have nosniff and restrictive standalone-document policies", async () => {
-  const assets = await readdir(new URL("../build/client/assets/", import.meta.url));
   for (const extension of [".js", ".css", ".woff2"]) {
-    const name = assets.find(value => value.endsWith(extension));
-    assert.ok(name, `the real build contains ${extension}`);
+    const name = await nonEmptyAsset(extension);
+    assert.ok(name, `the real build contains a non-empty ${extension}`);
     for (const method of ["GET", "HEAD"]) {
       const response: Response = await fetch(`${web.origin}/assets/${name}`, { method, headers: { "accept-encoding": "identity" } });
       assert.equal(response.status, 200);

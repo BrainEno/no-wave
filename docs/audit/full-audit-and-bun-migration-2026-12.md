@@ -1451,11 +1451,11 @@ Node.js 走 `sqlite3_close_v2`，永远不会报 `SQLITE_BUSY`，两个运行时
 
 #### 7. 代码量
 
-| 口径 | 本轮前 | 初版（2026-12-08） | 质量返工后（2026-12-04，PR #459） |
-| --- | --- | --- | --- |
-| 原始新增行 | 7895 | 9757 | **11208** |
-| 可执行生产代码 | 2021 | 2537 | **2898** |
-| 保守口径 | 1822 | 2305 | **2647** |
+| 口径 | 本轮前 | 初版（2026-12-08） | 质量返工后（2026-12-04，PR #459） | 本轮后（2026-12-10，PR #460） |
+| --- | --- | --- | --- | --- |
+| 原始新增行 | 7895 | 9757 | **11208** | **11367** |
+| 可执行生产代码 | 2021 | 2537 | **2898** | **2918** |
+| 保守口径 | 1822 | 2305 | **2647** | **2667** |
 
 门槛是 2000 行。初版新增约 600 行可执行生产代码；质量返工再增约 260 行——
 这些行买到的不是功能，而是**闸门自己的可靠性**：四种状态、六类比较分支、
@@ -1471,6 +1471,456 @@ Node.js 走 `sqlite3_close_v2`，永远不会报 `SQLITE_BUSY`，两个运行时
 返工期间这套测试自己抓到一个**真的**缺陷：多个探针与两个运行时共用一个目录时，
 watcher 的运行记录和测试运行器的观察结果**互相污染**，答案取决于探针运行顺序。
 现在每个「能力 × 运行时」有自己的目录。
+
+### J.4h 第七轮迁移：HTTP 生命周期审计（T11，2026-12-10 实现）
+
+前六轮把**契约**定下来了：两个运行时对同一个请求给出**同一个答案**，连接上**只有
+一个答案**，声明了 `close` 的连接**真的**关上。这一轮不再问「两个运行时一样吗」，
+而是问**「这份契约自己站得住吗」**——把传输层从「两个运行时对不对」换成
+「**这个答案对不对**」来审。
+
+审的是 Web 层的传输层守卫（`packages/web-http/src/protocol.node.ts`）与 API 层的
+同类实现（`apps/api/src/transport/rest/protocol.ts`）。方法是**真实 socket**：
+真实的生产 Web 进程、真实的 `ServerResponse`、真实的解析器错误。三个缺陷都是
+**先量出来、再改、再证明改对了**。
+
+#### 1. 缺陷一：迟到的应用答案会**第二次写头**，而运行时**抛异常**
+
+Web 守卫在 `clientError` 里**立刻**写出 canonical `400`，然后应用迟到的
+`writeHead()` 又走到守卫的 `entry.rejected` 分支，那条分支**又调了一次运行时的
+`writeHead`**。此时 header 已经在线上，两个运行时都**抛**（Node：
+`Cannot write headers after they are sent to the client`；Bun 的措辞不同）。
+
+API 层**没有**这个缺陷，原因不在代码风格，而在**答案的所有权**：
+
+| | canonical 答案由谁写出 | 应用迟到 `writeHead` 时 header 在不在线上 |
+| --- | --- | --- |
+| **API** | **应用自己的**响应路径（守卫拦下 `writeHead`/`end`，改写成 canonical） | **不在**——所以那次 `writeHead` **就是** canonical 头，不冲突 |
+| **Web** | **传输层自己**（`clientError` 里立刻写） | **在**——所以那次 `writeHead` 是**第二个头**，运行时抛 |
+
+同样的字节、同样的顺序，两个层级给出两种所有权。修法是让 Web 守卫和 API 守卫
+**一样**：canonical 答案已经上线之后，迟到的应用答案**安全地丢弃**（no-op），
+不写第二个头。API 侧也补了同一条护栏（`headersSent` 时不再写第二个头），
+并给 API 的 `write` 补了同样的所有权：canonical 答案有自己的 `content-length`，
+迟到的 body 混进去会让客户端读到一个**长度对不上**的 body。
+
+两个守卫的「迟到答案」行为现在一致：**不抛异常、不产生第二个答案**。
+
+回归测试用的是**真实 `ServerResponse`**（不是替身）——替身不会在第二次
+`writeHead` 时抛异常，所以替身**证明不了**这件事。断言只问「抛没抛」，不问
+「抛的是什么」：两个运行时的措辞不同，问措辞就是问机器。
+
+#### 2. 缺陷二：解析器抱怨**后面**的字节时，应用的答案被**腰斩**
+
+这是本轮**唯一一个客户端看得见**的缺陷。
+
+请求**整个到了**（`webMessageArrivedWhole` 为真），解析器随后抱怨的是**它后面**
+的字节。按 ADR 0064 §32，这种情况下**应用的答案成立**，连接在答案上线**之后**
+关闭。但 Web 守卫的 `clientError` 无条件调用 `current.release()`，而
+`release()` 会 `runtimeEnd()`——**在应用还在写的时候就把响应结束了**。
+
+生产 Web 进程实测（上游被故意拖住，渲染要 5 秒）：
+
+| 客户端发的字节 | 修复前 | 修复后 |
+| --- | --- | --- |
+| `GET / HTTP/1.1` + `Host` | `503`，**15614 字节** | `503`，**15614 字节** |
+| 同样的请求**后面跟一段垃圾** | `200 OK`，**`Content-Length: 0`**，body **空** | `503`，**15614 字节** |
+
+客户端要的是一个 15 KB 的错误页，它拿到的是**一个空的 200**。守卫的注释写着
+「应用的答案成立，连接在答案上线之后关闭」——实现和注释说的不是一回事。
+
+修法：`clientError` 在**请求整个到了**的时候**不释放**答案。答案由应用自己写完，
+`finish` 事件再把那条被解析器弄坏的连接关掉。API 层本来就是这个行为
+（它的 `clientError` 不释放），所以这一处是 Web 层向 API 层**对齐**。
+
+#### 3. 缺陷三：等解析器的那段等待是**忙等**，一个客户端就能占住一个核
+
+Web 守卫等解析器开口，用的是 `setImmediate` **轮询**：
+
+```ts
+const releaseWhenTheParserHasSpoken = (): void => {
+  /* ... */
+  setImmediate(releaseWhenTheParserHasSpoken);   // 一直转到解析器说话
+};
+```
+
+只要**请求声明了 body 而客户端不发**，应用先答了、答案被扣住，这段轮询就一直转。
+生产 Web 进程实测（20 个客户端声明 `Content-Length: 1000` 然后什么都不发）：
+
+| | 3 秒窗口内的 CPU | 客户端拿到的答案 |
+| --- | --- | --- |
+| **修复前** | **2.95 秒**（≈ 一个核的 **98%**） | **没有**（要等到请求超时） |
+| **修复后** | **0.26 秒**（一次性开销；9 秒窗口只有 0.34 秒） | 请求超时时的 `408`（8.1 秒） |
+
+0.26 秒是**一次性**的（框架首次加载路由），不是循环——9 秒窗口只多到 0.34 秒，
+剩下的 0.08 秒是超时处理本身。生产默认 `WEB_REQUEST_TIMEOUT_MS` 是 60 秒，
+也就是说**修复前**一个客户端开 20 条连接就能占住一个核**一分钟**，而这只需要
+「声明一个 body 然后不发」。
+
+轮询换成了**事件**——但**第一次换错了**。换上去的那个信号叫 `readable`，
+它确实是事件、两个运行时都发、也确实不占 CPU；可是它**把应用的 body 拿走了**。
+CPU 曲线看起来是修好的，代价落在**别的**地方，而且**不落在 CPU 上**。这一段
+的修法见下一节。
+
+修复后 CPU 从 2.95 秒降到 0.26 秒，**且**与 wall time 无关。
+
+#### 4. 缺陷四：守卫生成的 `readable` 监听**把应用的 body 拿走了**
+
+上一节把忙等换成了 `readable`。`readable` 是**事件**，两个运行时都发，CPU
+也降下来了——可它**不是免费的**：Node 自己的文档写着，`'readable'` **优先于**
+`'data'`。一个挂了 `'readable'` 监听的请求**停止流动**，应用的 `'data'` 监听
+就再也收不到 body。
+
+Node 的源码说得很直白（`lib/internal/streams/readable.js`）：
+
+```js
+} else if (ev === 'readable') {
+  if ((state[kState] & (kEndEmitted | kReadableListening)) === 0) {
+    state[kState] |= kReadableListening | kNeedReadable | kHasFlowing;
+    state[kState] &= ~(kFlowing | kEmittedReadable);   // ← 流动被清掉了
+```
+
+真实 socket 实测（Node 24.24.0 与 Bun 1.4.5 **结论相同**）：
+
+| 守卫的监听 | 应用的 `data` 次数 | 应用读到的 body |
+| --- | --- | --- |
+| 无（基线） | **1** | `bodybody` |
+| `end` | **1** | `bodybody` |
+| **`readable`** | **0** | **空** |
+
+而且**挂载时机**救不了它：`readable` 先挂、`data` 后挂、`data` 先挂、
+`readable` 后挂（晚了 150 ms），**四种组合里只有「晚挂」**能拿到完整 body，
+而「晚挂」恰好是生产接线里**用不上**的那种（守卫在框架之前拿到请求）。
+
+生产接线里这一条是致命的：守卫的 `readable` 与 React Router 的 body pump
+（`@remix-run/node-fetch-server` 用的是 `req.on("data")` + `req.once("end")`）
+抢同一条流，**应用永远等不到 body**，于是**永远不回答**。把守卫退回
+`readable` 之后，真实生产 Web 进程实测：
+
+| | 应用读到的 body | 客户端 10.7 秒内拿到的答案 |
+| --- | --- | --- |
+| **`readable`（上一节的修法）** | **空**（`'' !== 'bodybody'`） | **没有**（线上一个字节都没有） |
+| **本节的修法** | `bodybody` | `201`，body 原样回来 |
+
+**这一条比忙等更坏**：忙等至少**自己占自己的核**，看得见；这一条把一个**正常
+的 POST 变成一个没有答案的请求**，而 CPU 曲线是平的。
+
+##### 4.1 找一个「不抢 body」的信号：逐条量出来的
+
+守卫要等的其实是「解析器把消息读完了」。逐条量过所有候选：
+
+| 候选 | 为什么不成立 |
+| --- | --- |
+| `request.complete` | 是**属性**，不是事件。读它就得**轮询**，那就是上一节的忙等。 |
+| `request.on("end")` | 只在**应用把 body 读完**时触发。应用要是没读（先答了），就**没有人读**，`end` 永远不来（Node 的 `_dump()` 要等响应结束，而响应正被守卫**扣着**）。 |
+| `request.socket.on("data")` | Node **看得见**，**Bun 看不见**。不可移植。 |
+| `request.on("readable")` | 本节：抢应用的 body。 |
+| `request.on("close")` | 在 `end` 之后，而且连接断了也会发，分不出「读完」和「断了」。 |
+
+##### 4.2 修法：**听解析器自己说话**
+
+Node 的解析器在消息读完的那一刻做**两件事**（`lib/_http_common.js`）：
+
+```js
+function parserOnMessageComplete() {
+  ...
+  stream.complete = true;   // 属性
+  stream.push(null);        // 请求自己这条流的结尾
+}
+```
+
+第二件就是**请求流的 EOF**——「消息到齐」的那一刻。运行时是**在请求对象上**
+调 `push` 的，所以传输层只要**盯住这一处调用**就能听见解析器：
+
+```ts
+export function watchForWholeMessage(request, onWhole) {
+  const original = request.push;
+  request.push = function (chunk, encoding) {
+    const pushed = original.call(this, chunk, encoding);
+    if (chunk === null) onWhole();   // ← 解析器读完消息了
+    return pushed;
+  };
+}
+```
+
+这条路径**不碰流的流动**，**不碰应用的 body**，**不轮询**。Bun 做的是**同一件事**、
+在**同一个时刻**、可观察到的结果也一样（实测，真实 socket）：
+
+| 场景 | Node 24.24.0 | Bun 1.4.5 |
+| --- | --- | --- |
+| body 一次写完 | 应用收到 `bodybody`；watch 与 `complete=true` **同一刻** | 同 |
+| body 分两次写 | 应用收到 `bodybody`；watch 在**第二段**到达时触发 | 同 |
+| body **永不到** | 应用收到 **0 字节**；watch **不**触发；CPU ≈ **0** | 同 |
+| 畸形 chunk | watch **不**触发；`clientError` 触发 | 同 |
+
+生产进程实测（20 个客户端声明 `Content-Length: 1000` 然后什么都不发）：
+
+| 窗口 | CPU | 客户端拿到的答案 |
+| --- | --- | --- |
+| 3 秒 | **0.40 秒** | 没有（要等请求超时） |
+| 9 秒 | **0.66 秒** | `408 Request Timeout`，**8075 ms** |
+
+##### 4.3 这一轮的回归，两层
+
+| 层次 | 测试 | 退回 `readable` 之后 |
+| --- | --- | --- |
+| 单元（**真实服务器 + 真实 socket**） | `the guard leaves the application's body alone` | `'' !== 'bodybody'` |
+| **生产**（真实生产 Web 进程 + 裸 socket） | `the production application receives the whole body` | **10.7 秒一个字节都没有** |
+
+对照组也留在仓库里：`the way the transport used to watch the parser took the
+body's place`——它把 `readable` 的后果**固定**成一个断言（应用收到 `''`），
+这样被否决的方案**不会**在将来悄悄回来。
+
+#### 5. 这一轮自己的测量纪律：探针自己写错，比结论写错更贵
+
+第二轮对抗探针里，Web 层原本复用 API 的 `/health`，而 Web 层服务的是
+`/healthz`。把路径改成变量时，**双引号**字符串里的 `${path}` 是**字面量**，
+不是插值——于是探针发出去的是 `GET http://audit${path} HTTP/1.1`，一个**畸形**
+的绝对形式目标。Node 的解析器拒绝它、Bun 的解析器接受它，探针于是报出「一处
+Node/Bun 差异」。
+
+**那处差异是探针自己造的**，不是产品的。改回模板字符串后，两个层级各 12 个
+对抗场景重新回到 **0 处差异**。这条纪律和 T9 的「两边的 `PATH` 必须一样」是
+同一条：**先证明量具本身是对的，再信它的读数**。
+
+顺带量到的一件事：**绝对形式的目标（`GET http://host/path HTTP/1.1`）在两个
+运行时下都被接受**，两个层级都给同一个答案（应用的 `404`）。它**不是**缺陷，
+和星号形式（`OPTIONS *`，两个运行时**相反**）不是一回事。
+
+#### 6. 这一轮的证据
+
+| 验证 | 命令 | 结果 |
+| --- | --- | --- |
+| Web 包测试 | `pnpm --filter @no-wave/web-http test` | **623 通过**，0 失败 |
+| Web 包测试（Bun） | `pnpm --filter @no-wave/web-http test:bun` | **623 通过**，0 失败 |
+| Web 包类型 | `pnpm --filter @no-wave/web-http typecheck` | 通过 |
+| API 单元测试 | `pnpm --filter @no-wave/api test:unit` | **945 通过**，0 失败 |
+| API 类型 | `pnpm --filter @no-wave/api typecheck` | 通过 |
+| Web 层测试 | `pnpm --filter @no-wave/web-rr test` | **335 个测试：317 通过，0 失败，18 跳过** |
+| 全仓根组（CI `verify` 的门禁） | `pnpm test` | **4210 个测试：3733 通过，1 失败，476 跳过**；唯一的失败是本机 `node_modules` 里缺 `globster`（见 6.1） |
+| CI 全量（`pull_request` run `48729552338`） | GitHub Actions | **19 个 job 全绿**，含 `bun-pilot`（13m59s）与 `required-checks` |
+| 全仓类型 | `pnpm typecheck` | 通过 |
+| 全仓 lint | `pnpm lint` | 通过 |
+| Web 层线上对照 | `pnpm runtime:web-wire-parity` | Node/Bun **一致**（6 个场景逐字节） |
+| API 层线上对照 | `pnpm runtime:api-wire-parity` | Node/Bun **一致** |
+| 对抗探针（两轮） | 仓库外脚本，真实生产进程 | 各 12 场景，**0 处差异** |
+| 已发布的迁移代码量产物 | `node docs/audit/runtime-migration-lines.ts` | 重新发布：**2918** 行（保守口径 **2667**），门槛 2000 |
+| Web 层测试（Bun） | `bun scripts/test-bun.ts web` | **335 个测试：317 通过，0 失败，18 跳过**（连跑 3 次全绿） |
+| 容量归还用例的确定性 | 该用例单独重跑 | Bun **0/20 失败**、Node **0/15 失败**（修复前 Bun 5–7/20 失败） |
+| 容量归还用例的负向注入 | 让被取消的请求泄漏容量 | **报出**「The upstream capacity was never returned: the data lane still holds its slot.」 |
+| 静态资源 `content-length` 用例的确定性 | 该文件单独重跑 | Bun **0/15 失败**、Node **0/10 失败**（修复前 CI 连续 2 次红） |
+| 静态资源 `content-length` 用例的负向注入 | 让服务器不答 `content-length` | **报出**同样的 `AssertionError: false == true` |
+
+> 运行时说明：仓库要求 `node >=24 <25`。系统自带的 Node 22.22.3 会让
+> `apps/api/src/transport/rest/json-collection.test.ts` 的 7 个用例以
+> `Promise resolution is still pending but the event loop has already resolved`
+> 失败——**在 HEAD 上也一样失败**，与本轮改动无关。本表的数字全部用
+> **Node 24.24.0** 量。
+
+四个新回归测试都**先证明自己会失败**：把守卫逐条退回旧实现后，它们分别报出
+
+- `writeHead threw: Cannot write headers after they are sent to the client`；
+- `the application's body reaches the client`（断言失败，body 被腰斩）；
+- `the wait used 0.98 of a core (idle: 0.01)`；
+- `'' !== 'bodybody'`（单元）与 **10.7 秒一个字节都没有**（生产进程）。
+
+##### 6.1 Bun 全量里的三个失败：**只有一个**是这一轮造成的
+
+这一轮也跑了 Bun 的全量套件（`bun scripts/test-bun.ts root`，455 个文件）。三个失败
+里**只有一个**是这一轮造成的，而且**不是**偶发：
+
+| 失败 | 是什么 | 单独重跑 |
+| --- | --- | --- |
+| `the published artifact is the tool's own output` | **这一轮造成的**：已发布的迁移代码量产物记着每个文件的 sha256，本轮改了 `apps/api/src/transport/rest/protocol.ts` 与 `packages/web-http/src/protocol.node.ts`，产物就**过期**了 | 重新发布产物后**通过**（Node 与 Bun 都是 3/3） |
+| `two actual monitor processes serialize the whole scrape …` | J.4f 第 9 节记过的**偶发**用例，**与这一轮无关**（监控那条链不碰传输守卫） | **通过**（见下） |
+| `knip's glob walker runs on the non-recursive engine …` | **环境**：本机 `node_modules` 里没有 `globster`（它在 lockfile 里，CI 的 `pnpm install --frozen-lockfile` 会装上） | 仍是同一个「找不到包」 |
+
+第一条是这一轮**真正该记住**的一条：审计发布的数字和产物**必须跟着代码走**。
+产物过期**不会**让产品出错，但它会让**闸门**失败——而这正是产物存在的理由：
+一个和交付对不上的数字，比没有数字更糟。这一轮改了迁移范围内的两个生产文件，
+所以产物被重新发布（**2898 → 2918** 行，保守口径 2647 → 2667，门槛 2000），
+ADR 0065 与 J.4 的代码量表也跟着改。
+
+第二条是**负载**敏感，不是不确定：它在 `monitor-process.test.ts:51` 的
+`assert.equal(active, 0)` 上失败——子进程退出后，**服务端**的 socket `close`
+事件是**异步**送达的，测试却同步地断言它已经发生。量出来的分布：
+
+| 环境 | Bun | Node |
+| --- | --- | --- |
+| 机器**空闲**（连续 20 次） | **20 通过 / 0 失败** | **20 通过 / 0 失败** |
+| 机器**有负载**（同时在跑全量套件） | 连续 10 次里 **7 次失败** | 未单独测 |
+
+这一轮**没有**去改它：一个与本轮无关、CI 上基线提交 `29e68542` 是**绿的**的
+偶发用例，不该混进这一轮的 diff。把它量清楚、记下来，就够了。
+（**这一条后来变了**：同类的另一个偶发用例在 `bun-pilot` 上真的变红了，
+这一轮把它**修掉了**——见 6.3。）
+
+##### 6.2 CI 上同一次提交的两次 Bun 全量：一次绿，一次红
+
+同一个提交 `dd957198` 跑了两个 workflow：`pull_request`（run `48540247647`）和
+`push`（run `48540236046`）。结果**不一样**：
+
+| job | step | `pull_request` | `push` |
+| --- | --- | --- | --- |
+| `bun-pilot` | 10：`packages/web-http` 全量 | **通过** | **通过** |
+| `bun-pilot` | 11：根组全量 | **通过** | **通过** |
+| `bun-pilot` | 12：**Web 组全量** | **通过** | **失败** |
+| 其余全部 job | | **全绿** | `verify` 等全绿 |
+
+step 11 两次都**过了**，说明这一轮修的**产物过期**确实修好了——那是这一轮
+**唯一**能造成确定性失败的原因。step 12 那一次失败在
+`apps/web-rr/test/upstream-runtime.test.ts` 的
+`a real browser disconnect cancels its pending upstream and returns its
+physical capacity`：客户端断开后，服务器要在 **2000 毫秒**内取消上游请求并
+释放容量。
+
+这一轮**证明**了它与本轮无关，用的是**负向对照**：把这一轮改过的两个生产文件
+（`packages/web-http/src/protocol.node.ts` 与 `apps/api/src/transport/rest/protocol.ts`）
+**退回基线版本**，其余不动，同一条命令各跑 15 次：
+
+| 生产代码 | 通过 | 失败 |
+| --- | --- | --- |
+| 本轮的 HEAD | 11 | **4** |
+| 基线版本（负向对照） | 11 | **4** |
+
+**一模一样**。所以它是一个**先于**这一轮就存在的偶发用例，而这一轮只是**撞上了**
+它——就像 J.4f 第 9 节记的那一条一样。
+
+这也是为什么 `bun-pilot` **不在** `required-checks` 的名单里：仓库的策略是
+「Node 套件才是门禁，Bun 升级不能卡住合并」。`required-checks` 在
+`pull_request` 那次**通过**了，`verify`、`postgres-integration`、`local-dev-chain`、
+`react-router-prototype`、`portable-stack`、`container-image`、`e2e`、
+`full-local-suite` **全部**成功。
+
+##### 6.3 那个偶发用例：这一轮**修掉了**，而且是**先量清楚**才动的
+
+上一小节说「这一轮没有去修那个偶发用例」。那是**在 `bun-pilot` 还没因为它变红
+之前**的判断。后来 `bun-pilot` 的 step 12（Web 组全量）**真的**因为它失败了，
+而失败率是 **5/20 到 7/20**——一个三成概率红的 job 不叫「偶发」，叫「坏的」。
+所以这一轮把它**修掉了**，并且修之前先把**根因**量出来。
+
+**先量清楚它不是本轮引入的**（基线 `a4a8039f` vs 本轮 HEAD，同一条命令各 20 次）：
+
+| 代码 | Bun | Node |
+| --- | --- | --- |
+| 基线 `a4a8039f` | **7/20 失败** | — |
+| 本轮 HEAD | **5/20 失败** | **0/20 失败** |
+
+**同一个用例、同一种失败**（`a real browser disconnect cancels its pending
+upstream and returns its physical capacity`）。基线比本轮还**更容易**失败，所以
+它**先于**这一轮存在；这一轮只是撞上了它。
+
+**再量清楚它到底在断什么。** 失败点是
+`web_upstream_active{lane="data"} 0` 断言不成立：同一个读取里
+`outcome="cancelled"` **已经是 1**（取消被观察到了），但**槽位还在**。用探针
+把两件事分开量（真实生产进程，12 次）：
+
+| 观察 | 结果 |
+| --- | --- |
+| 容量**最终**会回来吗 | **12/12 会回来**，never = 0 |
+| 回来得比「对端看见 socket 关闭」晚多少 | **2–9 毫秒** |
+| 立刻读取时就已经是 0 吗 | **10/12 是**，2/12 不是 |
+
+所以产品**没有漏容量**：槽位是在**被取消的上游调用真正退栈之后**才归还的，
+这正是 `upstream-release.ts` 写明的设计（「槽位归还原语的上游操作**真的结束**
+为止」）。而对端看见 socket 关闭，只能证明**socket 死了**，证明不了**本进程
+已经释放了槽位**。两者在 Bun 上差几毫秒——**测试在错误的时刻采样**，不是
+产品错了。
+
+于是修的是**测试**，不是产品：把「立刻读一次」换成「**有界等待**这个状态，然后
+只断言一次」。等待是限流安全的——`/internal/upstream-metrics` 自带
+**60 次/分钟**的请求预算，所以轮询间隔是 200 毫秒、期限 5 秒（最多 25 次），
+而且端点的 429 被当成「**还没观察到**」而不是答案。
+
+**这个闸门仍然能抓住真的回归**，用**负向注入**证明：让**被取消的请求**泄漏它的
+容量（`packages/web-http/src/upstream.ts` 的 `finally { release.finish(); }`
+在 `signal.aborted` 时跳过），同一个用例报出
+
+```
+The upstream capacity was never returned: the data lane still holds its slot.
+```
+
+改完之后：
+
+| 环境 | 修复前 | 修复后 |
+| --- | --- | --- |
+| Bun | 5–7/20 失败 | **0/20 失败** |
+| Node | 0/20 失败 | **0/15 失败** |
+| Bun Web 组全量 | 偶发红 | **317 通过 / 0 失败 / 18 跳过** |
+
+这条修法的**纪律**和这一轮其余部分一样：**先证明自己会失败**。负向注入在
+这里不是「注入一个假缺陷」，而是把「容量不归还」这个**真的**后果造出来，
+看闸门是否拦得住——它拦住了，而且报出人能读懂的话。
+
+##### 6.4 第二个失败：**目录顺序**决定了断言的成败
+
+修好 6.3 之后，`bun-pilot` 的 step 12（Web 组全量）**还是红的**，而且是
+**连续两次**红在同一处：`apps/web-rr/test/browser-security.test.ts:111`，
+`AssertionError: false == true`。
+
+CI 的 job 日志存在 Azure blob 上，本沙箱的出网白名单够不到，所以证据是
+从 **check-run 的注解**里拿到的——注解带着文件、行号和断言文本，够定位。
+
+那一行是这个断言：
+
+```ts
+assert.ok(Number(response.headers.get("content-length")) > 0);
+```
+
+而它上面的那行是：
+
+```ts
+const name = assets.find(value => value.endsWith(extension));
+```
+
+**这就是根因。** 构建产物里，除了真正的客户端 chunk，还有 **48 个 0 字节的
+`.js` chunk**——那些**只在服务端渲染**的路由没有客户端代码，Vite 就为它们
+各发一个空文件。`readdir` 返回的顺序是**文件系统的**，不是契约，所以
+「目录里第一个 `.js`」在不同机器上是**不同的文件**：本机恰好是 17 KB 的
+`account-CVWQYgxe.js`，CI 上是某个 **0 字节**的 chunk。
+
+而 0 字节的资源**本来就应该**答 `content-length: 0`——服务器没做错，
+**断言挑错了对象**。探针量出来：
+
+| 请求的资源 | `content-length` | `Number(...) > 0` |
+| --- | --- | --- |
+| `account-CVWQYgxe.js`（17 KB） | 17268 | true |
+| `api.articles._slug.like-BvRk9kiK.js`（0 字节） | **0** | **false** |
+
+旧规则到底有多脆，可以**穷举**：把目录顺序打乱成 200 种，旧规则有
+**79 次（40%）**挑中空 chunk。这和 CI 上「两次都红」的频率是**吻合**的——
+它不是随机的，是**看运气**，而运气在 CI 上连着输了两次。
+
+修法是**按名字排序、取第一个非空的**：于是每台机器选的都是**同一个**资源，
+而且**与目录顺序无关**。负向注入（让服务器不答 `content-length`）报出
+**同样的** `false == true`，证明闸门没有因为这次修改而变松。
+
+| 环境 | 修复前 | 修复后 |
+| --- | --- | --- |
+| Bun（该文件单独重跑） | 本机 0/15，CI 连续 2 次红 | **0/15 失败** |
+| Node（该文件单独重跑） | 本机 0/10 | **0/10 失败** |
+
+这条和 6.3 是**同一种病**：**断言在错误的时刻、或者对错误的对象取值**。
+产品的行为（0 字节资源答 `content-length: 0`）从一开始就是对的。
+
+#### 7. 这一轮**没有**证明的事
+
+- **没有**证明迟到的应用 `writeHead` 在**当前**的生产 Web 接线里会抛：守卫在
+  消息没到齐时会把应用的头**扣住**，而 React Router 在响应已关时**自己跳过**
+  发送（`sendResponseForRequest` 的 `isResponseClosed()`）。所以这个缺陷在生产
+  接线里被**掩盖**了——但它属于**传输层的公开表面**，任何按契约「先答后写」的
+  消费者都会撞上。测试用的是**真实 `ServerResponse`**，因为替身不会抛。
+- **没有**证明 `request.push(null)` 是**受支持的公开契约**：它是 Node 解析器的
+  内部做法（`lib/_http_common.js` 的 `parserOnMessageComplete`），Bun 实测**一致**，
+  但两个运行时都**没有把它写进文档**。这一层守的是「传输层听解析器自己的
+  EOF」——如果将来某个运行时改了内部机制，这个监听会**静默地不再触发**，
+  症状是「答案一直扣着，直到超时」。可以再加一层防护（`request.complete`
+  仍然可读，只是不再被轮询），但那正是本轮**否决**的忙等，所以本轮**没有**加。
+- **没有**把 API 与 Web 在「body 永不到」时的**答案时机**对齐：API 在下一个
+  事件循环就答，Web 要等解析器开口（或请求超时）。这是**两个层级之间**的差异，
+  不是两个运行时之间的差异；ADR 0063/0064 各自规定了自己那一层的规则，本轮
+  没有改这个取舍。
+- **没有**量 Worker 层（`apps/worker/`）的关闭顺序与队列/数据库生命周期。
 
 ### J.5 代码证据索引
 
@@ -1492,6 +1942,8 @@ watcher 的运行记录和测试运行器的观察结果**互相污染**，答�
 | 状态行的短语由调用方给 | `packages/web-http/src/protocol.node.ts`（`standardReasonPhrase`） |
 | `writeHead` 是**合并**语义 | `packages/web-http/src/protocol.node.ts`（`clearResponseHeaders`） |
 | `request.complete` 对无 body 的请求太晚 | `packages/web-http/src/protocol.node.ts`（`webMessageArrivedWhole`） |
+| 守卫等的是**解析器自己的 EOF** | `packages/web-http/src/protocol.node.ts`（`watchForWholeMessage`）、`packages/web-http/test/protocol.test.ts`（真实 socket 回归）、`apps/web-rr/test/protocol-body.test.ts`（生产回归） |
+| `readable` 会**抢走**应用的 body | `packages/web-http/test/protocol.test.ts`（对照组）、`docs/audit/full-audit-and-bun-migration-2026-12.md`（J.4h 第 4 节） |
 | 日志里的端口在说谎 | `apps/web-rr/server.ts`（`server.address().port`） |
 | Web 层的线上字节对照闸门 | `scripts/runtime-web-wire-parity.ts`（闸门）、`scripts/lib/web-wire-parity.ts`（比较逻辑）、ADR 0064 |
 | Web 层未读 body 即拒绝 | `apps/web-rr/app/lib/crawl-response.server.ts`（405 路径）、`apps/web-rr/upstream/intake.ts`（销毁未读请求） |

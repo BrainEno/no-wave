@@ -317,6 +317,78 @@ export function webMessageArrivedWhole(request: IncomingMessage): boolean {
 }
 
 /**
+ * The shape of the request's own `push`, which is how the parser fills the
+ * request's stream.
+ *
+ * `Parameters` is used rather than a written-out `any`: the type is the
+ * runtime's, and the runtime's is what the transport has to keep working
+ * with.
+ */
+type RequestPush = IncomingMessage["push"];
+
+/**
+ * Watch the request for the moment the parser finishes the message.
+ *
+ * **The parser announces it, and this is how the transport hears it.**
+ *
+ * `request.complete` says whether the parser finished the message, but it is
+ * a **property**: nothing announces the moment it flips. A transport that
+ * asks for it in a loop spends a whole core on every connection waiting for
+ * a body that never comes — and a client only has to open a few of those to
+ * take the process down. Asking for it *once* per turn of the event loop is
+ * the same thing with extra steps.
+ *
+ * The other way round is worse. Node's own documentation says that
+ * `'readable'` takes precedence over `'data'`: a request with a `'readable'`
+ * listener stops flowing, and the application's `'data'` listener never sees
+ * the body. Measured against a real socket, under **both** runtimes, the
+ * application received **zero bytes** — the transport's own watcher had taken
+ * the body away from the application. A transport that watches the parser
+ * this way is not watching the parser; it is stealing the request.
+ *
+ * So the transport watches the parser where the parser speaks. Node's parser
+ * does two things when it finishes a message (`lib/_http_common.js`):
+ *
+ *     stream.complete = true;
+ *     stream.push(null);
+ *
+ * The second is the end of the request's own stream, and it is the moment
+ * the message is whole. The runtime calls `push` **on the request**, so the
+ * transport can hear the parser by watching that one call — without taking
+ * the stream's flow away and without touching the application's body.
+ *
+ * Bun does the same thing at the same point: measured against a real socket,
+ * the application still received every byte of the body, and the watch fired
+ * exactly when the parser finished the message. That is what makes it a
+ * contract rather than a detail of one runtime.
+ *
+ * The watch is installed before the parser can finish the message: the
+ * runtime emits the request's event, the application takes the request, and
+ * only then does the parser reach the end of it.
+ */
+export function watchForWholeMessage(
+  request: IncomingMessage,
+  onWhole: () => void,
+): void {
+  const original: RequestPush = request.push;
+  // A stand-in for the request may not have one. Without it there is
+  // nothing to watch, and the transport waits for the parser's complaint
+  // instead.
+  if (typeof original !== "function") return;
+  const watched: RequestPush = function watchedPush(
+    this: IncomingMessage,
+    chunk: Parameters<RequestPush>[0],
+    encoding?: Parameters<RequestPush>[1],
+  ): boolean {
+    const pushed = original.call(this, chunk, encoding);
+    // `null` is the end of the stream: the parser has finished the message.
+    if (chunk === null) onWhole();
+    return pushed;
+  };
+  request.push = watched;
+}
+
+/**
  * Whether the parser gave up on this request.
  *
  * A request the parser rejected is *aborted*: the message never arrived
@@ -489,6 +561,23 @@ export function createWebProtocolGuard(): WebProtocolGuard {
       let released = false;
       /** Whether the application has finished writing its answer. */
       let ended = false;
+      /**
+       * Whether the application has answered and the answer is waiting for
+       * the parser.
+       *
+       * Until the application has answered, there is nothing to wait for:
+       * the request's bytes may arrive at any time, and the answer is the
+       * application's to write.
+       */
+      let waitingForTheParser = false;
+
+      /**
+       * Whether the transport's canonical answer is already on the wire.
+       *
+       * It is written **once**. The contract is one answer per request, and
+       * a second write would be a second answer.
+       */
+      let canonicalSent = false;
 
       /**
        * Write the transport's canonical answer.
@@ -499,6 +588,8 @@ export function createWebProtocolGuard(): WebProtocolGuard {
        * it too.
        */
       const writeCanonical = (): void => {
+        if (canonicalSent) return;
+        canonicalSent = true;
         if (!response.headersSent) {
           // The application's own headers are taken off first: the
           // canonical answer replaces the application's answer, and a
@@ -590,21 +681,17 @@ export function createWebProtocolGuard(): WebProtocolGuard {
        * loop *after* that.
        *
        * The answer therefore waits for the parser to **say something**,
-       * rather than for a fixed amount of time. Three things say it:
+       * rather than for a fixed amount of time. Two things say it:
        *
        *   - the parser rejected the request (`clientError`), and the
        *     canonical answer replaces the application's;
-       *   - the request's body arrived whole (`readableEnded`), and the
-       *     application's answer is the right one;
-       *   - the request's stream ended without its body arriving, and the
-       *     parser's complaint is still to come — so the answer waits for
-       *     it, one turn of the event loop at a time, until the parser
-       *     speaks or the connection is over.
+       *   - the parser finished the message, and the application's answer
+       *     is the right one.
        *
-       * The last case is bounded: the connection's own deadline ends it,
-       * and so does the client going away. A request that never finishes
-       * its headers is answered by the runtime's own timeout, and the
-       * transport answers that one too.
+       * The wait is bounded: the connection's own deadline ends it, and so
+       * does the client going away. A request that never finishes its
+       * headers is answered by the runtime's own timeout, and the transport
+       * answers that one too.
        */
       const release = (): void => {
         if (released) return;
@@ -619,12 +706,18 @@ export function createWebProtocolGuard(): WebProtocolGuard {
       };
 
       /**
-       * Wait for the parser, then let the answer out.
+       * Let the answer out if the parser has already spoken.
        *
-       * The parser's complaint arrives on the next turn of the event loop
-       * when the body never arrives, so the wait is repeated until the
-       * parser speaks. Every turn is a chance for the parser to have said
-       * something, and the wait ends as soon as it has.
+       * The parser may have finished the message before the application
+       * answered — a body that arrived with the headers, say — and then
+       * there is nothing to wait for, and the answer goes out at once.
+       *
+       * Otherwise the answer waits, and the wait is an **event**: the
+       * parser's own announcement that the message is whole, or the
+       * parser's complaint. Polling for the complaint would spend a whole
+       * core on every connection that is waiting for a body it never sent
+       * — and a client only has to open a few of those to take the process
+       * down.
        */
       const releaseWhenTheParserHasSpoken = (): void => {
         if (released) return;
@@ -638,8 +731,29 @@ export function createWebProtocolGuard(): WebProtocolGuard {
           release();
           return;
         }
-        setImmediate(releaseWhenTheParserHasSpoken);
+        // The parser has not spoken yet, so the answer waits for it. The
+        // watch below is what wakes the answer up.
       };
+
+      /**
+       * The parser announces that the message is whole, and the answer that
+       * was waiting for that goes out now.
+       *
+       * The watch is the parser's own announcement — the end of the
+       * request's stream — and not a question asked on every turn of the
+       * event loop. A request whose body never arrives leaves the answer
+       * waiting, and the waiting costs nothing: the process is idle until
+       * the parser speaks or the connection is over.
+       *
+       * The answer is only let out when there **is** an answer waiting. A
+       * request the application has not answered yet has nothing to let
+       * out, and ending the response then would answer a question nobody
+       * asked.
+       */
+      watchForWholeMessage(request, () => {
+        if (released || !waitingForTheParser) return;
+        release();
+      });
 
       // The parser reaches the guard through `clientError`, and it has to be
       // able to let this request's answer out at that moment.
@@ -713,7 +827,17 @@ export function createWebProtocolGuard(): WebProtocolGuard {
         // already, so this call goes straight to the bottom of the chain.
         if (lettingOut) return runtimeWriteHead(...args);
         if (entry.rejected) {
-          runtimeWriteHead(400, webProtocolErrorHeaders());
+          // The transport has already answered this request: the canonical
+          // error is on the wire, because the parser rejected a request
+          // that never arrived whole. The application's answer would be the
+          // second one, and the contract is one answer per request.
+          //
+          // A second head is not quietly ignored by the runtime — it
+          // **throws**. The headers are already out, and both runtimes
+          // refuse to write them twice; only the wording of the refusal
+          // differs. So the late answer is dropped here, and the
+          // application is left with a response whose headers are already
+          // sent — the same thing every other answer path tells it.
           return response;
         }
         if (webMessageArrivedWhole(request)) {
@@ -759,14 +883,15 @@ export function createWebProtocolGuard(): WebProtocolGuard {
           return runtimeEnd(...args);
         }
         // The answer's body is buffered, and the answer waits for the
-        // parser: one turn of the event loop at most, which is where Bun's
-        // parser error arrives and which every answer would have reached
-        // anyway.
+        // parser: the parser's own announcement that the message is whole,
+        // or the parser's complaint. Both are events, and both are the
+        // runtime's own.
         if (args[0] !== undefined && args[0] !== null) {
           heldBody.push(chunkBytes(args[0], args[1]));
         }
         if (!ended) {
           ended = true;
+          waitingForTheParser = true;
           releaseWhenTheParserHasSpoken();
         }
         return response;
@@ -790,11 +915,24 @@ export function createWebProtocolGuard(): WebProtocolGuard {
           // answer is the one on the wire: the application's answer would be
           // about a request that never arrived whole.
           current.rejected = true;
+          // The parser has spoken, so the answer that was waiting for it
+          // can go out now — as the canonical error, because the parser
+          // rejected this request.
+          current.release();
+          return;
         }
-        // The parser has spoken, so the answer that was waiting for it can
-        // go out now — as the canonical error if the parser rejected this
-        // request, and as the application's own answer otherwise.
-        current.release();
+        // The request arrived whole, so the parser's complaint is about
+        // what came *after* it, and the application's answer is the right
+        // one. It is deliberately **not** released here.
+        //
+        // Releasing it would end the response while the application is
+        // still writing it, and the client would get an empty answer
+        // instead of the one the application meant to send: a request that
+        // arrived whole would be answered with a body of zero bytes.
+        // The connection the parser broke is closed once that answer is on
+        // the wire — the `finish` handler in `begin` does that, and it is
+        // the same order the contract states: the answer first, the close
+        // after it.
         return;
       }
       if (served.has(socket)) {
