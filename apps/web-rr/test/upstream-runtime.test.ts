@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { createUpstreamMetricsHandler } from "../upstream/metrics-handler.ts";
 import { startProductionWeb } from "./support/production-web.ts";
 
@@ -59,6 +60,45 @@ test("production SSR and BFF share native telemetry, admission errors and the re
   web.finish(); assert.equal((await first).status, 200);
 });
 
+/**
+ * Wait until the physical admission slot comes back, and return the reading
+ * that proves it.
+ *
+ * The slot comes back when the aborted upstream call has actually unwound,
+ * which is *after* the peer has seen the socket close. The peer closing
+ * proves the socket died; it does not prove that this process has finished
+ * releasing its slot. Under Bun the two land a few milliseconds apart, so
+ * sampling the gauge the instant the socket closes reads the slot as still
+ * held on a correct implementation.
+ *
+ * This waits for that state and then asserts once. It is not a retry of a
+ * failed assertion: the operation already happened, the state has exactly one
+ * value, and a slot that never comes back fails here with its own message.
+ *
+ * The metrics endpoint carries its own request budget, so the poll is slow
+ * enough to stay inside it and a refusal counts as "not observed yet" rather
+ * than as an answer.
+ */
+async function releasedCapacity(origin: string, timeoutMs = 5_000): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  let observed = "";
+  for (;;) {
+    const response = await fetch(`${origin}/internal/upstream-metrics`, { headers: operationsHeaders });
+    const body = await response.text();
+    if (response.ok) {
+      observed = body;
+      if (/web_upstream_active\{lane="data"\} 0/.test(body)) return body;
+    }
+    if (Date.now() >= deadline)
+      throw new Error(
+        observed
+          ? "The upstream capacity was never returned: the data lane still holds its slot."
+          : "The upstream capacity was never returned, and the metrics endpoint never answered.",
+      );
+    await delay(200);
+  }
+}
+
 test("a real browser disconnect cancels its pending upstream and returns its physical capacity", { timeout: 20_000 }, async t => {
   const web = await fixture(t);
   const controller = new AbortController();
@@ -66,7 +106,7 @@ test("a real browser disconnect cancels its pending upstream and returns its phy
   const cancelled = assert.rejects(pending, error => error instanceof Error && error.name === "AbortError");
   await web.started(); controller.abort(); await cancelled;
   await Promise.race([web.closed(), new Promise<never>((_, reject) => setTimeout(() => reject(new Error("The upstream socket survived browser cancellation.")), 2000).unref())]);
-  const text = await (await fetch(`${web.origin}/internal/upstream-metrics`, { headers: operationsHeaders })).text();
+  const text = await releasedCapacity(web.origin);
   assert.match(text, /web_upstream_requests_total\{kind="api",outcome="cancelled"\} 1/);
   assert.match(text, /web_upstream_active\{lane="data"\} 0/);
 });
