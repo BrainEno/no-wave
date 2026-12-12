@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -179,7 +180,11 @@ async function fixture(
     },
     rootTest:
       "node --env-file-if-exists=.env.local --test --test-concurrency=1 root.test.ts",
-    integrationTest: "node --env-file-if-exists=../../.env --test pg.test.ts",
+    // The real API script goes through the launcher and the test discovery,
+    // and both of those put `--test-concurrency=1` in the command. The
+    // fixture spells it out so the shape it produces is the production one.
+    integrationTest:
+      "node --env-file-if-exists=../../.env --test --test-concurrency=1 pg.test.ts",
     webTests: ["test/web.test.ts", "test/server.test.ts"],
     containerName: "no-wave-test-unique",
     password: "temporary-password",
@@ -213,7 +218,10 @@ test("all layers run in order against a private disposable database and clean up
       describe[3]!,
       /\/pnpm\/cli.js --filter @no-wave\/web-rr build/,
     );
-    assert.match(describe[4]!, /--test test\/web.test.ts test\/server.test.ts/);
+    assert.match(
+      describe[4]!,
+      /--test --test-concurrency=1 test\/web.test.ts test\/server.test.ts/,
+    );
     assert.match(
       describe[5]!,
       /^docker run --detach --rm --name no-wave-test-unique/,
@@ -221,7 +229,10 @@ test("all layers run in order against a private disposable database and clean up
     assert.match(describe[5]!, /127\.0\.0\.1::5432/);
     assert.match(describe[6]!, /^docker port /);
     assert.match(describe[7]!, /^docker exec .* pg_isready/);
-    assert.match(describe[8]!, /^\/node --test pg.test.ts/);
+    assert.match(
+      describe[8]!,
+      /^\/node --test --test-concurrency=1 pg.test.ts/,
+    );
     assert.match(describe[9]!, /^docker rm -f no-wave-test-unique/);
     assert.match(describe[10]!, /scripts\/e2e-runner.ts/);
     assert.equal(
@@ -403,6 +414,64 @@ test("an absent container after failed start is not a cleanup failure", async ()
     assert.ok(!f.logs.some((line) => line.includes("Cleanup failed")));
   } finally {
     await f.dispose();
+  }
+});
+
+test("the Web behaviour suite runs one file at a time, like every other group", async () => {
+  // The Web behaviour tests start a production Web server and a mock API per
+  // file, and several of them assert on timing. Node's default file
+  // concurrency is the machine's core count, so on a CI runner the whole
+  // group runs at once and a busy machine answers late — which the
+  // assertions read as a product defect (a 504 where a 401 was promised).
+  //
+  // This is the guard that says so. It is the **negative control** that
+  // matters: the check has to reject the concurrent shape, or it is not a
+  // check.
+  const f = await fixture();
+  try {
+    await runSuite(f.options);
+    const web = f.calls.find((call) => call.args.includes("test/web.test.ts"));
+    assert.ok(web, "the suite runs the Web behaviour tests");
+    assert.ok(
+      web.args.includes("--test-concurrency=1"),
+      `the Web behaviour tests must run one file at a time: ${web.args.join(" ")}`,
+    );
+    // The root and integration groups already say it; the Web group must not
+    // be the one exception.
+    for (const file of ["root.test.ts", "pg.test.ts"]) {
+      const call = f.calls.find((candidate) => candidate.args.includes(file));
+      assert.ok(call, `the suite runs ${file}`);
+      assert.ok(
+        call.args.includes("--test-concurrency=1"),
+        `${file} must run one file at a time: ${call.args.join(" ")}`,
+      );
+    }
+  } finally {
+    await f.dispose();
+  }
+});
+
+test("every group the destructive suite runs is serial, in the real scripts", () => {
+  // The guard above reads the fixture's own command strings. This one reads
+  // the **repository's** scripts — the ones `pnpm test:all` really runs — so
+  // a group that loses its `--test-concurrency=1` is caught here even if the
+  // fixture still spells it out.
+  const root = join(import.meta.dirname, "..");
+  const read = (path: string): { scripts: Record<string, string> } =>
+    JSON.parse(readFileSync(join(root, path), "utf8")) as {
+      scripts: Record<string, string>;
+    };
+  const rootScript = read("package.json").scripts["test"]!;
+  const apiScript = read("apps/api/package.json").scripts["test:integration"]!;
+  for (const [name, script] of [
+    ["root", rootScript],
+    ["api-integration", apiScript],
+  ] as const) {
+    const args = testArguments(script);
+    assert.ok(
+      args.includes("--test-concurrency=1"),
+      `the ${name} group must run one file at a time: ${args.join(" ")}`,
+    );
   }
 });
 

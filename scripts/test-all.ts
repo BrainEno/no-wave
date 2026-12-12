@@ -218,10 +218,28 @@ export async function runSuite(options: SuiteOptions): Promise<void> {
     "Web build failed",
   );
   if (!options.webTests.length) throw new Error("No Web tests found.");
+  // The Web behaviour tests run **one file at a time**, exactly like every
+  // other group in this repository (`nodeTestArguments` sets
+  // `--test-concurrency=1`).
+  //
+  // They have to. Each file starts its own production Web server and its own
+  // mock API, and several of them assert on **timing**: a client address
+  // bridge that must answer from a native ingress context, a subscription
+  // that must reach its upstream and get a 304 back, a session that must be
+  // refused with a 401 rather than a gateway error. Node's default file
+  // concurrency is the machine's core count, so on a CI runner the whole
+  // group runs at once — and a machine that is busy answering four servers
+  // at the same time answers them **late**. The assertions then read the
+  // lateness as a product bug: a 504 where a 401 was promised, a 503 where
+  // a 304 was promised.
+  //
+  // That is not a flaky assertion; it is the suite measuring the runner's
+  // load and calling it a defect. The fix is the one the rest of the
+  // repository already uses: one file at a time.
   await requireSuccess(
     execute,
     {
-      ...run(node, ["--test", ...options.webTests]),
+      ...run(node, ["--test", "--test-concurrency=1", ...options.webTests]),
       cwd: join(cwd, "apps/web-rr"),
     },
     "Web behavior tests failed",
