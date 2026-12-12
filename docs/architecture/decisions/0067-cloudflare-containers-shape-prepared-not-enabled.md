@@ -1,6 +1,6 @@
 # ADR 0067: Cloudflare 容器形态先备好、不启用
 
-- Status: Accepted
+- Status: Proposed — 形状、护栏与操作手册已备好且默认关闭；**数据库边界（API 容器直连 Neon）尚未取得明确批准**，本 ADR 在那之前不构成「已决定启用」
 - Implementation: Partial
 - Date: 2026-12-11
 - 关联：[ADR 0029](0029-one-deployment-path.md)、[ADR 0066](0066-one-production-image-contract-for-both-runtimes.md)、[ADR 0012](0012-portable-web-framework-migration.md)、[hosting qualification](../../roadmap/hosting-qualification.md)
@@ -77,6 +77,11 @@ intercept 调用**自己的 Worker**，由 Worker 再转给 API 容器。访客�
 `DATABASE_URL` 在这个仓库里**本来就**是 Neon 的 pooled URL（见
 [Neon deployment](../../operations/neon-deployment.md)）。容器自己开 TLS 连上去，
 和它在任何其它宿主上的行为完全一样：**不改一行应用代码，不加一个新变量。**
+
+**这一条是待批准的边界。** 「API 容器自己开一条到 Neon 的连接」是一次关于
+**数据库边界**的决定：它决定了数据面流量不再经过平台侧的那一层。本 ADR 写下
+的是形状与证据，**批准权不在文档里**。在得到明确批准之前，这一条按**提案**
+处理——形状仍然是「已备好、未启用」，仓库里也不会出现平台清单，费用仍然是 $0。
 
 Hyperdrive 因此**不在这条路径上**。它仍然是 Worker 侧的能力；薄 Worker 不做
 数据库工作，所以形状里**不声明 Hyperdrive binding**——声明一个用不到的 binding，
