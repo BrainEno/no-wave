@@ -248,7 +248,7 @@ with the remedy for each:
 | `--env-file-if-exists` | honoured | **silently ignored** | No script uses that spelling; the launcher's own option is `--nw-env-file`. |
 | `--watch-preserve-output` | supported | does not exist | The watch flags are chosen per runtime. |
 | `--use-system-ca` | supported | **silently ignored** | Font preparation always runs under Node. |
-| `node:sqlite` | available, `statement.close()` included | available, **`statement.close()` missing** | The adapter never calls it: statements are released by closing the database. |
+| `node:sqlite` | available | available | The adapter never calls `statement.close()`: statements are released by closing the database. Both runtimes now agree that the method is **absent** — Bun never had it, and Node.js removed it in 24.19. |
 | `--watch` restart | a **new** process | a **new** process on Windows; the **same** process on POSIX | On POSIX Bun replaces the running process with a new image of the same program, so everything that process holds survives the restart. Windows has no `execve`, so Bun starts a new one there — and the two runtimes agree. |
 | `node:sqlite` on Windows | closes, and releases the file | closes, and releases the file | The defect that used to make this a difference (Bun left the file locked, `EBUSY`) is **fixed in Bun 1.4.5** and measured on the Windows runner. The API still **refuses to start** under Bun on Windows — as a policy, not a workaround: this repository's data layer has never been run under that combination. |
 | `String.raw` with non-ASCII | correct | escapes to `\uXXXX` | No production code puts non-ASCII text inside `String.raw`. |
