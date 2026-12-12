@@ -32,7 +32,7 @@ jobs:
           version: "10.20.0"
       - uses: actions/setup-node@v7
         with:
-          node-version: "24"
+          node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # Audit both production and development dependencies; a registry failure
@@ -101,7 +101,7 @@ jobs:
           version: "10.20.0"
       - uses: actions/setup-node@v7
         with:
-          node-version: "24"
+          node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # Required real multi-Web refresh tests use the production server bundle.
@@ -146,7 +146,7 @@ jobs:
           version: "10.20.0"
       - uses: actions/setup-node@v7
         with:
-          node-version: "24"
+          node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Apply migrations for ${{ matrix.provider }}
@@ -211,7 +211,7 @@ jobs:
           version: "10.20.0"
       - uses: actions/setup-node@v7
         with:
-          node-version: "24"
+          node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Apply migrations
@@ -276,7 +276,7 @@ jobs:
           version: "10.20.0"
       - uses: actions/setup-node@v7
         with:
-          node-version: "24"
+          node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build and behavior-test the Web application
@@ -316,7 +316,7 @@ jobs:
           version: "10.20.0"
       - uses: actions/setup-node@v7
         with:
-          node-version: "24"
+          node-version-file: .nvmrc
           cache: pnpm
       # pnpm still installs. Bun *can* consume the pnpm lockfile — it migrates
       # it and applies the repository's three patches — but it cannot resolve
@@ -440,7 +440,7 @@ jobs:
           version: "10.20.0"
       - uses: actions/setup-node@v7
         with:
-          node-version: "24"
+          node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - uses: oven-sh/setup-bun@v2
@@ -576,7 +576,7 @@ jobs:
           version: "10.20.0"
       - uses: actions/setup-node@v7
         with:
-          node-version: "24"
+          node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # The command builds the Web app itself, so no separate build step: the
@@ -604,7 +604,7 @@ jobs:
           version: "10.20.0"
       - uses: actions/setup-node@v7
         with:
-          node-version: "24"
+          node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Measure the capacity baseline
@@ -625,7 +625,7 @@ jobs:
           version: "10.20.0"
       - uses: actions/setup-node@v7
         with:
-          node-version: "24"
+          node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build the API image
@@ -950,7 +950,7 @@ jobs:
           version: "10.20.0"
       - uses: actions/setup-node@v7
         with:
-          node-version: "24"
+          node-version-file: .nvmrc
           cache: pnpm
       - run: node scripts/preflight.cjs
       - run: pnpm install --frozen-lockfile

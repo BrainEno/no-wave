@@ -145,12 +145,14 @@ export function measureSqliteSurface(): readonly SqliteSurfaceCheck[] {
       note: "The adapter reads rows as objects; the array form is only optional.",
     });
     checks.push({
-      // The one measured difference: Node.js has it, Bun does not. The
-      // repository never calls it, and this probe is what keeps that true
-      // instead of true by accident.
+      // The one measured difference used to be "Node.js has it, Bun does
+      // not". Node.js 24.19 removed `StatementSync.close()` as well, so the
+      // probe now records that neither runtime offers it. The repository
+      // never calls it, and this probe is what keeps that true instead of
+      // true by accident.
       capability: "statement.close",
       present: typeof (statement as { close?: unknown }).close === "function",
-      note: "Node.js can release a single statement; Bun cannot. The repository closes statements by letting the database finalize them, so it must never call statement.close().",
+      note: "Neither runtime releases a single statement, and the repository must never call statement.close(): it closes statements by letting the database finalize them.",
     });
     checks.push({
       capability: "database.function",

@@ -794,7 +794,7 @@ T5 交付了「运行时可切换」。T6 回答的是**切换之后是否安全
 | 维度 | Node.js | Bun | 结论 |
 | --- | --- | --- | --- |
 | 实例方法（`prepare`/`exec`/`close`/`function`/`aggregate`/`location`…） | 16 个 | 16 个 | **逐条相同** |
-| 语句方法（`get`/`all`/`run`/`iterate`/`setReadBigInts`…） | 10 个 | 9 个 | **Bun 缺 `statement.close()`** |
+| 语句方法（`get`/`all`/`run`/`iterate`/`setReadBigInts`…） | 10 个 | 9 个 | **Bun 缺 `statement.close()`**（见更正三：Node.js 24.19 也移除了它，两侧现已一致，均为 9 个） |
 | `ERR_SQLITE_ERROR` 形状 | 一致 | 一致 | 相同 |
 | 双重 `close()` | `ERR_INVALID_STATE` | `ERR_INVALID_STATE` | 相同 |
 | 回滚语义 | 一致 | 一致 | 相同 |
@@ -819,11 +819,39 @@ T5 交付了「运行时可切换」。T6 回答的是**切换之后是否安全
 > **Bun + Windows 的拒绝启动因此从「绕开坏驱动」变成「策略」**：这个仓库的数据层
 > 从未在 Bun + Windows 上跑过，所以仍然拒绝，但理由已经换了；ADR 0061 的相关段落
 > 加了更正说明。
+>
+> **更正三（Node.js 也移除了 `statement.close()`）**：上面「语句方法 10 个 vs 9 个」
+> 那一行测于 **Node 24.23.0**。Node.js 在 **24.19.0** 已经把 `StatementSync.prototype.close()`
+> 移除，实测 `typeof statement.close === "undefined"`，且 `getOwnPropertyNames(StatementSync.prototype)`
+> 里也没有它。所以这张表里唯一的「语句方法差异」**已经不存在**：两个运行时的语句方法
+> 都是 9 个，`statement.close` 在两侧**都缺席**。
+>
+> 这个更正暴露了一个比缺陷本身更值得记的问题：`runtime-sqlite.test.ts` 当时写的是
+> `assert.equal(close.present, runtime === "node")`——它断言的是**「Node 一定有这个方法」**，
+> 而 CI 用的是浮动 `node-version: "24"`。合并时 runner 还在 24.18，断言为真，CI 绿；
+> runner 一旦滚到 24.19，断言为假，CI 就红。**这条断言在赌一个会移动的版本，而不是
+> 钉住一个事实**——它是 `#459` 那道闸门里唯一一条**因为追版本而失效**的检查。
+>
+> 修正了三处，缺一不可：
+>
+> - 断言改为 `close.present === false`，并**不再读运行时身份**。它仍然有护栏价值：
+>   任一运行时**重新引入**该方法时它会失败（已注入验证），失败信息直接指向 `.nvmrc`；
+> - 能力表 `sqlite-driver` 的 Node 期望从 `statementClose: true` 改为 `false`，
+>   `sameAcrossRuntimes` 从 `false` 改为 `true`——两个运行时现在真的**完全一致**，
+>   继续标 `different` 会让下一次真实差异被当成「已知」；
+> - `.nvmrc` 从 `24` 收紧到 **`24.19.0`**，`ci.yml` 的 11 处 `node-version: "24"`
+>   全部改成 `node-version-file: .nvmrc`。**版本只有一个来源**，测试环境与开发环境
+>   不再各赌一个数字。
+>
+> 顺带更正一处对闸门的误读：`pnpm runtime:capabilities` 在缺少一个运行时的时候
+> 打印原因并 **`exit 1`**（不是 0），所以它一直是「跳过不等于通过」的。这个行为是
+> 对的，不需要改。
 
 因此：
 
-- 能力表新增两条**逐条事实**（`sqlite-driver` 改为 `different`，并写明
-  `statement.close()` 的缺失；新增 `sqlite-close-under-windows`——**实测之后**两个
+- 能力表新增两条**逐条事实**（`sqlite-driver` 当时改为 `different`，并写明
+  `statement.close()` 的缺失——**该差异已被更正三抹平**，现在改回 `same`；新增
+  `sqlite-close-under-windows`——**实测之后**两个
   运行时都是 `supported`，因为缺陷不再复现）；
 - API 启动时**测量**驱动表面并发出 `api.sqlite_runtime` 事件；
 - **Bun + Windows 在启动时被拒绝**（**策略**，不再是绕开缺陷），错误信息给出两条出路

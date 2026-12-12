@@ -353,26 +353,34 @@ export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
     {
       capability: "sqlite-driver",
       title: "The SQLite driver",
-      sameAcrossRuntimes: false,
+      // The table used to record one difference here: Node.js had
+      // `StatementSync.close()` and Bun did not. Node.js 24.19 removed the
+      // method, so the two runtimes now offer the same surface and there is
+      // nothing left to allow them to differ on. Saying `true` here is what
+      // makes the next divergence — a runtime adding the method back, or
+      // dropping something else — fail as an unexpected difference instead
+      // of passing as a known one.
+      sameAcrossRuntimes: true,
       node: [
         { name: "exitCode", value: 0 },
         { name: "surfaceRead", value: true },
         { name: "databaseExec", value: true },
         { name: "statementRun", value: true },
-        { name: "statementClose", value: true },
+        { name: "statementClose", value: false },
       ],
       bun: [
         { name: "exitCode", value: 0 },
         { name: "surfaceRead", value: true },
         { name: "databaseExec", value: true },
         { name: "statementRun", value: true },
-        // Bun's `StatementSync` has no `close()`.
+        // Bun's `StatementSync` never had `close()`, and Node.js removed it
+        // in 24.19.
         { name: "statementClose", value: false },
       ],
       remedy:
-        "The persistence adapter never calls `statement.close()`; it lets the database finalize its statements. The API measures the driver's surface at startup (`api.sqlite_runtime`) and refuses the one broken combination it knows about: Bun on Windows, where `close()` fails with EBUSY while a statement is alive.",
+        "The persistence adapter never calls `statement.close()`; it lets the database finalize its statements. The API measures the driver's surface at startup (`api.sqlite_runtime`) and refuses the one broken combination it knows about: Bun on Windows, where closing a database with a live statement leaves the file locked.",
       evidence:
-        "ADR 0061; audit §BUN-06. Measured by `pnpm runtime:capabilities`.",
+        "ADR 0061; audit §BUN-06, §J.4h correction three. Measured by `pnpm runtime:capabilities`.",
     },
     {
       capability: "connection-reuse",
