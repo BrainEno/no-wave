@@ -27,6 +27,7 @@ Evidence rule from ADR 0012: *"documentation and a free-price badge alone are in
 | **Render — Free web service** | Yes, free instance needs no payment method | Yes: 750 instance hours/workspace/month, 512 MB RAM / 0.1 CPU; services suspend after 15 min idle; without a card, overage suspends service instead of billing | Yes: plain Node container/`node server.js`, exactly what `apps/web-rr/server.ts` already produces | **Primary candidate — qualified on published terms** |
 | Netlify — Free | Yes, free plan needs no card | Yes: 300 credits/month, hard monthly cap, site *pauses* (not billed) when credits run out | Yes, but through Netlify's own RR7 preset/adapter | **Secondary — needs adapter-specific code, so not used for Phase 3** |
 | Cloudflare Workers/Pages — Free | Yes | Yes: 100k req/day, 10 ms CPU/req, 128 MB | Poor: V8 isolate, no `node:http` server, 10 ms CPU ceiling | Conditional only; would force a different SSR shape |
+| Cloudflare **Containers** (Workers Paid) | **No** — container usage exists only in the $5/month Workers Paid plan; the Free plan lists no container allowance | Only on a paid plan: 25 GiB-hours memory, 375 vCPU-minutes and 200 GB-hours included, then per-second rates | Yes: the two container images run unchanged | **Excluded from the zero-cost path**, and kept as a prepared alternative — see [ADR 0067](../architecture/decisions/0067-cloudflare-containers-shape-prepared-not-enabled.md) |
 | Vercel — Hobby | Yes | Yes | Yes | **Excluded**: Hobby is non-commercial only; the site may carry ads/monetization |
 | Railway | Trial is cardless | **No durable free stop** in practice ($5 one-time, then $1/month credit; card for anything beyond) | Yes | **Excluded for the long-term target**: cannot host this app at $0 indefinitely |
 | Fly.io | **No** — card required, no free tier for new users | n/a | Yes | **Excluded** |
@@ -133,9 +134,17 @@ Allowed after this gate:
 - A **generic SMTP submission client** behind the identity mail port (ADR 0015):
   no provider SDK, no new dependency, configured only through `MAIL_SMTP_*`
   environment variables.
+- Keeping the **Cloudflare Containers shape prepared but not enabled** (ADR 0067):
+  a shape that is checked against the repository's own sources, with no
+  account, no manifest, no deployment and no cost. It is an alternative
+  deployment, not a candidate for the zero-cost path — container usage exists
+  only in the paid plan.
 
 Still forbidden:
 - Any Render-specific deploy file, `render.yaml`, or provider SDK in business logic. A deploy descriptor, if added later, stays a top-level ops artifact.
+- Any Cloudflare-specific deploy file, manifest or Worker source in business
+  logic. The same rule as Render: a platform descriptor stays a top-level ops
+  artifact, and ADR 0029 requires it to arrive with a deployment that proves it.
 - Any Neon-specific media code: the storage adapter must stay a generic S3 client, configured only through environment variables.
 - Any Brevo- or Resend-specific code, SDK or credential handling: the mailer talks
   SMTP submission, and which relay answers is an environment variable.

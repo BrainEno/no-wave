@@ -45,6 +45,7 @@
     "runtime:doctor": "node scripts/runtime-doctor.ts",
     "patches:check": "node scripts/check-patches.ts",
     "runtime:inventory": "node scripts/runtime-inventory.ts",
+    "cloudflare:shape": "node scripts/cloudflare-deployment-shape.ts",
     "test:routes": "node scripts/route-smoke.ts",
     "openapi:check": "node scripts/generate-openapi.ts",
     "contract:check": "node scripts/web-api-contract.ts",

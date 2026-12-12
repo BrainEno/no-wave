@@ -1922,6 +1922,133 @@ const name = assets.find(value => value.endsWith(extension));
   没有改这个取舍。
 - **没有**量 Worker 层（`apps/worker/`）的关闭顺序与队列/数据库生命周期。
 
+### J.4i 第八轮迁移：生产镜像的容器契约只有一份（T12，2026-12-11 实现）
+
+#### 1. 发现：Bun 那一趟测的是 Node 那一趟的**真子集**
+
+`.github/workflows/ci.yml` 的 `container-image` job 此前有**两个手写的 shell 块**。
+把两块的命令逐条列出来对比，差距是：
+
+| | Node 块 | Bun 块 |
+| --- | --- | --- |
+| 共享 HTTP 契约（`scripts/container-smoke.ts`） | 跑 | **不跑** |
+| 冷启动计时（60 秒上限） | 跑 | **不跑** |
+| stop/start 唤醒周期 | 跑 | **不跑** |
+| SIGTERM 退出码检查 | 跑 | **不跑** |
+| 镜像自己的 healthcheck 到 `healthy` | 跑（三个角色） | 跑（单容器） |
+| `/ready`、`/healthz`、首页、404 | 跑 | 跑 |
+
+也就是说：**一个 Bun 容器可以在共享契约、唤醒周期、优雅退出这三条上从未被执行过
+的情况下上线**。而 `container-image` 早就是 `required-checks` 的成员，所以这道
+门禁一直是**绿的**，却守的不是它看起来在守的东西。
+
+这一轮之前那句「CI 从未在 Bun 下运行生产镜像」的判断也是**不准确**的：CI 确实
+已经在 Bun 下跑过生产镜像，**真实缺口是 Bun 只跑了 Node 契约的子集**。
+
+#### 2. 为什么这三条恰好是要紧的三条
+
+下一阶段的部署目标是**可缩放到零的容器宿主**（Cloudflare Containers 一类）。这类
+宿主的收费点和行为边界恰好就是上面三条：
+
+- 缩到零会**发 SIGTERM**，然后在下一个请求上从一块**新磁盘**起一个**新实例**；
+- 用户等的是**冷启动**（本契约里从 Web 容器起算，因为它是最后起来的那一个）；
+- 容器宿主只保证进程**干净退出**，不保证它优雅。
+
+所以「共享契约 / 唤醒周期 / SIGTERM 退出码」不是 CI 仪式，是**产品行为**。
+
+#### 3. 修法：契约只有一份，运行时是唯一的变量
+
+新增 `scripts/container-image-smoke.ts`（契约）与 `scripts/container-image-smoke.test.ts`
+（对称性）。契约被拆成**计划**（纯值 `ContractStep[]`）与**执行**（调用 Docker）两
+层；工作流里的两个 shell 块被两次 `node scripts/container-image-smoke.ts` 取代，
+`CONTAINER_SMOKE_RUNTIME` 是唯一的差别。
+
+关键的设计点：
+
+- **对称性由测试断言，不由纪律保证。** 两个运行时的计划**步骤种类与顺序完全相同**，
+  被测运行时到达**每一个**容器（迁移用它、每个角色用它）。想让 Bun 少测一步，先要
+  改测试。
+- **运行时身份要问容器自己。** `RUNTIME=bun` 是对镜像入口的请求；一个悄悄退回
+  Node 的入口会服务完整个契约并且看起来完全健康。契约现在对两个运行时都要求角色
+  在**自己的启动日志**里报出运行时。
+- **Docker 参数是纯函数。** `containerRunArgs()` 返回参数数组，于是「迁移先于启动」
+  「迁移与两个数据库角色共用同一个卷和同一个库文件」「API 的 readiness 三件密钥」
+  「一次性迁移容器用完即删」这些不变量**不需要 Docker** 就能被检查。
+- **失败路径也要拆除。** 留下的容器会让下一趟因为名字冲突而失败，而那看起来像是
+  契约失败，真实原因会被吃掉。
+
+#### 4. 这一轮的证据
+
+| 断言 | 位置 | 结果 |
+| --- | --- | --- |
+| 两个运行时的计划同序同范围 | `scripts/container-image-smoke.test.ts` | 11/11 通过（Node 与 Bun 各一遍） |
+| 契约的镜像层不变量 | `scripts/container-image-ci.test.ts` | 13/13 通过（Node 与 Bun 各一遍） |
+| 工作流不再自己起容器 | `scripts/container-image-ci.test.ts` | 通过 |
+| `scripts` 的类型检查 | `tsc --noEmit -p tsconfig.scripts.json` | 通过 |
+| 格式 | `prettier --check` | 通过 |
+
+#### 5. 这一轮**没有**证明的事
+
+- **没有**在本机证明容器真的起来了：开发沙箱**没有 Docker**（`docker: command
+  not found`）。纯计划测试覆盖的是契约的**形状**；真实容器行为（镜像构建、容器
+  启动、共享 HTTP 契约在容器里的真实结果、冷启动毫秒数、SIGTERM 退出码）**只能由
+  CI 的 `container-image` job 证明**。这一条不能被写成"已验证"。
+- **没有**把整个 CI 主门禁翻转到 Bun：用户本轮明确选择的是「生产镜像在 Bun 下真正
+  跑起来并成为必过门禁」，**不**是「整个 CI 主门禁从 Node 换成 Bun」。镜像门禁
+  收紧了，仓库整体仍然以 Node 为守门人。
+- **没有**量 Bun 的冷启动比 Node 快多少：两个数字都要等 CI 的两次契约跑完才有
+  意义，本轮只保证了**两个数字都会被量出来**。
+
+### J.4j 第九轮：容器契约的日志不再把环境派生值写成明文（T13，2026-12-12 实现）
+
+#### 1. 发现：PR 的 CodeQL 报了两条 high
+
+J.4i 那一轮新增的 `scripts/container-image-smoke.ts` 被 CodeQL 报了**两条 high**，
+标题都是 `Clear-text logging of sensitive information`，位置分别是 GitHub Actions
+注解那一行 `console.log` 与顶层 `console.error`。两条的来源是同一句：**process
+environment**。
+
+来源是 `optionsFromEnvironment` 读的那批环境变量：镜像标签、URL、网络名，以及
+CI 的两个 fixture secret（`AUTH_JWT_SECRET`、`BFF_CLIENT_ADDRESS_SECRET`）。它们
+经过 docker 参数与失败消息，一路走到日志行里。
+
+#### 2. 为什么这一条不是「误报」
+
+环境里放着 CI 的 fixture secret，而失败消息会引用容器参数——于是**一条日志行
+有可能带出一个 secret**。这正是 API 那边 audit F-21 已经承认过的事：驱动可以把
+它拿到的 DSN 原样引用回来。容器契约把同一件事又做了一遍，只是没有人给它写
+脱敏。
+
+#### 3. 修法：日志边界
+
+- **复用 API 已有的 `redactDiagnostic`**（audit F-21 那一条）：按已知 secret 值、
+  URL userinfo 与 credential pair 脱敏，再单行化并截断。容器契约不再自己写一套
+  脱敏规则。
+- **`redactedFailureText` 的名字是边界的一部分。** CodeQL 把「名字表明它会混淆」
+  的调用（`redact…`）当作屏障——那正是环境派生值不再是环境派生值的那一点。改成
+  中性名字就会把环境放回日志里，所以这一点写进了注释，也写进了护栏。
+- **`parseRuntime` 返回常量。** 运行时只有两个名字，环境给的字符串不许走过检查它
+  的那次比较；注解的标题因此也只由这两个名字拼成。
+
+#### 4. 这一轮的证据
+
+| 断言 | 位置 | 结果 |
+| --- | --- | --- |
+| PR 的 CodeQL 不再报明文日志 | PR run `48923606826`、push run `48923598708` | **0 条标注**（改前 2 条 high：`:336` 与 `:665`） |
+| 脱敏真的挡住了 fixture secret | `scripts/container-image-smoke.test.ts` | 通过 |
+| 源码形状：每一行日志要么脱敏、要么只由契约自己的名字拼成 | 同上 | 通过（反向对照：`console.log(options.apiImage)` 被拒绝） |
+| 容器契约的断言未变 | `scripts/container-image-smoke.test.ts`、`scripts/container-image-ci.test.ts` | 13/13 与 13/13（Node）；26/26（Bun） |
+| `scripts` 的类型检查 / lint / 格式 | `tsc --noEmit -p tsconfig.scripts.json`、ESLint、`prettier --check` | 通过 |
+
+#### 5. 这一轮**没有**证明的事
+
+- **没有**证明容器里的日志不含 secret：脱敏只覆盖**已知的** secret 值与
+  credential 形状；容器自己的日志（`docker logs`）不在这一层的控制里。
+- **没有**改变容器契约的 **HTTP 断言**：共享 smoke、运行时对称性、唤醒周期与
+  SIGTERM 退出码一条没动。
+- **没有**在本地跑过容器：沙箱没有 Docker，真实镜像契约仍然只能由 CI 的
+  `container-image` job 在真 Docker 上证明。
+
 ### J.5 代码证据索引
 
 | 结论 | 位置 |
@@ -1961,6 +2088,8 @@ const name = assets.find(value => value.endsWith(extension));
 | `--env-file-if-exists` 在 Bun 下把文件当程序跑 | `scripts/lib/capability-measurements.ts`（`ranTheFileAsTheProgram`）、§F.2.4 的 2026-12-08 更正 |
 | Bun 的 `--watch` 在原进程里重跑 | `scripts/lib/capability-measurements.ts`（`watch` 探针的 PID 比对）、ADR 0065 |
 | `bun test` 默认一个进程跑所有文件 | `scripts/lib/capability-measurements.ts`（`test-runner` 探针的全局泄漏检测）、`scripts/lib/bun-test.ts`（`--isolate` 补救） |
+| Bun 那一趟曾是 Node 那一趟的子集 | `scripts/container-image-smoke.ts`（唯一的契约）、`scripts/container-image-smoke.test.ts`（对称性断言）、`scripts/container-image-ci.test.ts`（工作流不再自己起容器）、ADR 0066 |
+| 容器契约的镜像层不变量不需要 Docker | `scripts/container-image-smoke.ts`（`containerRunArgs()` 返回纯参数数组） |
 
 ### J.6 未验证事项（不做推断）
 

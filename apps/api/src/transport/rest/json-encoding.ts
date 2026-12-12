@@ -13,21 +13,47 @@ const unicodeEscape = (code: number) => `\\u${code.toString(16).padStart(4, "0")
 /** Call toJSON just once, with the same key that an enclosing array/object uses. */
 function jsonValue(value: unknown, key: string): unknown {
   if ((typeof value === "object" && value !== null) || typeof value === "function" || typeof value === "bigint") {
-    const toJSON: unknown = Reflect.get(Object(value), "toJSON");
+    const toJSON: unknown = Reflect.get(typeof value === "object" ? value : Object(value), "toJSON");
     if (typeof toJSON === "function") value = Reflect.apply(toJSON, value, [key]);
   }
   // Intrinsic checks work across realms without invoking Symbol.toStringTag
   // getters or throwing four exceptions for every ordinary stored JSON object.
-  if (isNumberObject(value)) value = +(value as unknown as number);
-  else if (isStringObject(value)) value = String(value);
-  else if (isBooleanObject(value)) value = Boolean.prototype.valueOf.call(value);
-  else if (isBigIntObject(value)) value = BigInt.prototype.valueOf.call(value);
+  //
+  // A boxed primitive is always an object, so these four checks only have to
+  // run for values that are objects. They used to run for every value, and a
+  // stored page is mostly strings and numbers: four `node:util/types` calls
+  // per value, on a path that runs once per field of every row.
+  if (value !== null && typeof value === "object") {
+    if (isNumberObject(value)) value = +(value as unknown as number);
+    else if (isStringObject(value)) value = String(value);
+    else if (isBooleanObject(value)) value = Boolean.prototype.valueOf.call(value);
+    else if (isBigIntObject(value)) value = BigInt.prototype.valueOf.call(value);
+  }
   if (typeof value === "bigint") throw new TypeError("A BigInt is not JSON serializable.");
   return typeof value === "undefined" || typeof value === "function" || typeof value === "symbol" ? undefined : value;
 }
 
+/**
+ * The characters a JSON string has to be escaped around.
+ *
+ * A quote, a backslash, a control character, or either half of a surrogate
+ * pair. A lone surrogate is escaped because JSON.stringify escapes it too, and
+ * a *matched* pair is not: it is written as the two characters it is.
+ */
+const NEEDS_ESCAPE = /["\\\u0000-\u001f\ud800-\udfff]/;
+
 /** String escaping is bounded even for one long code block or poem line. */
 function* quoted(value: string): Generator<string> {
+  // The common case is a string that needs no escaping at all. It is written
+  // as one piece instead of three (a quote, the content, a quote), and the
+  // scan for the characters that would need it is a native regex rather than
+  // a per-character loop. A stored page is mostly such strings: titles,
+  // summaries, slugs, names — one generator round trip each, per field, per
+  // row.
+  if (value.length <= MAX_CHUNK_CHARACTERS && !NEEDS_ESCAPE.test(value)) {
+    yield `"${value}"`;
+    return;
+  }
   yield '"';
   let start = 0;
   let run = 0;

@@ -652,275 +652,54 @@ jobs:
       # one network — the Web tier reaching the API by `API_BASE_URL` alone, no
       # platform binding and no localhost shortcut — and probe them from
       # outside like any other HTTP client would.
-      - name: Run both images and probe them over HTTP
+      #
+      # One contract, two runtimes.
+      #
+      # The images carry Node.js and Bun and `RUNTIME` chooses which one
+      # serves (ADR 0060). Until now the two runtimes met **different**
+      # contracts: the Node pass ran the shared HTTP smoke, measured the cold
+      # start, exercised the stop/start wake cycle and checked the SIGTERM
+      # exit codes, while the Bun pass only curled `/ready`, `/healthz`, `/`
+      # and one 404. A Bun container could therefore ship with half the
+      # contract never executed against it.
+      #
+      # `scripts/container-image-smoke.ts` is the one contract. Both passes
+      # run the same steps against the same assertions, and the plan's
+      # symmetry is asserted by `scripts/container-image-smoke.test.ts` before
+      # Docker exists — so a Bun-only shortcut fails the build rather than the
+      # deployment.
+      #
+      # The cold start and the clean stop are not CI conveniences: a host
+      # that scales to zero sends SIGTERM and starts a fresh instance on the
+      # next request, and those are the two behaviours a scaled deployment
+      # charges the user for.
+      - name: Meet the whole contract under Node
         env:
-          SMOKE_WEB_URL: http://127.0.0.1:3100
-          SMOKE_API_URL: http://127.0.0.1:4000
+          CONTAINER_SMOKE_RUNTIME: node
+          BFF_CLIENT_ADDRESS_SECRET: ci-fixture-only-bff-address-key-not-a-production-secret
+          AUTH_JWT_SECRET: container-image-ci-secret-0123456789abcdef
+          AUTH_JWT_ISSUER: http://127.0.0.1:4000
+          AUTH_JWT_AUDIENCE: no-wave
           SMOKE_EXPECT_FIXTURES: "false"
           SMOKE_NOTIFICATIONS: "true"
-          SMOKE_WORKER_URL: http://127.0.0.1:4001
           SMOKE_TIMEOUT_MS: "60000"
-        run: |
-          set -eu
-          # Keep the failing shell line visible as an annotation even when a
-          # runner's full logs are unavailable. Do not print environment values.
-          trap 'status=$?; echo "::error title=container smoke::Command failed at shell line $LINENO (exit $status)"; exit "$status"' ERR
-          docker network create nw-ci
-          docker volume create nw-ci-db
-          # The API refuses to start on a pending schema. Migrate *before* its
-          # container starts, otherwise it can exit while `docker exec` is still
-          # migrating and kill that process. The image itself never migrates on
-          # boot; a disposable named volume lets both containers see one DB.
-          # Check the runtime identity and health contract on the actual image.
-          test "$(docker image inspect --format '{{.Config.User}}' no-wave-api:ci)" = "node"
-          test "$(docker run --rm no-wave-api:ci id -u)" != "0"
-          test "$(docker image inspect --format '{{if .Config.Healthcheck}}yes{{end}}' no-wave-api:ci)" = "yes"
-          echo "Migrating the SQLite volume using the API image"
-          docker run --rm -v nw-ci-db:/var/lib/no-wave \
-            -e DATABASE_PROVIDER=sqlite -e DATABASE_PATH=/var/lib/no-wave/api.sqlite \
-            no-wave-api:ci node apps/api/src/persistence/migrate.ts
-          echo "Starting the API against the migrated volume"
-          docker run -d --network nw-ci --name api \
-            -v nw-ci-db:/var/lib/no-wave \
-            -e HOST=0.0.0.0 -e PORT=4000 \
-            -e DATABASE_PROVIDER=sqlite -e DATABASE_PATH=/var/lib/no-wave/api.sqlite \
-            -e BFF_CLIENT_ADDRESS_SECRET=ci-fixture-only-bff-address-key-not-a-production-secret \
-            -e TRUSTED_PROXY_HOPS=0 \
-            -e AUTH_JWT_SECRET=container-image-ci-secret-0123456789abcdef \
-            -e AUTH_JWT_ISSUER=http://127.0.0.1:4000 -e AUTH_JWT_AUDIENCE=no-wave \
-            -p 4000:4000 no-wave-api:ci
-          echo "Starting the independent notification worker from the same API image"
-          docker run -d --network nw-ci --name worker \
-            -v nw-ci-db:/var/lib/no-wave \
-            -e DATABASE_PROVIDER=sqlite -e DATABASE_PATH=/var/lib/no-wave/api.sqlite \
-            -e SERVICE_ROLE=notification-worker \
-            -e OUTBOX_HEALTH_HOST=0.0.0.0 -e OUTBOX_HEALTH_PORT=4001 \
-            -p 4001:4001 no-wave-api:ci
-          test "$(docker image inspect --format '{{if .Config.Healthcheck}}yes{{end}}' no-wave-web-rr:ci)" = "yes"
-          WEB_START=$(date +%s%3N)
-          docker run -d --network nw-ci --name web \
-            -e HOST=0.0.0.0 -e PORT=3100 \
-            -e API_BASE_URL=http://api:4000 \
-            -e BFF_CLIENT_ADDRESS_SECRET=ci-fixture-only-bff-address-key-not-a-production-secret \
-            -e WEB_TRUSTED_PROXY_HOPS=0 \
-            -e SITE_URL=http://127.0.0.1:3100 \
-            -p 3100:3100 no-wave-web-rr:ci
-
-          # The shared HTTP contract, with the API pair attached and
-          # no local fixtures. It waits for API /health, /ready and Web /healthz.
-          if ! pnpm test:container-smoke > /tmp/container-smoke.log 2>&1; then
-            cat /tmp/container-smoke.log
-            # The smoke script emits a bounded, sanitized JSON error message.
-            # Surface it in check annotations when job log downloads fail.
-            node -e 'const fs = require("fs"); for (const line of fs.readFileSync("/tmp/container-smoke.log", "utf8").split("\n")) { try { const v = JSON.parse(line); if (v.event === "container_smoke_failed") console.log("::error title=container smoke::" + String(v.errorMessage).replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")); } catch {} }'
-            docker logs api || true
-            docker logs worker || true
-            docker logs web || true
-            # CI containers use only test configuration. Restrict the annotation
-            # to a short runtime error class/code, not arbitrary log payloads.
-            WEB_ERROR=$(docker logs web 2>&1 | grep -Eo 'ERR_[A-Z_]+|Error: Cannot find (package|module)' | head -1 || true)
-            WEB_STATE=$(docker inspect --format '{{.State.Status}} (exit {{.State.ExitCode}})' web 2>/dev/null || true)
-            echo "::error title=Web container state::${WEB_STATE}; ${WEB_ERROR}"
-            exit 1
-          fi
-          # Docker's healthcheck is asynchronous, so wait independently of HTTP
-          # smoke and fail if it never reaches healthy or exits prematurely.
-          for name in api worker web; do
-            health=starting
-            for attempt in $(seq 1 30); do
-              health=$(docker inspect --format '{{.State.Health.Status}}' "$name")
-              [ "$health" = healthy ] && break
-              [ "$health" = unhealthy ] && break
-              sleep 2
-            done
-            if [ "$health" != healthy ]; then
-              echo "::error title=container healthcheck::$name expected healthy, got $health"
-              docker inspect --format '{{json .State.Health}}' "$name"
-              exit 1
-            fi
-            test "$(docker exec "$name" id -u)" != "0"
-          done
-          test "$(docker exec api id -u)" != "0"
-          WEB_COLD_MS=$(( $(date +%s%3N) - WEB_START ))
-          echo "Web container cold start: ${WEB_COLD_MS} ms (docker run -> shared smoke passed)"
-          if [ "$WEB_COLD_MS" -gt 60000 ]; then
-            echo "::error title=container probe::cold start took ${WEB_COLD_MS} ms, past the 60 s bound"
-            exit 1
-          fi
-
-          # A free host puts an idle instance to sleep and starts it again on the
-          # next request. `docker stop` + `docker start` also exercises SIGTERM.
-          WAKE_START=$(date +%s%3N)
-          docker stop web > /dev/null
-          docker start web > /dev/null
-          docker stop worker > /dev/null
-          test "$(docker inspect --format '{{.State.ExitCode}}' worker)" = "0"
-          docker start worker > /dev/null
-          if ! pnpm test:container-smoke > /tmp/container-smoke.log 2>&1; then
-            cat /tmp/container-smoke.log
-            # The smoke script emits a bounded, sanitized JSON error message.
-            # Surface it in check annotations when job log downloads fail.
-            node -e 'const fs = require("fs"); for (const line of fs.readFileSync("/tmp/container-smoke.log", "utf8").split("\n")) { try { const v = JSON.parse(line); if (v.event === "container_smoke_failed") console.log("::error title=container smoke::" + String(v.errorMessage).replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")); } catch {} }'
-            docker logs api || true
-            docker logs worker || true
-            docker logs web || true
-            # CI containers use only test configuration. Restrict the annotation
-            # to a short runtime error class/code, not arbitrary log payloads.
-            WEB_ERROR=$(docker logs web 2>&1 | grep -Eo 'ERR_[A-Z_]+|Error: Cannot find (package|module)' | head -1 || true)
-            WEB_STATE=$(docker inspect --format '{{.State.Status}} (exit {{.State.ExitCode}})' web 2>/dev/null || true)
-            echo "::error title=Web container state::${WEB_STATE}; ${WEB_ERROR}"
-            exit 1
-          fi
-          WAKE_MS=$(( $(date +%s%3N) - WAKE_START ))
-          echo "Start again from stopped: shared smoke passed in ${WAKE_MS} ms (SIGTERM was handled by the server)."
-
-          # Exercise the running API's own bounded SIGTERM path too; cleanup
-          # below is only a safety net, not evidence of graceful service exit.
-          docker stop api worker web > /dev/null
-          test "$(docker inspect --format '{{.State.ExitCode}}' api)" = "0"
-          test "$(docker inspect --format '{{.State.ExitCode}}' worker)" = "0"
-          echo "Both images serve three healthy nonroot roles, deliver one recipient notification for an idempotent message, and stop cleanly."
-          echo "::notice title=container-image timing::Web container cold start ${WEB_COLD_MS} ms (docker run -> shared smoke passed); start again from stopped ${WAKE_MS} ms."
-      - name: Serve the same image under Bun
-        run: |
-          set -eu
-          trap 'status=$?; echo "::error title=container runtime switch::Command failed at shell line $LINENO (exit $status)"; exit "$status"' ERR
-          # The image carries both runtimes and the deployment chooses with
-          # RUNTIME. This starts the *same* image under Bun and probes it from
-          # outside the container. The database is its own file, migrated by
-          # the image under Bun: sharing the running Node API's file would
-          # add lock contention that says nothing about the runtime switch.
-          docker run --rm -v nw-ci-db:/var/lib/no-wave \
-            -e DATABASE_PROVIDER=sqlite -e DATABASE_PATH=/var/lib/no-wave/api-bun.sqlite \
-            no-wave-api:ci bun apps/api/src/persistence/migrate.ts
-          docker run -d --network nw-ci --name api-bun \
-            -v nw-ci-db:/var/lib/no-wave \
-            -e RUNTIME=bun \
-            -e HOST=0.0.0.0 -e PORT=4000 \
-            -e DATABASE_PROVIDER=sqlite -e DATABASE_PATH=/var/lib/no-wave/api-bun.sqlite \
-            -e BFF_CLIENT_ADDRESS_SECRET=ci-fixture-only-bff-address-key-not-a-production-secret \
-            -e TRUSTED_PROXY_HOPS=0 \
-            -e AUTH_JWT_SECRET=container-image-ci-secret-0123456789abcdef \
-            -e AUTH_JWT_ISSUER=http://127.0.0.1:4000 -e AUTH_JWT_AUDIENCE=no-wave \
-            -p 4002:4000 no-wave-api:ci
-          # The API states its runtime at startup; the check is that it says
-          # Bun, because the image was asked for Bun.
-          for attempt in $(seq 1 30); do
-            if docker logs api-bun 2>&1 | grep -q '"runtime":"bun"'; then break; fi
-            if [ "$(docker inspect --format '{{.State.Status}}' api-bun)" = exited ]; then break; fi
-            sleep 2
-          done
-          if ! docker logs api-bun 2>&1 | grep -q '"runtime":"bun"'; then
-            echo "::error title=container runtime switch::the API did not report that it runs under Bun"
-            docker logs api-bun 2>&1 | tail -40
-            exit 1
-          fi
-          # Readiness from outside the container, on the published port.
-          for attempt in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:4002/ready > /dev/null 2>&1; then break; fi
-            if [ "$(docker inspect --format '{{.State.Status}}' api-bun)" = exited ]; then break; fi
-            sleep 2
-          done
-          curl -fsS http://127.0.0.1:4002/ready > /dev/null
-          # The image's health check runs under the runtime that serves, so a
-          # healthy verdict here is Bun's own answer about its own server.
-          health=starting
-          for attempt in $(seq 1 30); do
-            health=$(docker inspect --format '{{.State.Health.Status}}' api-bun)
-            [ "$health" = healthy ] && break
-            [ "$health" = unhealthy ] && break
-            sleep 2
-          done
-          if [ "$health" != healthy ]; then
-            echo "::error title=container runtime switch::expected healthy, got $health"
-            docker inspect --format '{{json .State.Health}}' api-bun
-            docker logs api-bun 2>&1 | tail -40
-            exit 1
-          fi
-          docker stop api-bun > /dev/null
-          test "$(docker inspect --format '{{.State.ExitCode}}' api-bun)" = "0"
-          docker rm -f api-bun > /dev/null
-          echo "The same API image serves under Bun: it reports its runtime, answers /ready, and its own health check passes."
-      - name: Serve the Web image under Bun
-        run: |
-          set -eu
-          trap 'status=$?; echo "::error title=web runtime switch::Command failed at shell line $LINENO (exit $status)"; exit "$status"' ERR
-          # The Web tier is a service of this repository, so it belongs on the
-          # same switchable surface as the API: the image carries both
-          # runtimes and RUNTIME chooses one. The SSR path needs an API
-          # behind it, so a second API instance is started for this check —
-          # otherwise the Web would render its "upstream unavailable" page
-          # and the probe would prove nothing.
-          docker run -d --network nw-ci --name api-for-web-bun \
-            -v nw-ci-db:/var/lib/no-wave \
-            -e HOST=0.0.0.0 -e PORT=4000 \
-            -e DATABASE_PROVIDER=sqlite -e DATABASE_PATH=/var/lib/no-wave/api.sqlite \
-            -e BFF_CLIENT_ADDRESS_SECRET=ci-fixture-only-bff-address-key-not-a-production-secret \
-            -e TRUSTED_PROXY_HOPS=0 \
-            -e AUTH_JWT_SECRET=container-image-ci-secret-0123456789abcdef \
-            -e AUTH_JWT_ISSUER=http://127.0.0.1:4000 -e AUTH_JWT_AUDIENCE=no-wave \
-            no-wave-api:ci
-          docker run -d --network nw-ci --name web-bun \
-            -e RUNTIME=bun \
-            -e HOST=0.0.0.0 -e PORT=3100 \
-            -e API_BASE_URL=http://api-for-web-bun:4000 \
-            -e BFF_CLIENT_ADDRESS_SECRET=ci-fixture-only-bff-address-key-not-a-production-secret \
-            -e WEB_TRUSTED_PROXY_HOPS=0 \
-            -e SITE_URL=http://127.0.0.1:3100 \
-            -p 3102:3100 no-wave-web-rr:ci
-          # The Web states its runtime at startup; the check is that it says
-          # Bun, because the image was asked for Bun.
-          for attempt in $(seq 1 30); do
-            if docker logs web-bun 2>&1 | grep -q '"runtime":"bun"'; then break; fi
-            if [ "$(docker inspect --format '{{.State.Status}}' web-bun)" = exited ]; then break; fi
-            sleep 2
-          done
-          if ! docker logs web-bun 2>&1 | grep -q '"runtime":"bun"'; then
-            echo "::error title=web runtime switch::the Web tier did not report that it runs under Bun"
-            docker logs web-bun 2>&1 | tail -40
-            exit 1
-          fi
-          # Liveness first: it does not depend on the API, so it separates a
-          # broken Web from an unreachable upstream.
-          for attempt in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:3102/healthz > /dev/null 2>&1; then break; fi
-            if [ "$(docker inspect --format '{{.State.Status}}' web-bun)" = exited ]; then break; fi
-            sleep 2
-          done
-          curl -fsS http://127.0.0.1:3102/healthz > /dev/null
-          # The rendered page, with the API behind it.
-          for attempt in $(seq 1 30); do
-            if [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3102/)" = "200" ]; then break; fi
-            sleep 2
-          done
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3102/)" = "200"
-          # An unknown route is still a 404 under Bun.
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3102/no-such-route-9f3c)" = "404"
-          # The image's health check runs under the runtime that serves, so a
-          # healthy verdict here is Bun's own answer about its own server.
-          health=starting
-          for attempt in $(seq 1 30); do
-            health=$(docker inspect --format '{{.State.Health.Status}}' web-bun)
-            [ "$health" = healthy ] && break
-            [ "$health" = unhealthy ] && break
-            sleep 2
-          done
-          if [ "$health" != healthy ]; then
-            echo "::error title=web runtime switch::expected healthy, got $health"
-            docker inspect --format '{{json .State.Health}}' web-bun
-            docker logs web-bun 2>&1 | tail -40
-            exit 1
-          fi
-          docker stop web-bun api-for-web-bun > /dev/null
-          test "$(docker inspect --format '{{.State.ExitCode}}' web-bun)" = "0"
-          docker rm -f web-bun api-for-web-bun > /dev/null
-          echo "The same Web image serves under Bun: it reports its runtime, renders the page with an API behind it, answers 404, and its own health check passes."
-
+        run: node scripts/container-image-smoke.ts
+      - name: Meet the whole contract under Bun
+        env:
+          CONTAINER_SMOKE_RUNTIME: bun
+          BFF_CLIENT_ADDRESS_SECRET: ci-fixture-only-bff-address-key-not-a-production-secret
+          AUTH_JWT_SECRET: container-image-ci-secret-0123456789abcdef
+          AUTH_JWT_ISSUER: http://127.0.0.1:4000
+          AUTH_JWT_AUDIENCE: no-wave
+          SMOKE_EXPECT_FIXTURES: "false"
+          SMOKE_NOTIFICATIONS: "true"
+          SMOKE_TIMEOUT_MS: "60000"
+        run: node scripts/container-image-smoke.ts
       - name: Diagnose failed containers
         if: ${{ failure() }}
         run: |
           # Print only state and logs, not container config or environment.
-          for name in api worker web api-bun web-bun api-for-web-bun; do
+          for name in api worker web; do
             if docker inspect "$name" > /dev/null 2>&1; then
               docker inspect --format '{{.Name}} status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}' "$name" || true
               docker logs --tail 80 "$name" || true
@@ -930,9 +709,12 @@ jobs:
       - name: Stop the containers
         if: ${{ !cancelled() }}
         run: |
-          docker rm -f api worker web api-bun web-bun api-for-web-bun > /dev/null 2>&1 || true
-          docker network rm nw-ci > /dev/null 2>&1 || true
-          docker volume rm nw-ci-db > /dev/null 2>&1 || true
+          # The contract script removes what it created, including on the
+          # failure path. This is the safety net for a runner that was
+          # cancelled mid-pass.
+          docker rm -f api worker web > /dev/null 2>&1 || true
+          docker network rm nw-ci-node nw-ci-bun > /dev/null 2>&1 || true
+          docker volume rm nw-ci-db-node nw-ci-db-bun > /dev/null 2>&1 || true
 
   # Exercise the contributor's single full-suite command itself. It owns a
   # disposable PostgreSQL container and isolated browser stacks, not CI's DBs.
