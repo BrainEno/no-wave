@@ -36,6 +36,11 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  redactDiagnostic,
+  secretValues,
+} from "../apps/api/src/infrastructure/log-redaction.ts";
+
 /** The two runtimes an image can be asked to serve. */
 export type ImageRuntime = "node" | "bun";
 
@@ -289,9 +294,14 @@ export function containerRunArgs(
  * An unknown value is refused with a sentence rather than silently defaulting:
  * "the image was asked for Bun" is the whole assertion of the Bun pass, so a
  * typo has to be loud.
+ *
+ * The runtime that comes back is the constant it names, not the value that
+ * was read: a runtime is one of two names, and the string the environment
+ * gave is not allowed to travel past the comparison that checks it.
  */
 export function parseRuntime(value: string | undefined): ImageRuntime {
-  if (value === "node" || value === "bun") return value;
+  if (value === "node") return "node";
+  if (value === "bun") return "bun";
   throw new Error(
     `The container contract runs under node or bun, not ${value === undefined ? "nothing" : value}.`,
   );
@@ -326,14 +336,45 @@ export function optionsFromEnvironment(env: NodeJS.ProcessEnv): PlanOptions {
   };
 }
 
-/** The GitHub Actions annotation for a failure, with no secret in it. */
-function annotation(title: string, message: string): void {
-  const escaped = message
+/**
+ * A failure text, safe to write into a log line.
+ *
+ * The pass takes its configuration from the environment — image tags, URLs,
+ * the fixture secrets — and the environment is where those secrets live, so a
+ * message that quotes the configuration can quote a secret with it. The
+ * redaction is the boundary between the two: the known secret values are
+ * masked wherever they appear, DSN-shaped credentials are masked by pattern,
+ * and the line is flattened and capped before it is written (audit F-21).
+ *
+ * The name is part of the boundary. A call to a function whose name says it
+ * obfuscates — `redact…` — is what a static analyser reads as the point where
+ * an environment-derived value stops being one, so the word has to stay in the
+ * name: renaming the helper to something neutral would put the environment
+ * back into the log.
+ */
+export function redactedFailureText(
+  message: string,
+  secrets: readonly string[] = secretValues(),
+): string {
+  return (
+    redactDiagnostic(message, { secrets: [...secrets], maxLength: 1000 }) ?? ""
+  );
+}
+
+/**
+ * The GitHub Actions annotation for a failure, with no secret in it.
+ *
+ * The message is masked before it is written, and the title is built from the
+ * runtime — a name from a closed set — rather than from anything the
+ * environment provided.
+ */
+function annotation(runtime: ImageRuntime, message: string): void {
+  const escaped = redactedFailureText(message)
     .replaceAll("%", "%25")
     .replaceAll("\r", "%0D")
     .replaceAll("\n", "%0A")
     .slice(0, 1000);
-  console.log(`::error title=${title}::${escaped}`);
+  console.log(`::error title=container contract (${runtime})::${escaped}`);
 }
 
 function docker(args: string[], options: { capture?: boolean } = {}): string {
@@ -425,7 +466,7 @@ function diagnostics(names: string[]): void {
         ],
         { capture: true },
       ).trim();
-      console.log(state);
+      console.log(redactedFailureText(state));
     } catch {
       // A container that never existed has no state to report.
     }
@@ -600,7 +641,7 @@ export async function runPass(
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    annotation(`container contract (${runtime})`, message);
+    annotation(runtime, message);
     diagnostics(created);
     throw error;
   } finally {
@@ -662,7 +703,7 @@ async function main(): Promise<void> {
 if (resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
   main().catch((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
-    console.error(message);
+    console.error(redactedFailureText(message));
     process.exitCode = 1;
   });
 }

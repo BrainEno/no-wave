@@ -12,16 +12,24 @@
  * cheapest layer available: the plan, before Docker exists.
  */
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
   contractPlan,
   optionsFromEnvironment,
   parseRuntime,
+  redactedFailureText,
   PASS_PORTS,
   type ContractStep,
   type ImageRuntime,
 } from "./container-image-smoke.ts";
+import { scanSource } from "./lib/source-scan.ts";
+
+const scriptSource = await readFile(
+  new URL("./container-image-smoke.ts", import.meta.url),
+  "utf8",
+);
 
 const runtimeNames: ImageRuntime[] = ["node", "bun"];
 
@@ -191,5 +199,89 @@ test("the Web tier reaches the API by its container port, not its published one"
     );
     assert.ok(web);
     assert.equal(web.apiBaseUrl, "http://api:4000");
+  }
+});
+
+test("a failure text is masked before it can be written to a log", () => {
+  // The pass takes its configuration from the environment, and the
+  // environment holds the CI fixture secrets. A failure message can quote the
+  // configuration — an image tag, a URL, a secret that a driver echoed back
+  // — so the text has to be masked before it is written, or the log line
+  // carries a secret with it.
+  const secret = "container-image-ci-secret-0123456789abcdef";
+  const masked = redactedFailureText(
+    `docker run failed: AUTH_JWT_SECRET=${secret}`,
+    [secret],
+  );
+  assert.ok(
+    !masked.includes(secret),
+    "the fixture secret must not survive into a log line",
+  );
+  assert.ok(
+    masked.includes("<redacted>"),
+    "a masked value has to say that it was masked",
+  );
+});
+
+/**
+ * The names a log line may carry without being redacted.
+ *
+ * `runtime` is one of two names, `coldStartMs` and `wakeMs` are durations the
+ * pass measured, and `escaped` is a failure text that has been through the
+ * redaction. Everything else the pass knows came from the environment.
+ */
+const LOGGED_NAMES = new Set(["runtime", "coldStartMs", "wakeMs", "escaped"]);
+
+/** The argument of a call, and the offset it starts at. */
+function argumentOf(
+  code: string,
+  open: number,
+): { readonly text: string; readonly start: number } {
+  let depth = 0;
+  for (let index = open; index < code.length; index += 1) {
+    if (code[index] === "(") depth += 1;
+    else if (code[index] === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        const raw = code.slice(open + 1, index);
+        const leading = raw.length - raw.trimStart().length;
+        return { text: raw.trim(), start: open + 1 + leading };
+      }
+    }
+  }
+  throw new Error("the call has no closing parenthesis");
+}
+
+test("no log line carries a value the environment gave the pass", () => {
+  // The environment is where the secrets live, so a value the environment gave
+  // may only reach the console through the redaction. This reads the shape of
+  // the script rather than its behaviour, because the value that would leak
+  // is the one a failing run would have produced.
+  const scan = scanSource(scriptSource);
+  const calls = [...scan.code.matchAll(/console\.(?:log|error)\s*\(/g)];
+  assert.ok(calls.length > 0, "the script writes to the console");
+  for (const call of calls) {
+    const argument = argumentOf(scan.code, call.index + call[0].length - 1);
+    // The redaction is the boundary: whatever it is handed, what comes back
+    // is safe to write.
+    if (/^redactedFailureText\(.*\)$/s.test(argument.text)) continue;
+    // Anything else has to be a sentence the contract itself owns.
+    assert.ok(
+      argument.text.startsWith("`"),
+      `a log line must be a redaction or a fixed sentence: ${argument.text}`,
+    );
+    const literal = scan.strings.find(
+      (token) => token.start === argument.start,
+    );
+    assert.ok(literal, "the log line is a template literal");
+    for (const part of literal.parts) {
+      if (part.kind !== "hole") continue;
+      for (const name of part.value.match(/[A-Za-z_$][A-Za-z0-9_$]*/g) ?? []) {
+        assert.ok(
+          LOGGED_NAMES.has(name),
+          `a log line must not carry ${name}: the environment gave it`,
+        );
+      }
+    }
   }
 });
