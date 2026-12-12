@@ -78,3 +78,29 @@ test("seeded JSON differential: 4,000 nested legal values match JSON.stringify b
   };
   for (let index = 0; index < 4000; index++) { const input = value(4); assert.equal(encoded(input), JSON.stringify(input), `seeded input ${index}`); }
 });
+
+test("a string that needs no escaping is written whole, and that changes no bytes", () => {
+  // The encoder writes a string that needs no escaping in one piece instead of
+  // three. It is the shape a stored page is mostly made of — titles,
+  // summaries, slugs, names — so the piece count is the cost that matters.
+  // What must not change is the bytes, and the bound on the chunk.
+  const plain = "作品标题 without anything that needs escaping 42";
+  const chunks = [...jsonValueChunks(plain, "")];
+  assert.equal(chunks.length, 1, "a plain string is one piece, not three");
+  assert.equal(Buffer.concat(chunks).toString("utf8"), JSON.stringify(plain));
+  for (const chunk of chunks) assert.ok(chunk.byteLength <= 64 * 1024);
+
+  // The same string with one character that does need escaping takes the
+  // other path, and the two agree byte for byte.
+  for (const escaped of [`${plain}"`, `${plain}\\`, `${plain}\n`, `${plain}\u0000`]) {
+    assert.equal(encoded(escaped), JSON.stringify(escaped), "the escaping path must still be exact");
+  }
+
+  // At the chunk boundary the fast path stops being usable, and the bytes
+  // still have to be exact.
+  for (const length of [16_383, 16_384, 16_385]) {
+    const value = "浪".repeat(length);
+    assert.equal(encoded(value), JSON.stringify(value));
+    assert.equal(encoded({ value }), JSON.stringify({ value }));
+  }
+});

@@ -73,6 +73,8 @@ which of two `0011`s meant what.
 | [0063](0063-runtime-migration-phase-8-api-transport-contract.md) | 传输层拥有协议错误的答案，声明与行为一致由传输层统一执行 | Accepted | Done | 2026-12-07 |
 | [0064](0064-runtime-migration-phase-9-web-transport-contract.md) | Web 层自己拥有协议错误的答案，两个运行时的线上字节一致 | Accepted | Done | 2026-12-08 |
 | [0065](0065-runtime-capability-gate.md) | 运行时能力声明变成可回归的双运行时闸门 | Accepted | Done | 2026-12-08 |
+| [0066](0066-one-production-image-contract-for-both-runtimes.md) | 生产镜像只有一份容器契约，两个运行时共用 | Accepted | Done | 2026-12-11 |
+| [0067](0067-cloudflare-containers-shape-prepared-not-enabled.md) | Cloudflare 容器形态先备好、不启用 | Proposed | Partial | 2026-12-11 |
 
 The status column carries the leading word of each file's `- Status:` line —
 read the file for the qualifier ("Superseded by ADR 0012", "Accepted as the

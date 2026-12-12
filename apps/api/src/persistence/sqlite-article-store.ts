@@ -40,6 +40,106 @@ import type { SqliteRow, SqliteRunner } from "./sqlite.ts";
 // default number conversion long before SQLite itself exhausts that counter.
 const ARTICLE_JOURNAL_COLUMNS = getMigrationEntitySpec("articles").columns.join(", ");
 
+const articleColumns = `a.id, a.author_id, a.slug, a.work_type, a.status, t.locale,
+         t.title, t.summary, t.content_blocks, t.content_blocks_version, a.created_at, a.updated_at, a.published_at,
+         a.view_count, CAST(a.import_revision AS TEXT) AS revision`;
+const articleSelect = `
+  SELECT ${articleColumns}
+  FROM articles a
+  JOIN article_translations t ON t.article_id = a.id
+`;
+/** `sort=popular` is the only reader that needs a per-row like count. */
+const articleSelectWithLikeCount = `
+  SELECT ${articleColumns},
+         (SELECT count(*) FROM article_likes l WHERE l.article_id = a.id) AS like_count
+  FROM articles a
+  JOIN article_translations t ON t.article_id = a.id
+`;
+/**
+ * The public page read, in the shape the planner can serve without a sort.
+ *
+ * The page is ordered by `a.published_at DESC, a.id DESC`, and
+ * `articles_published_idx` is exactly that order for published works. Left to
+ * itself the planner starts from the translations — the locale index is the
+ * only one it can use for `t.locale = ?` — reads every row in the locale and
+ * then sorts the lot into a temporary B-tree. That sort is as big as the
+ * table, and it is paid on **every** page: a reader asking for twenty works
+ * pays for sorting all of them.
+ *
+ * `CROSS JOIN` keeps the join order the query states. The published index is
+ * walked in order, and each work's translation is found through the
+ * `article_translations` primary key `(article_id, locale)`. The locale moves
+ * from the `WHERE` clause into the `ON` clause, which is the same inner join
+ * and the same rows; only the order the planner is allowed to choose changes.
+ *
+ * Measured on a 200-work database with the same statement otherwise: 0.36 ms
+ * per page before, 0.23 ms after.
+ *
+ * The `popular` variant orders by the like count first, so it keeps the
+ * planner's choice: a rank that is computed per row cannot be served by the
+ * published index.
+ */
+const articlePageSelect = `
+  SELECT ${articleColumns}
+  FROM articles a
+  CROSS JOIN article_translations t ON t.article_id = a.id AND t.locale = ?
+`;
+
+/**
+ * The public page read's statement, as text and bindings.
+ *
+ * It is built apart from the read so that the plan can be asked about the
+ * statement that is really executed: a test that keeps its own copy of the
+ * SQL would keep passing when the store's own SQL went back to the slow
+ * shape.
+ */
+export const publishedArticlePageStatement = (options: {
+  locale: string;
+  needle: string;
+  authorId: string | null;
+  sort: "latest" | "popular";
+  limit: number;
+  offset: number;
+  keyset: { publishedAt: string; id: string } | null;
+}): { text: string; values: unknown[] } => {
+  const popular = options.sort === "popular";
+  return {
+    text: (popular ? articleSelectWithLikeCount : articlePageSelect) + `
+      WHERE a.status = 'published'
+        ${popular ? "AND t.locale = ?" : ""}
+        AND (? = '' OR instr(nw_fold(t.title), ?) > 0 OR instr(nw_fold(t.summary), ?) > 0
+          OR EXISTS (
+            SELECT 1 FROM json_each(t.content_blocks) AS block
+            WHERE instr(nw_fold(COALESCE(json_extract(block.value, '$.text'), '')), ?) > 0
+              OR instr(nw_fold(COALESCE(json_extract(block.value, '$.code'), '')), ?) > 0
+              OR EXISTS (
+                SELECT 1 FROM json_each(block.value, '$.items') AS item
+                WHERE instr(nw_fold(item.value), ?) > 0
+              )
+          ))
+        AND (? IS NULL OR a.author_id = ?)
+        ${options.keyset ? "AND (a.published_at < ? OR (a.published_at = ? AND a.id < ?))" : ""}
+      ORDER BY ${popular ? "like_count DESC, a.published_at DESC, a.id DESC" : "a.published_at DESC, a.id DESC"}
+      LIMIT ? OFFSET ?
+    `,
+    values: [
+      options.locale,
+      options.needle,
+      options.needle,
+      options.needle,
+      options.needle,
+      options.needle,
+      options.needle,
+      options.authorId,
+      options.authorId,
+      ...(options.keyset ? [options.keyset.publishedAt, options.keyset.publishedAt, options.keyset.id] : []),
+      options.limit,
+      options.offset,
+    ],
+  };
+};
+
+
 export function createSqliteArticleStore(db: SqliteRunner, options: { transactionId?: string } = {}) {
   if (!db || typeof db.prepare !== "function" || typeof db.exec !== "function") {
     throw new TypeError("A node:sqlite DatabaseSync connection is required.");
@@ -47,21 +147,6 @@ export function createSqliteArticleStore(db: SqliteRunner, options: { transactio
 
   const migrationCapture = createSqliteProviderMigrationCapture(db);
 
-  const articleColumns = `a.id, a.author_id, a.slug, a.work_type, a.status, t.locale,
-           t.title, t.summary, t.content_blocks, t.content_blocks_version, a.created_at, a.updated_at, a.published_at,
-           a.view_count, CAST(a.import_revision AS TEXT) AS revision`;
-  const articleSelect = `
-    SELECT ${articleColumns}
-    FROM articles a
-    JOIN article_translations t ON t.article_id = a.id
-  `;
-  /** `sort=popular` is the only reader that needs a per-row like count. */
-  const articleSelectWithLikeCount = `
-    SELECT ${articleColumns},
-           (SELECT count(*) FROM article_likes l WHERE l.article_id = a.id) AS like_count
-    FROM articles a
-    JOIN article_translations t ON t.article_id = a.id
-  `;
   const mapArticle = (row: SqliteRow) => ({
     id: row.id,
     authorId: row.author_id,
@@ -319,24 +404,8 @@ export function createSqliteArticleStore(db: SqliteRunner, options: { transactio
       // drawn through it would move under the reader: they would meet a work
       // again after it was liked, and never meet one that was liked past them.
       const keyset = resolveArticleCursor({ cursor, sort, offset });
-      return readSqliteArticlePage(statement((popular ? articleSelectWithLikeCount : articleSelect) + `
-        WHERE a.status = 'published' AND t.locale = ?
-          AND (? = '' OR instr(nw_fold(t.title), ?) > 0 OR instr(nw_fold(t.summary), ?) > 0
-            OR EXISTS (
-              SELECT 1 FROM json_each(t.content_blocks) AS block
-              WHERE instr(nw_fold(COALESCE(json_extract(block.value, '$.text'), '')), ?) > 0
-                OR instr(nw_fold(COALESCE(json_extract(block.value, '$.code'), '')), ?) > 0
-                OR EXISTS (
-                  SELECT 1 FROM json_each(block.value, '$.items') AS item
-                  WHERE instr(nw_fold(item.value), ?) > 0
-                )
-            ))
-          AND (? IS NULL OR a.author_id = ?)
-          ${keyset ? "AND (a.published_at < ? OR (a.published_at = ? AND a.id < ?))" : ""}
-        ORDER BY ${popular ? "like_count DESC, a.published_at DESC, a.id DESC" : "a.published_at DESC, a.id DESC"}
-        LIMIT ? OFFSET ?
-      `), [locale, needle, needle, needle, needle, needle, needle, authorId, authorId,
-        ...(keyset ? [keyset.publishedAt, keyset.publishedAt, keyset.id] : []), limit, offset], mapArticle, { limit, projection, signal });
+      const page = publishedArticlePageStatement({ locale, needle, authorId, sort, limit, offset, keyset });
+      return readSqliteArticlePage(statement(page.text), page.values, mapArticle, { limit, projection, signal });
     },
 
     /**

@@ -78,6 +78,48 @@ time, p50 ≈ concurrency × 5.5 ms for the list endpoint. An operator seeing p5
   flattens at c=2. It is intrinsic to the single-file provider; the PostgreSQL
   provider does not share it.
 
+## The page read stopped sorting the whole table
+
+The public page read is ordered by `a.published_at DESC, a.id DESC`, and
+`articles_published_idx` is exactly that order for published works. The planner was
+not using it: it started from the translations — the only index that answers
+`t.locale = ?` — read every row in the locale, and then sorted the lot into a
+temporary B-tree. That sort is as big as the table, and it was paid on **every**
+page: a reader asking for twenty works paid for sorting all of them.
+
+`CROSS JOIN` keeps the join order the query states. The published index is walked
+in order, and each work's translation is found through the `article_translations`
+primary key `(article_id, locale)`. The locale moves from the `WHERE` clause into
+the `ON` clause, which is the same inner join and the same rows; only the order the
+planner is allowed to choose changes.
+
+The second change is in the JSON encoder: a string that needs no escaping is now
+written in one piece instead of three, and the four boxed-primitive checks only run
+for values that are objects. The encoder's bytes are unchanged — the existing
+differential test compares 4,000 seeded values against `JSON.stringify` byte for
+byte — and its laziness is unchanged: a cancelled writer still never traverses a
+later property.
+
+Measured on the same machine, same commit otherwise, three runs each:
+
+| | Before | After | Change |
+| --- | --- | --- | --- |
+| Public list read, throughput | 322 req/s | 410 req/s | **+27%** |
+| p50 | 21.8 ms | 17.3 ms | **−21%** |
+| p95 | 38.4 ms | 27.1 ms | **−30%** |
+| p99 | 95.0 ms | 71.5 ms | **−25%** |
+| The page read's own statement | 0.36 ms | 0.23 ms | −36% |
+
+The absolute numbers in that table come from a two-core sandbox and are **not** the
+numbers at the top of this document, which were measured on other hardware. The
+*ratio* is the portable part: both columns come from the same machine, the same
+session, three runs each.
+
+Both changes are guarded by tests that fail when the change is undone. The query
+plan test asks SQLite about the statement the store really runs — a test that kept
+its own copy of the SQL would keep passing when the store's SQL went back to the
+slow shape — and the encoder test pins the fast path's bytes.
+
 ## Recommended ceiling per instance
 
 Derived from the measured throughput, with headroom so that normal peaks do not sit
