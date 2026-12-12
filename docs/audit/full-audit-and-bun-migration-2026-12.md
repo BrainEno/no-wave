@@ -1999,6 +1999,56 @@ const name = assets.find(value => value.endsWith(extension));
 - **没有**量 Bun 的冷启动比 Node 快多少：两个数字都要等 CI 的两次契约跑完才有
   意义，本轮只保证了**两个数字都会被量出来**。
 
+### J.4j 第九轮：容器契约的日志不再把环境派生值写成明文（T13，2026-12-12 实现）
+
+#### 1. 发现：PR 的 CodeQL 报了两条 high
+
+J.4i 那一轮新增的 `scripts/container-image-smoke.ts` 被 CodeQL 报了**两条 high**，
+标题都是 `Clear-text logging of sensitive information`，位置分别是 GitHub Actions
+注解那一行 `console.log` 与顶层 `console.error`。两条的来源是同一句：**process
+environment**。
+
+来源是 `optionsFromEnvironment` 读的那批环境变量：镜像标签、URL、网络名，以及
+CI 的两个 fixture secret（`AUTH_JWT_SECRET`、`BFF_CLIENT_ADDRESS_SECRET`）。它们
+经过 docker 参数与失败消息，一路走到日志行里。
+
+#### 2. 为什么这一条不是「误报」
+
+环境里放着 CI 的 fixture secret，而失败消息会引用容器参数——于是**一条日志行
+有可能带出一个 secret**。这正是 API 那边 audit F-21 已经承认过的事：驱动可以把
+它拿到的 DSN 原样引用回来。容器契约把同一件事又做了一遍，只是没有人给它写
+脱敏。
+
+#### 3. 修法：日志边界
+
+- **复用 API 已有的 `redactDiagnostic`**（audit F-21 那一条）：按已知 secret 值、
+  URL userinfo 与 credential pair 脱敏，再单行化并截断。容器契约不再自己写一套
+  脱敏规则。
+- **`redactedFailureText` 的名字是边界的一部分。** CodeQL 把「名字表明它会混淆」
+  的调用（`redact…`）当作屏障——那正是环境派生值不再是环境派生值的那一点。改成
+  中性名字就会把环境放回日志里，所以这一点写进了注释，也写进了护栏。
+- **`parseRuntime` 返回常量。** 运行时只有两个名字，环境给的字符串不许走过检查它
+  的那次比较；注解的标题因此也只由这两个名字拼成。
+
+#### 4. 这一轮的证据
+
+| 断言 | 位置 | 结果 |
+| --- | --- | --- |
+| PR 的 CodeQL 不再报明文日志 | PR run `48923606826`、push run `48923598708` | **0 条标注**（改前 2 条 high：`:336` 与 `:665`） |
+| 脱敏真的挡住了 fixture secret | `scripts/container-image-smoke.test.ts` | 通过 |
+| 源码形状：每一行日志要么脱敏、要么只由契约自己的名字拼成 | 同上 | 通过（反向对照：`console.log(options.apiImage)` 被拒绝） |
+| 容器契约的断言未变 | `scripts/container-image-smoke.test.ts`、`scripts/container-image-ci.test.ts` | 13/13 与 13/13（Node）；26/26（Bun） |
+| `scripts` 的类型检查 / lint / 格式 | `tsc --noEmit -p tsconfig.scripts.json`、ESLint、`prettier --check` | 通过 |
+
+#### 5. 这一轮**没有**证明的事
+
+- **没有**证明容器里的日志不含 secret：脱敏只覆盖**已知的** secret 值与
+  credential 形状；容器自己的日志（`docker logs`）不在这一层的控制里。
+- **没有**改变容器契约的 **HTTP 断言**：共享 smoke、运行时对称性、唤醒周期与
+  SIGTERM 退出码一条没动。
+- **没有**在本地跑过容器：沙箱没有 Docker，真实镜像契约仍然只能由 CI 的
+  `container-image` job 在真 Docker 上证明。
+
 ### J.5 代码证据索引
 
 | 结论 | 位置 |
