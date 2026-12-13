@@ -45,11 +45,14 @@ test("there is one documented required CI gate, not an incomplete second pipelin
     "verify",
     "postgres-integration",
     "local-dev-chain",
+    "bun-dev-chain",
+    "bun-pilot",
     "react-router-prototype",
     "portable-stack",
     "container-image",
     "e2e",
     "full-local-suite",
+    "windows-capabilities",
   ]) {
     assert.match(workflow, new RegExp(`^  ${job}:`, "m"), `missing job ${job}`);
     const gate = workflow.slice(workflow.indexOf("  required-checks:"));
@@ -75,6 +78,32 @@ test("the required verify job audits all locked dependencies at high severity", 
   const gate = workflow.slice(workflow.indexOf("  required-checks:"));
   assert.match(gate, /needs\.verify\.result/);
   assert.match(gate, /\"\$VERIFY_RESULT\"/);
+});
+
+test("the Windows capability gate is inside the one gate, and its result is checked", () => {
+  // The capability table is measured **on Windows** as well as on POSIX,
+  // and a difference only Windows can see is a difference nobody wrote
+  // down until the job said so. The Windows expectations were once wrong
+  // about it, and the gate reported the difference — but the report could
+  // not be read, so the wrong expectation survived.
+  //
+  // The job is therefore inside the one gate, and its **result** is read:
+  // a job listed under `needs` but absent from the check would report as
+  // success by absence, which is the failure mode the gate exists to
+  // prevent.
+  const gate = workflow.slice(workflow.indexOf("  required-checks:"));
+  assert.match(gate, /^      - windows-capabilities$/m);
+  assert.match(gate, /needs\.windows-capabilities\.result/);
+  assert.match(gate, /\"\$WINDOWS_CAPABILITIES_RESULT\"/);
+  // And the check itself: the job has to fail when the gate did, and the
+  // failure has to be **readable**, so the report is written as an
+  // annotation as well as to the log.
+  const job = workflow.slice(
+    workflow.indexOf("  windows-capabilities:"),
+    workflow.indexOf("  required-checks:"),
+  );
+  assert.match(job, /::error::|capability-report\.ts/);
+  assert.match(job, /GATE_EXIT_CODE/);
 });
 
 test("the verify job gates unused dependencies with knip and publishes the full report", () => {
@@ -175,14 +204,44 @@ test("the Bun gate runs the Web group, so a Web-only incompatibility cannot hide
   assert.match(job, /runtime:web-parity/);
 });
 
-test("the Bun gate is not a merge blocker, and the Node gate is", () => {
-  // A Bun upgrade must not be able to block a merge, and the gate must not
-  // quietly grow a second pipeline that only half the repository runs.
+test("the local development chain under Bun is a gate of its own", () => {
+  // The tests under Bun are not the same thing as the chain under Bun: the
+  // tests start a role directly, and the chain starts it through a
+  // watcher. The watcher's process model is where the two runtimes differ
+  // most sharply — Bun runs the program in the watcher's own process — so
+  // the chain has to be run, not only the tests.
+  const job = workflow.slice(
+    workflow.indexOf("  bun-dev-chain:"),
+    workflow.indexOf("^  [a-z-]+:$", workflow.indexOf("  bun-dev-chain:") + 20),
+  );
+  assert.ok(job.length > 0, "the bun-dev-chain job must exist");
+  assert.match(job, /oven-sh\/setup-bun/);
+  // The documented developer command, with the runtime switched.
+  assert.match(job, /pnpm dev --runtime bun --check --exit/);
+  assert.match(job, /pnpm dev --runtime bun --api-only --check --exit/);
+  // Both providers, the same two the Node chain job runs.
+  assert.match(job, /provider: \[sqlite, postgres\]/);
+});
+
+test("the Bun gates are merge blockers, and so is the Node gate", () => {
+  // The Bun gates used to sit outside the merge gate: a Bun upgrade must
+  // not be able to block a merge, and the Node suite was the gate. That
+  // reasoning ran out on 2026-12-04. The **development chain** under Bun
+  // was not covered by any gate at all, and the difference it hid — a role
+  // that outlives its own shutdown, because Bun's watcher runs the program
+  // in the watcher's own process — reached a developer's terminal before
+  // anything failed. A runtime that serves the product is a runtime whose
+  // behaviour is a gate.
   const gate = workflow.slice(workflow.indexOf("  required-checks:"));
-  assert.equal(
-    /bun-pilot/.test(gate),
-    false,
-    "the Bun pilot is observed on every push, not required for a merge",
+  assert.match(
+    gate,
+    /^      - bun-pilot$/m,
+    "the Bun pilot has to be part of the gate",
+  );
+  assert.match(
+    gate,
+    /^      - bun-dev-chain$/m,
+    "the development chain under Bun has to be part of the gate",
   );
   assert.match(gate, /^      - verify$/m);
 });

@@ -189,6 +189,19 @@ export const PROBE_TIMEOUT_MS = 20_000;
 export const PROBE_WAIT_MS = 15_000;
 
 /**
+ * How long a probe waits for a program that has finished its work to end.
+ *
+ * The question is "does this program end by itself?", and the answer is
+ * **no** for a runtime whose watcher shares the program's process — the
+ * program is still there, and no amount of waiting will change that. So
+ * the wait has to be bounded, and it has to be long enough that a program
+ * which *is* going to end has ended: the margin is generous, because a
+ * probe that reports "the program did not end" for a program that ended
+ * after two hundred milliseconds is a probe that cries wolf.
+ */
+export const PROBE_EXIT_WAIT_MS = 3_000;
+
+/**
  * The environment a probe's child process gets.
  *
  * The probes spawn the runtimes themselves, and a runtime that starts

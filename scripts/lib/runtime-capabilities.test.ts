@@ -161,6 +161,43 @@ test("the answers are the platform's, and both are asked about", () => {
   );
 });
 
+test("a watched program ends its own process under Node.js and not under Bun", () => {
+  // The difference that made the notification worker outlive its own
+  // shutdown under Bun: the watched program stays alive until the source
+  // changes, because the watcher keeps it. Node runs the program in a
+  // process of its own, so it ends when its work is done.
+  //
+  // The difference is **not** a POSIX one: Bun's watcher keeps the
+  // program alive on Windows too, even though it restarts it in a new
+  // process there. What Windows changes is the other half — a signal
+  // cannot be delivered to another process there, so a watched program
+  // never gets to finish a shutdown under either runtime.
+  assert.equal(
+    capabilityAnswer("node", "watch-exit", "linux").behaviour,
+    "ends-the-program-process",
+  );
+  assert.equal(
+    capabilityAnswer("bun", "watch-exit", "linux").behaviour,
+    "keeps-the-program-process-alive",
+  );
+  assert.equal(
+    capabilityAnswer("bun", "watch-exit", "win32").behaviour,
+    "keeps-the-program-process-alive",
+  );
+  assert.ok(
+    runtimeCapabilityDifferences("linux").some(
+      (capability) => capability.id === "watch-exit",
+    ),
+    "on POSIX a watched program does not end by itself under Bun",
+  );
+  assert.ok(
+    runtimeCapabilityDifferences("win32").some(
+      (capability) => capability.id === "watch-exit",
+    ),
+    "on Windows a watched program does not end by itself under Bun either",
+  );
+});
+
 test("a difference is a difference of behaviour, not of wording", () => {
   // Two sentences can differ while the behaviour does not. The table
   // carries a name for what each runtime **does**, and that is what the
@@ -188,6 +225,7 @@ test("the differences are the ones the repository has measured", () => {
     "env-file",
     "env-file-if-exists",
     "watch",
+    "watch-exit",
     "watch-preserve-output",
     "use-system-ca",
     "string-raw-non-ascii",

@@ -282,12 +282,103 @@ jobs:
       - name: Build and behavior-test the Web application
         run: pnpm test:web
 
+  # The local development chain under **Bun** (ADR 0060).
+  #
+  # The Bun pilot runs the *tests* under Bun; this job runs the **chain**
+  # under Bun: the same `pnpm dev` a developer runs, with the API and the
+  # notification worker under Bun's watcher.
+  #
+  # It is its own job because the chain is where the two runtimes' process
+  # models meet. Node's watcher runs the program in a process of its own, so
+  # a role that releases everything it held and then lets its event loop
+  # drain ends there. Bun's watcher runs the program **in the watcher's own
+  # process** on POSIX, so the watcher's file handle keeps that process
+  # alive: the notification worker reported a successful cleanup and stayed
+  # alive, and the chain had to kill it. Nothing in the test suite saw that,
+  # because the tests start the role directly rather than through a
+  # watcher — so the chain itself has to be a gate.
+  #
+  # The two legs are the same two the Node chain job runs: the full chain
+  # (database -> API -> Web) on SQLite, and the API side on PostgreSQL.
+  bun-dev-chain:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [sqlite, postgres]
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: no_wave_dev
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d no_wave_dev"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      DATABASE_PROVIDER: ${{ matrix.provider }}
+      DATABASE_URL: ${{ matrix.provider == 'postgres' && 'postgres://postgres:postgres@127.0.0.1:5432/no_wave_dev' || '' }}
+      AUTH_JWT_SECRET: local-development-ci-secret-0123456789abcdef
+      AUTH_JWT_ISSUER: http://localhost:4000
+      AUTH_JWT_AUDIENCE: no-wave
+      API_BASE_URL: http://127.0.0.1:4000
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: "10.20.0"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      # The font assets are gitignored, so a clean checkout has no generated
+      # WOFF2 bundle. The Web role prepares it at startup, but on a cold
+      # cache that takes minutes — longer than the startup budget — and the
+      # chain would never become ready. The same preparation the Bun test
+      # gate does, for the same reason.
+      - run: pnpm fonts:prepare
+      - name: Apply migrations for ${{ matrix.provider }}
+        run: pnpm db:migrate
+      # The documented developer command with the runtime switched: start
+      # the processes under Bun's watcher, wait for readiness, probe the
+      # chain, stop, and exit with the probe result.
+      #
+      # The stop is the part this job is really about. The chain stops the
+      # roles with SIGTERM, and under Bun a role that does not end its own
+      # process survives that signal — so the chain would spend its whole
+      # shutdown budget waiting and then kill the role. The exit code of
+      # this step says whether that happened.
+      - name: Probe database -> API under Bun
+        if: matrix.provider == 'postgres'
+        run: pnpm dev --runtime bun --api-only --check --exit
+      - name: Probe database -> API -> Web under Bun
+        if: matrix.provider == 'sqlite'
+        run: pnpm dev --runtime bun --check --exit
+
   # The Bun pilot (ADR 0060). It runs the same `packages/web-http` test files
   # with Bun's runner, so the migration is observed on every push instead of
-  # being a claim in a document. It is deliberately *not* part of
-  # `required-checks`: the Node suite is the gate, and a Bun upgrade must not
-  # be able to block a merge. The job fails loudly if the two runners ever
-  # disagree about the file list.
+  # being a claim in a document.
+  #
+  # It joined `required-checks` on 2026-12-04, together with the Bun
+  # development chain. Until then it was deliberately outside the gate: the
+  # Node suite was the gate, and a Bun upgrade must not be able to block a
+  # merge. That reasoning has run out — the chain under Bun was **not**
+  # covered by any gate at all, and the difference it hid (a role that
+  # outlives its own shutdown) reached a developer's terminal before
+  # anything failed. A runtime that serves the product is a runtime whose
+  # behaviour is a gate.
+  #
+  # The job fails loudly if the two runners ever disagree about the file
+  # list.
   bun-pilot:
     runs-on: ubuntu-latest
     services:
@@ -782,6 +873,19 @@ jobs:
   # 143). The retry in `playwright.config.ts` is one, deliberately: it absorbs a
   # single flake without letting a genuinely broken journey pass, and the failed
   # attempt is still in the uploaded report.
+  #
+  # `windows-capabilities` joined the gate on 2026-12-13. It measures the two
+  # runtimes **on Windows**, and the table of differences is what the whole
+  # capability model rests on — a difference that only Windows can see is a
+  # difference nobody wrote down until the job said so. It ran outside the gate
+  # for a while, and the cost of that was measured rather than assumed: the
+  # Windows expectations were wrong about a watched program's own process, the
+  # gate reported the difference, and **the report could not be read** — the log
+  # and the artifact storage both answered with an EOF, and the pull-request
+  # comment needed a pull-request event the job does not have. The job now
+  # writes the failure as an **annotation**, which the ordinary API does answer.
+  # A gate that cannot report is a gate that has to fail loudly instead, so it
+  # belongs inside the one gate rather than beside it.
   required-checks:
     name: required-checks
     if: ${{ always() }}
@@ -789,11 +893,14 @@ jobs:
       - verify
       - postgres-integration
       - local-dev-chain
+      - bun-dev-chain
+      - bun-pilot
       - react-router-prototype
       - portable-stack
       - container-image
       - e2e
       - full-local-suite
+      - windows-capabilities
     runs-on: ubuntu-latest
     steps:
       - name: Require every validation job to succeed
@@ -801,17 +908,20 @@ jobs:
           VERIFY_RESULT: ${{ needs.verify.result }}
           POSTGRES_RESULT: ${{ needs.postgres-integration.result }}
           LOCAL_CHAIN_RESULT: ${{ needs.local-dev-chain.result }}
+          BUN_CHAIN_RESULT: ${{ needs.bun-dev-chain.result }}
+          BUN_PILOT_RESULT: ${{ needs.bun-pilot.result }}
           PROTOTYPE_RESULT: ${{ needs.react-router-prototype.result }}
           PORTABLE_STACK_RESULT: ${{ needs.portable-stack.result }}
           CONTAINER_RESULT: ${{ needs.container-image.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
           FULL_LOCAL_RESULT: ${{ needs.full-local-suite.result }}
+          WINDOWS_CAPABILITIES_RESULT: ${{ needs.windows-capabilities.result }}
         run: |
-          printf 'verify: %s\npostgres-integration: %s\nlocal-dev-chain: %s\nreact-router-prototype: %s\nportable-stack: %s\ncontainer-image: %s\ne2e: %s\nfull-local-suite: %s\n' \
-            "$VERIFY_RESULT" "$POSTGRES_RESULT" "$LOCAL_CHAIN_RESULT" "$PROTOTYPE_RESULT" "$PORTABLE_STACK_RESULT" "$CONTAINER_RESULT" "$E2E_RESULT" "$FULL_LOCAL_RESULT"
-          for result in "$VERIFY_RESULT" "$POSTGRES_RESULT" "$LOCAL_CHAIN_RESULT" "$PROTOTYPE_RESULT" "$PORTABLE_STACK_RESULT" "$CONTAINER_RESULT" "$E2E_RESULT" "$FULL_LOCAL_RESULT"; do
+          printf 'verify: %s\npostgres-integration: %s\nlocal-dev-chain: %s\nbun-dev-chain: %s\nbun-pilot: %s\nreact-router-prototype: %s\nportable-stack: %s\ncontainer-image: %s\ne2e: %s\nfull-local-suite: %s\nwindows-capabilities: %s\n' \
+            "$VERIFY_RESULT" "$POSTGRES_RESULT" "$LOCAL_CHAIN_RESULT" "$BUN_CHAIN_RESULT" "$BUN_PILOT_RESULT" "$PROTOTYPE_RESULT" "$PORTABLE_STACK_RESULT" "$CONTAINER_RESULT" "$E2E_RESULT" "$FULL_LOCAL_RESULT" "$WINDOWS_CAPABILITIES_RESULT"
+          for result in "$VERIFY_RESULT" "$POSTGRES_RESULT" "$LOCAL_CHAIN_RESULT" "$BUN_CHAIN_RESULT" "$BUN_PILOT_RESULT" "$PROTOTYPE_RESULT" "$PORTABLE_STACK_RESULT" "$CONTAINER_RESULT" "$E2E_RESULT" "$FULL_LOCAL_RESULT" "$WINDOWS_CAPABILITIES_RESULT"; do
             if [ "$result" != "success" ]; then
-              echo "::error::verify, postgres-integration, local-dev-chain, react-router-prototype, portable-stack, container-image, e2e and full-local-suite must all succeed."
+              echo "::error::verify, postgres-integration, local-dev-chain, bun-dev-chain, bun-pilot, react-router-prototype, portable-stack, container-image, e2e, full-local-suite and windows-capabilities must all succeed."
               exit 1
             fi
           done

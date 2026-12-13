@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { BackgroundFailure } from "../application/background-tasks.ts";
 import { HttpCollectionObservability, observeCollectionResponse } from "./http-collection-observability.ts";
+import { writeErrorLine, writeOutputLine } from "./process-output.ts";
 
 const HISTOGRAM_BUCKETS_MS = Object.freeze([5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000]);
 const TRACEPARENT_PATTERN = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/i;
@@ -133,8 +134,8 @@ export function writeStructuredLog(entry: Omit<LogRecord, "timestamp" | "compone
   } as LogRecord;
   const line = JSON.stringify(record) + "\n";
   try {
-    if (record.level === "warn" || record.level === "error") process.stderr.write(line);
-    else process.stdout.write(line);
+    if (record.level === "warn" || record.level === "error") writeErrorLine(line);
+    else writeOutputLine(line);
   } catch {
     // Logging must never turn an otherwise successful request into a failure.
   }

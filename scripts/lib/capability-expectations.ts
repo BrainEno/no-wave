@@ -255,6 +255,80 @@ export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
         "ADR 0060 (`pnpm dev` remained a Node tool for this reason). Measured by `pnpm runtime:capabilities`: the two runtimes watch the same files, and the difference is **which process** the restart happens in — on POSIX. Bun's own source explains the platform split: `reload_process` calls `execve` on Unix and terminates the process on Windows, where the watcher's parent starts a new one.",
     },
     {
+      capability: "watch-exit",
+      title: "Ending a watched program that has finished its work",
+      // The two runtimes answer **differently** here, and the difference
+      // is about the program's own process: Node.js runs the watched
+      // program in a process of its own, so a program whose work is done
+      // ends that process; Bun runs it in the watcher's own process on
+      // POSIX, so the watcher's file handle keeps it alive.
+      sameAcrossRuntimes: false,
+      node: [
+        { name: "ranTheProgram", value: true },
+        // The program's own `exit` handler runs: the program ended by
+        // itself once its work was done.
+        { name: "endedOnItsOwn", value: true },
+        // And the watcher still runs it again when the source changes.
+        { name: "reloadedAfterTheChange", value: true },
+        // The watcher waits for the program to finish its shutdown before
+        // it runs it again, so an asynchronous cleanup completes.
+        { name: "waitedForTheProgramToEnd", value: true },
+      ],
+      bun: [
+        { name: "ranTheProgram", value: true },
+        // The program does **not** end by itself: the watcher's file
+        // handle keeps the event loop alive, so the role has to end its
+        // own process.
+        { name: "endedOnItsOwn", value: false },
+        // A program that ends its own process is still reloaded when the
+        // source changes — that is what makes the remedy usable.
+        { name: "reloadedAfterTheChange", value: true },
+        // The watcher does **not** wait for the program to finish its
+        // shutdown: it replaces the running process, and a cleanup that
+        // needs more than one turn is cut short.
+        { name: "waitedForTheProgramToEnd", value: false },
+      ],
+      // **On Windows the difference is still there, and the platform adds
+      // one of its own.** Windows has no `execve`, so Bun cannot replace
+      // the running process: it terminates it and the watcher's parent
+      // starts a **new** one. The watched program still does not end by
+      // itself there — its own `exit` marker never appears, exactly as
+      // on POSIX — so the difference between the two runtimes is the same
+      // one there.
+      //
+      // What the platform adds is that **a signal cannot be delivered to
+      // another process on Windows.** `SIGTERM` there terminates the
+      // process outright, so a watched program never gets to finish a
+      // shutdown under either runtime, and neither watcher waits for
+      // one. Node's watcher waits on POSIX, where the signal can be
+      // delivered and the program can take its time.
+      windows: {
+        capability: "watch-exit",
+        sameAcrossRuntimes: false,
+        node: [
+          { name: "ranTheProgram", value: true },
+          { name: "endedOnItsOwn", value: true },
+          { name: "reloadedAfterTheChange", value: true },
+          // The program is terminated outright, so it never finishes a
+          // shutdown and the watcher never waits for one.
+          { name: "waitedForTheProgramToEnd", value: false },
+        ],
+        bun: [
+          { name: "ranTheProgram", value: true },
+          // The program does not end by itself here either, exactly as
+          // it does on POSIX: it is still running when the source
+          // changes.
+          { name: "endedOnItsOwn", value: false },
+          { name: "reloadedAfterTheChange", value: true },
+          { name: "waitedForTheProgramToEnd", value: false },
+        ],
+      },
+      remedy:
+        "A role that has released everything it held ends its own process. The API role does it in its terminate path (`apps/api/src/server.ts`); the notification worker does it after its cleanup (`apps/api/src/persistence/notification-worker.ts`). Under Bun the watcher's file handle would otherwise keep the role alive after a clean shutdown, and the local development chain would have to kill it — on POSIX and on Windows alike. A role's cleanup is asynchronous, so a watcher that does not wait for it cuts it short: the shutdown report of a **reload** is therefore lost under Bun, while the report of a real shutdown — the one a supervisor asked for — is complete.",
+      evidence:
+        "ADR 0060; measured by `pnpm runtime:capabilities`: the watched program's own `exit` handler runs under Node.js and does not run under Bun until the program ends itself, and only Node.js's watcher gives the program the time to finish an asynchronous shutdown. The Windows answers were **measured** by the Windows CI job, not assumed: there the watcher cannot deliver a signal to another process, so neither runtime waits for a shutdown.",
+    },
+    {
       capability: "test-runner",
       title: "The test runner",
       sameAcrossRuntimes: false,

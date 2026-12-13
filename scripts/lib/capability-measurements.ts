@@ -30,6 +30,7 @@ import {
   binaryMatchesRuntime,
   mentionsBadOption,
   mentionsMissingFile,
+  PROBE_EXIT_WAIT_MS,
   PROBE_WAIT_MS,
   requireCompletedRun,
   spawnProbeSession,
@@ -379,6 +380,201 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
         };
       } finally {
         await session.stop();
+      }
+    },
+  },
+  {
+    capability: "watch-exit",
+    question:
+      "When a watched program has finished its work, does its own process end — and does the watcher still reload it afterwards?",
+    measurable: () => true,
+    measure: async ({
+      binary,
+      directory,
+      session: startSession,
+      waitMs,
+    }): Promise<{
+      readonly values: Readonly<Record<string, ProbeValue>>;
+      readonly diagnostics?: Readonly<Record<string, ProbeValue>>;
+    }> => {
+      // Two programs, because the two questions need two programs.
+      //
+      // The first one has finished its work: it keeps nothing alive, so
+      // its event loop drains and the process ends — unless the watcher's
+      // own file handle keeps it alive. Its `exit` handler is what says
+      // which of the two happened.
+      //
+      // The second one is **still running** when the watcher restarts it,
+      // because a watcher that does not wait for a program to finish its
+      // shutdown cannot be observed on a program that has already gone.
+      // Its shutdown is asynchronous, because a real one is: a role
+      // releases a database and closes a listener, and neither happens in
+      // one turn.
+      const endingMarker = join(directory, "ending.log");
+      const stoppingMarker = join(directory, "stopping.log");
+      const endingEntry = join(directory, "ending.mjs");
+      const stoppingEntry = join(directory, "stopping.mjs");
+      writeFileSync(
+        endingEntry,
+        [
+          "import { appendFileSync } from 'node:fs';",
+          `const marker = ${JSON.stringify(endingMarker)};`,
+          "appendFileSync(marker, 'run:' + process.pid + '\\n');",
+          "process.on('exit', () => { appendFileSync(marker, 'exit\\n'); });",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      const stoppingSource = [
+        "import { appendFileSync } from 'node:fs';",
+        `const marker = ${JSON.stringify(stoppingMarker)};`,
+        "appendFileSync(marker, 'run:' + process.pid + '\\n');",
+        // The program says when it **ended**. The marker is written from
+        // the `exit` handler, so it is the runtime's own word for "this
+        // process is over" — and the order of the markers is what
+        // answers the question: a watcher that waits for the program puts
+        // this marker **before** the next run, and a watcher that replaces
+        // the program never gets to write it.
+        //
+        // The order is the measurement, rather than the marker's
+        // presence, because a signal cannot be delivered to another
+        // process on Windows: there, `SIGTERM` terminates the process
+        // outright, so no cleanup of any kind runs there. A measurement
+        // that needed the signal handler would report "the program never
+        // finished" for a watcher that did everything it could.
+        "process.on('exit', () => { appendFileSync(marker, 'ended\\n'); });",
+        // The program stays alive until it is asked to stop. A signal
+        // handler on its own does **not** keep an event loop running —
+        // measured on both runtimes — so the program needs a handle of
+        // its own, the way a real role holds a database connection and a
+        // listener.
+        "setInterval(() => {}, 1000);",
+        // A program that is asked to stop ends itself. This is what the
+        // repository's roles do, and it is what has to keep working: the
+        // watcher has to reload a program that ends its own process.
+        "process.on('SIGTERM', async () => {",
+        "  appendFileSync(marker, 'stopping\\n');",
+        // The shutdown takes a moment, because a real one does: a role
+        // releases a database and closes a listener, and neither happens
+        // in one turn. The wait is long enough that a watcher which
+        // **replaces** the running process is unmistakably different
+        // from one which waits for it.
+        "  await new Promise((resolve) => setTimeout(resolve, 1000));",
+        "  appendFileSync(marker, 'closed\\n');",
+        "  process.exit(0);",
+        "});",
+        "",
+      ].join("\n");
+      writeFileSync(stoppingEntry, stoppingSource, "utf8");
+      const ending = await startSession({
+        binary,
+        args: ["--watch", endingEntry],
+        cwd: directory,
+      });
+      let ranTheProgram = false;
+      let endedOnItsOwn = false;
+      try {
+        if (!ending.started) {
+          throw new Error(
+            `the watcher could not be started: ${ending.failure ?? "unknown reason"}.`,
+          );
+        }
+        ranTheProgram = await waitFor(
+          () => runLines(endingMarker).some((line) => line.startsWith("run:")),
+          waitMs ?? PROBE_WAIT_MS,
+        );
+        // The program ends by itself when its event loop drains — under
+        // Node.js, which runs it in a process of its own. Under Bun the
+        // watcher's file handle keeps that process alive, so the program
+        // does not end unless it says so itself.
+        endedOnItsOwn = await waitFor(
+          () => runLines(endingMarker).includes("exit"),
+          PROBE_EXIT_WAIT_MS,
+        );
+      } finally {
+        // The programs are killed by **name** — by the process ids they
+        // wrote down — and not by a timer inside the program. A program
+        // that ends by itself after a fixed number of milliseconds is a
+        // program whose cleanup races the measurement: on a slow machine
+        // the timer can fire before the watcher has noticed the change,
+        // and the probe then reports a difference that is not there.
+        //
+        // A program that is left behind is a different problem: it holds
+        // the watcher's output pipe open, so the session's own stop would
+        // wait for it. So the ids are the cleanup.
+        killRecordedProcesses(endingMarker);
+        await ending.stop();
+      }
+      const stopping = await startSession({
+        binary,
+        args: ["--watch", stoppingEntry],
+        cwd: directory,
+      });
+      try {
+        if (!stopping.started) {
+          throw new Error(
+            `the watcher could not be started: ${stopping.failure ?? "unknown reason"}.`,
+          );
+        }
+        const started = await waitFor(
+          () =>
+            runLines(stoppingMarker).some((line) => line.startsWith("run:")),
+          waitMs ?? PROBE_WAIT_MS,
+        );
+        // The source changes, and the watcher has to run the program
+        // again. The program that is asked to stop ends its own process
+        // here, so this also proves that ending itself does not cost the
+        // program its reload.
+        writeFileSync(
+          stoppingEntry,
+          `${stoppingSource}// the source changed\n`,
+          "utf8",
+        );
+        const reloadedAfterTheChange = await waitFor(
+          () =>
+            runLines(stoppingMarker).filter((line) => line.startsWith("run:"))
+              .length >= 2,
+          waitMs ?? PROBE_WAIT_MS,
+        );
+        const lines = runLines(stoppingMarker);
+        const runs = lines.filter((line) => line.startsWith("run:"));
+        // The order of the markers is the answer. The first run's `ended`
+        // marker means the program finished; the second run's `run`
+        // marker means the watcher started it again. A watcher that waits
+        // for the program puts the first before the second, and a watcher
+        // that replaces the program never gets to write the first at all.
+        const firstEnd = lines.indexOf("ended");
+        const secondRun = lines.findIndex(
+          (line, index) => index > 0 && line.startsWith("run:"),
+        );
+        return {
+          values: {
+            ranTheProgram: ranTheProgram && started,
+            endedOnItsOwn,
+            reloadedAfterTheChange,
+            // The watcher gave the program the time to finish its shutdown
+            // — or it did not, and the program's own end never happened.
+            // A role's cleanup is asynchronous, so a watcher that does not
+            // wait cuts it short.
+            waitedForTheProgramToEnd:
+              firstEnd >= 0 && secondRun >= 0 && firstEnd < secondRun,
+          },
+          diagnostics: {
+            // The process ids are per-runtime facts, so they are recorded
+            // rather than compared: the same runtime gives two runs
+            // different ids under Node.js and the **same** id under Bun.
+            firstProcessId: runs[0]?.split(":")[1] ?? null,
+            secondProcessId: runs[1]?.split(":")[1] ?? null,
+            runCount: runs.length,
+            watcherOutput: stopping.stderr().trim().slice(0, 400),
+            watcherStdout: stopping.stdout().trim().slice(0, 400),
+          },
+        };
+      } finally {
+        // The same cleanup as above: the programs are killed by the ids
+        // they wrote down, so nothing is left holding the watcher's pipe.
+        killRecordedProcesses(stoppingMarker);
+        await stopping.stop();
       }
     },
   },
@@ -793,6 +989,32 @@ function runLines(marker: string): string[] {
   return readIfPresent(marker)
     .split("\n")
     .filter((line) => line.length > 0);
+}
+
+/**
+ * Kill the processes a watched program recorded, by their ids.
+ *
+ * A watched program can leave a process behind: under Node.js the watcher
+ * starts the program in a process of its own, and killing the watcher does
+ * not kill that program. The orphan then holds the watcher's output pipe
+ * open, so the session's own stop waits for it.
+ *
+ * The ids are the cleanup, and they are safe to use: they were written by
+ * the program a few seconds ago, and a process id that has just been used
+ * is not reused while the system still has it in its table.
+ */
+function killRecordedProcesses(marker: string): void {
+  for (const line of runLines(marker)) {
+    if (!line.startsWith("run:")) continue;
+    const pid = Number(line.slice("run:".length));
+    if (!Number.isInteger(pid) || pid <= 0) continue;
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // The process is already gone, or it is not ours to kill. Either
+      // way there is nothing left to clean up.
+    }
+  }
 }
 
 /**

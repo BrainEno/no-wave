@@ -194,7 +194,9 @@ or deleting `apps/api/data/` (SQLite) is the documented reset.
 
 ### 3.1 The Bun pilot
 
-The repository is migrating to Bun in stages ([ADR 0060](../architecture/decisions/0060-runtime-neutral-launcher-and-staged-bun-migration.md)). Node stays the gate: `pnpm test` is unchanged. The Bun pilot is an *observation*, not a replacement.
+The repository is migrating to Bun in stages ([ADR 0060](../architecture/decisions/0060-runtime-neutral-launcher-and-staged-bun-migration.md)). Node stays the gate: `pnpm test` is unchanged.
+
+The Bun pilot covers two things, and both are gates since 2026-12-04: the **tests** under Bun's runner, and the **development chain** under Bun's watcher. The chain became a gate for a concrete reason, given in §3.4.
 
 | Command | Effect |
 | --- | --- |
@@ -205,7 +207,7 @@ The repository is migrating to Bun in stages ([ADR 0060](../architecture/decisio
 | `pnpm runtime:parity` | Start the API under Node and Bun side by side, send the same 12 requests to both, and compare the answers. |
 | `pnpm runtime:parity --provider=postgres` | The same comparison on the PostgreSQL path. Each runtime gets its own schema. |
 
-Two rules govern the pilot:
+Three rules govern the pilot:
 
 1. **The assertions are not touched.** Bun's runner runs every file in one process, while Node's `--test` gives each file its own process; the pilot uses `--isolate` to restore Node's isolation. Bun also times a test out after 5 seconds where Node has no default timeout, so the pilot raises it to 120 seconds. Both are runner settings in `scripts/lib/bun-test.ts`, not changes to a test.
 2. **The file list is the Node file list.** The pilot uses the same discovery, so Bun cannot widen or narrow what runs.
@@ -250,6 +252,8 @@ with the remedy for each:
 | `--use-system-ca` | supported | **silently ignored** | Font preparation always runs under Node. |
 | `node:sqlite` | available | available | The adapter never calls `statement.close()`: statements are released by closing the database. Both runtimes now agree that the method is **absent** — Bun never had it, and Node.js removed it in 24.19. |
 | `--watch` restart | a **new** process | a **new** process on Windows; the **same** process on POSIX | On POSIX Bun replaces the running process with a new image of the same program, so everything that process holds survives the restart. Windows has no `execve`, so Bun starts a new one there — and the two runtimes agree. |
+| `--watch` and a role that ends its own work | the program **ends** when its event loop drains | the program **stays alive** on POSIX and on Windows | A role that has released everything it held ends its own process (`apps/api/src/server.ts`, `apps/api/src/persistence/notification-worker.ts`). Under Bun the watcher's file handle would otherwise keep it alive, and the chain would have to kill it. |
+| `--watch` and an asynchronous shutdown | the watcher **waits** for it on POSIX | the watcher **does not wait** | Under Bun a reload replaces the process as soon as the signal arrives, so a shutdown that needs more than one turn is cut short and its report is lost. The report of a *real* shutdown — the one a supervisor asked for — is complete under both runtimes. On Windows neither runtime waits: a signal cannot be delivered to another process there. |
 | `node:sqlite` on Windows | closes, and releases the file | closes, and releases the file | The defect that used to make this a difference (Bun left the file locked, `EBUSY`) is **fixed in Bun 1.4.5** and measured on the Windows runner. The API still **refuses to start** under Bun on Windows — as a policy, not a workaround: this repository's data layer has never been run under that combination. |
 | `String.raw` with non-ASCII | correct | escapes to `\uXXXX` | No production code puts non-ASCII text inside `String.raw`. |
 | Test runner | one process per file | one process, 5s timeout | The Bun runner restores Node's isolation and timeout. |
@@ -264,7 +268,60 @@ The Web **production** server is switched like every other service: the image
 carries both runtimes and `RUNTIME` chooses one (see
 [portable stack](../operations/portable-stack.md)).
 
-### 3.3 The runtime declaration, and how it is checked
+### 3.3 What the watcher's process model means for a role
+
+The two runtimes' watchers do not merely differ in *how* they restart a
+program — they differ in **which process** is the program, and that
+difference reaches the roles' shutdown.
+
+| | Node.js | Bun (POSIX) | Bun (Windows) |
+| --- | --- | --- | --- |
+| Where the program runs | a process of its own | **the watcher's own process** | a process of its own, but the watcher keeps it alive |
+| A role whose work is done | the program ends when its event loop drains | the program **stays alive** — the watcher's file handle keeps the event loop alive | the program **stays alive** too, until the source changes |
+| A reload | a new process is started, and the watcher **waits** for the old one to finish | the running process is **replaced at once**, so an asynchronous shutdown is cut short | the program is terminated and a **new** one is started |
+| An asynchronous shutdown | the program gets the signal and takes the time it needs | the process is replaced mid-shutdown | **neither runtime waits**: a signal cannot be delivered to another process on Windows, so `SIGTERM` terminates the program outright |
+
+Three consequences, and each one is a rule the roles follow:
+
+1. **A role that has released everything it held ends its own process.** This
+   is not a workaround; it is the only thing that is true under both
+   runtimes. The API does it in its terminate path
+   (`apps/api/src/server.ts`), the notification worker after its cleanup
+   (`apps/api/src/persistence/notification-worker.ts`). Under Node it changes
+   nothing observable — the program would have ended anyway — and under Bun it
+   is the difference between a chain that stops and a chain that has to kill.
+   The same holds on Windows: Bun's watcher keeps the program alive there
+   too, until the source changes.
+
+2. **The report of a *reload* is not the report of a *shutdown*.** Under Bun a
+   reload replaces the process as soon as the signal arrives, so the old run's
+   asynchronous cleanup never finishes and never writes its report. The
+   *supervisor's* shutdown is a different matter: the process is asked to
+   stop, it finishes its cleanup, it writes its report, and it ends. The
+   regression test
+   (`apps/api/src/infrastructure/worker-watch-process.test.ts`) asserts
+   exactly that split — a reload has to produce a second `worker_ready`, and
+   the final `SIGTERM` has to produce a complete shutdown report and a clean
+   exit.
+
+3. **A role's last words have to leave the process.** `process.exit()` ends
+   the process at once, and whatever the runtime still had buffered goes with
+   it. Measured on both runtimes: a role that writes a few thousand log lines
+   into a pipe whose reader is slow, and then ends its process, loses its
+   last line. The roles therefore wait for their last write to leave before
+   they end (`apps/api/src/infrastructure/process-output.ts`), bounded by their
+   own cleanup budget so the wait can never outlive the supervisor.
+
+   The wait covers the role's **two** output streams and covers them
+   **together**: a shutdown report is written to the **error** stream, so
+   the wait ends when the *last* stream has emptied — not when the first
+   one has.
+
+The differences are not written here from memory: `pnpm runtime:capabilities`
+measures them, and the `watch-exit` capability is the one that covers this
+section.
+
+### 3.4 The runtime declaration, and how it is checked
 
 `pnpm runtime:inventory` prints the declaration — every process in this
 repository that runs under a runtime, whether the deployment chooses that
@@ -417,6 +474,29 @@ The CI `local-dev-chain` job runs exactly the documented commands —
 `verify` job also runs `pnpm --silent verify:publish --json`, so the mail-free
 publish path is part of the required-checks gate.
 
+The `bun-dev-chain` job runs the same two commands with the runtime switched
+— `pnpm dev --runtime bun --check --exit` and
+`pnpm dev --runtime bun --api-only --check --exit` — so the chain is a gate
+under Bun as well as under Node. The chain is where the two runtimes'
+process models meet (§3.3): the tests start a role directly, and the chain
+starts it through a watcher, so a difference in the watcher's process model
+is invisible to the test suite. It was invisible for long enough to reach a
+developer's terminal.
+
+The `bun-pilot` job runs the test suite under Bun's runner, with the same
+file list as Node's, so the two runners cannot disagree about what runs.
+
+The `windows-capabilities` job measures the two runtimes **on Windows**,
+where the platform's own limits change the answer — a signal cannot be
+delivered to another process there, so no watcher waits for a finished
+shutdown. It is inside the one required gate, because the table of
+differences is what the whole capability model rests on, and a
+difference only Windows can see is a difference nobody wrote down until
+the job said so. Its failures are written as **annotations**: the log
+and the artifact storage have both answered with an EOF, and a pull
+request comment needs a pull-request event the job does not have — so
+the annotation is the only channel that always answers.
+
 `pnpm test` runs the tooling's own unit tests
 (`scripts/lib/local-dev-config.test.ts`, `scripts/local-dev-check.test.ts`,
 `packages/web-ui/src/lib/dev-origins.test.ts`) on every run, so the environment rules and
@@ -440,6 +520,7 @@ the probe's skip semantics cannot silently regress.
 | Writing desk says published, but public pages are empty | Missing author profile, Web fell back to fixtures, or `/en/articles` was opened. | Run `pnpm verify:publish`; set `API_BASE_URL`, write the profile, and open `/articles`. |
 | `429 RATE_LIMITED` in the probe | 20 registrations per IP per hour. | Wait, or use `--read-only`. |
 | `image upload returns 503` | `MEDIA_S3_*` is not configured. | Expected; see [Web authoring operations](../operations/web-authoring.md). |
+| Under Bun, `pnpm dev` hangs at "Stopping API, notification worker and web together…" | The role did not end its own process, so the supervisor waits out its shutdown budget and then kills it. | The roles end themselves after their cleanup (`apps/api/src/persistence/notification-worker.ts`); if you see this, the role is failing before it gets there — run the chain with `--runtime node` and read the role's own report. |
 | `test:integration` fails with `Media materialization audit encountered unsupported or oversized data.` (`INVALID_DATA`) | The PostgreSQL cluster was initialised with `server_encoding = SQL_ASCII` — a hand-rolled `initdb` without `--encoding`, unlike `postgres:17-alpine`. The media audit and comparison refuse to decode rows they cannot prove are UTF-8. | Re-create the cluster with `initdb --encoding=UTF8 --locale=C`, or use `pnpm db:up`. Check with `SHOW server_encoding`. |
 
 ## 8. Known limits
@@ -456,6 +537,11 @@ the probe's skip semantics cannot silently regress.
 - Windows is supported by the scripts (no shell operators in `package.json`, no
   POSIX-only flags), but the documented commands are exercised on Linux/macOS in
   CI.
+- Under Bun, a **reload** cuts an asynchronous shutdown short: the watcher
+  replaces the running process as soon as the signal arrives, so the old run's
+  shutdown report is never written (§3.3). The report of a supervisor's
+  shutdown is complete under both runtimes, and the regression test asserts
+  that split.
 
 ## 9. Durable notification verification
 

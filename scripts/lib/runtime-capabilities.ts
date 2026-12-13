@@ -32,6 +32,7 @@ export type CapabilityId =
   | "env-file-if-exists"
   | "unknown-flag"
   | "watch"
+  | "watch-exit"
   | "watch-preserve-output"
   | "use-system-ca"
   | "sqlite-driver"
@@ -168,6 +169,32 @@ export const RUNTIME_CAPABILITIES: readonly RuntimeCapability[] = Object.freeze(
         "The local development supervisor owns restarts for both runtimes: it monitors the readiness endpoint and re-launches a crashed role, so the difference never reaches the developer's terminal.",
       evidence:
         "ADR 0060 (`pnpm dev` remained a Node tool for this reason). Measured by `pnpm runtime:capabilities`: the trigger set is the same; on POSIX the process the restart happens in is not. Bun's own source explains the split — `reload_process` calls `execve` on Unix and terminates the process on Windows.",
+    },
+    {
+      id: "watch-exit",
+      title: "Ending a watched program that has finished its work",
+      node: {
+        support: "supported",
+        behaviour: "ends-the-program-process",
+        detail:
+          "`--watch` runs the program in a process of its own, so a program whose work is done and whose event loop drains ends that process. The watcher waits for that end before it runs the program again, so an asynchronous shutdown finishes.",
+      },
+      bun: {
+        support: "different",
+        behaviour: "keeps-the-program-process-alive",
+        detail:
+          "On POSIX `--watch` runs the program **in the watcher's own process**, so the watcher's file handle keeps the event loop alive: a program that has finished its work stays alive until it ends its process itself. The watcher also does not wait for the program to finish: it replaces the running process, and a shutdown that needs more than one turn is cut short.",
+        onWindows: {
+          support: "different",
+          behaviour: "keeps-the-program-process-alive",
+          detail:
+            "Windows has no `execve`, so Bun cannot replace the running process: it terminates it and the watcher's parent starts **a new** one. The watched program still does not end by itself there — its own `exit` marker never appears, exactly as on POSIX — so the difference between the two runtimes is the same one there. What the platform adds is that **a signal cannot be delivered to another process on Windows**: `SIGTERM` terminates the program outright, so a watched program never gets to finish a shutdown under either runtime, and neither watcher waits for one.",
+        },
+      },
+      remedy:
+        "A role that has released everything it held ends its own process. The API role does it in its terminate path (`apps/api/src/server.ts`); the notification worker does it after its cleanup (`apps/api/src/persistence/notification-worker.ts`). Under Bun the watcher's file handle would otherwise keep the role alive after a clean shutdown, and the local development chain would have to kill it. A role's cleanup is asynchronous, so a watcher that does not wait for it cuts it short: the shutdown report of a **reload** is therefore lost under Bun, while the report of a real shutdown — the one a supervisor asked for — is complete.",
+      evidence:
+        "ADR 0060; measured by `pnpm runtime:capabilities`: the watched program's own `exit` handler runs under Node.js and does not run under Bun until the program ends itself, and only Node.js's watcher gives the program the time to finish an asynchronous shutdown.",
     },
     {
       id: "watch-preserve-output",
@@ -408,11 +435,12 @@ export function runtimeCapabilityDifferences(
  * Most differences are handled *by the tools* and never reach the developer:
  * the launcher decides about env files, the supervisor owns restarts, the
  * watch flags are chosen per runtime. Printing all of them would be noise.
- * These two are the ones that changed what the chain itself does, so they
+ * These are the ones that changed what the chain itself does, so they
  * are the ones the chain says out loud.
  */
 export const LOCAL_CHAIN_CAPABILITIES: readonly CapabilityId[] = Object.freeze([
   "watch-preserve-output",
+  "watch-exit",
   "use-system-ca",
 ]);
 
