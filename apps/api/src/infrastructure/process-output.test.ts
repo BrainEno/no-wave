@@ -52,7 +52,8 @@ test("the flush waits for both streams, not for the first one to empty", async (
   // output stream had emptied would end the process while the report was
   // still on its way out.
   //
-  // The error stream here never empties, so the wait has to reach its
+  // Both streams owe a line when the wait begins, and the output stream
+  // empties while the error stream does not. The wait has to reach its
   // bound — it must not return the moment the output stream is done.
   const output = new PassThrough();
   const error = new PassThrough({ highWaterMark: 1 });
@@ -62,13 +63,13 @@ test("the flush waits for both streams, not for the first one to empty", async (
   );
   tracker.write("a line that leaves\n");
   tracker.writeError("a line that cannot leave\n");
-  // The output stream's own write has been taken.
-  await new Promise<void>((resolve) => output.write("", () => resolve()));
+  // The wait begins with both streams owing a line: their write
+  // callbacks have not fired yet.
   const began = performance.now();
-  await tracker.flush(80);
+  await tracker.flush(120);
   const elapsed = performance.now() - began;
   assert.ok(
-    elapsed >= 60,
+    elapsed >= 90,
     `the flush returned after ${elapsed}ms, before its bound — it waited for one stream only`,
   );
 });
@@ -85,8 +86,6 @@ test("the flush returns once the last of the two streams has emptied", async () 
   );
   tracker.write("a line that leaves\n");
   tracker.writeError("a line that leaves too\n");
-  await new Promise<void>((resolve) => output.write("", () => resolve()));
-  await new Promise<void>((resolve) => error.write("", () => resolve()));
   const began = performance.now();
   await tracker.flush(5_000);
   assert.ok(
