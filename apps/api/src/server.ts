@@ -9,6 +9,7 @@ import { createPersistenceRuntime, describePersistenceRuntime } from "./infrastr
 import { describeRuntimeIdentity, runtimeIdentityLogEvent } from "./infrastructure/runtime-identity.ts";
 import { sqliteRuntimeLogEvent } from "./infrastructure/runtime-sqlite.ts";
 import { createHttpObservability, writeStructuredLog } from "./infrastructure/http-observability.ts";
+import { flushOutput } from "./infrastructure/process-output.ts";
 import { redactDiagnostic, secretValues } from "./infrastructure/log-redaction.ts";
 import { createMediaAssetService } from "./application/media-assets.ts";
 import type { ApplicationServices } from "./application/services.ts";
@@ -265,7 +266,15 @@ export async function runApiProcess(env: NodeJS.ProcessEnv = process.env): Promi
   }
   function terminate(signal: string, failed = false): void {
     fatalFailure ||= failed;
-    if (!termination) termination = stop(signal).then(report => process.exit(fatalFailure ? 1 : report.exitCode));
+    // The shutdown report has to leave the process before the process ends:
+    // `process.exit()` ends the process immediately, and whatever the runtime
+    // still had buffered goes with it. The wait is bounded by the API's own
+    // cleanup budget, so it can never outlive the supervisor that is waiting
+    // for this process.
+    if (!termination) termination = stop(signal).then(async report => {
+      await flushOutput(shutdown.cleanupMs);
+      process.exit(fatalFailure ? 1 : report.exitCode);
+    });
   }
   const onInt = () => terminate("SIGINT"), onTerm = () => terminate("SIGTERM");
   // Install before the first asynchronous provider step, not after listen().

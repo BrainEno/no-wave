@@ -113,6 +113,8 @@ NW_RUNTIME=bun pnpm dev     # the same choice, stated in the environment
 
 `--runtime` names the runtime on the command line and `NW_RUNTIME` names it in the environment; the command line wins. `pnpm dev --runtime bun` moves the **API** and the **notification worker** onto Bun. The Web tier's *development* server stays on Node.js on purpose: it is a Vite process, and Vite's plugin host is a Node.js API. `pnpm runtime:inventory` prints which roles are switchable and which are fixed.
 
+The two runtimes' **watchers** differ in a way that reaches the roles' shutdown, so the roles answer it the same way under both: a role that has released everything it held ends its own process. Node's watcher runs the program in a process of its own, so a finished program ends there; Bun's watcher runs the program **in the watcher's own process** on POSIX, so the watcher's file handle would otherwise keep it alive. Bun also replaces that process as soon as a reload's signal arrives, so a reload cuts an asynchronous shutdown short — the report of a *supervisor's* shutdown is complete under both runtimes, and the report of a *reload* is not. `pnpm runtime:doctor` prints the differences as they are measured on your machine; [ADR 0060](docs/architecture/decisions/0060-runtime-neutral-launcher-and-staged-bun-migration.md) records them.
+
 ### Start the Web server under Bun
 
 The **Web server** (`apps/web-rr/server.ts`) is the entry point a deployment runs. Build the client first — the server serves the built assets, not the sources:
@@ -421,7 +423,9 @@ See [SECURITY.md](SECURITY.md) for private reporting and dependency checks. Do n
 
 ## CI
 
-CI runs dependency installation, typecheck, Web/API tests, route smoke, container-image smoke, Playwright e2e, PostgreSQL integration, and the local-chain job (`pnpm dev --check --exit`) in separate stages. Required checks include deterministic SQLite SQL execution budgets for public list, detail and comments, which catch N+1 regressions independently of runner speed. The latency-based performance baseline remains advisory and is not part of the required gate because shared runners are noisy. GitHub Actions is the only supported CI pipeline; the incomplete GitLab pipeline was removed rather than presenting a weaker gate as equivalent. See `.github/workflows/ci.yml`. Pushes to `main` and PRs targeting `main` are checked; a new commit cancels an older run of the same PR, but never a main-branch run. Branches without a PR do not run this workflow.
+CI runs dependency installation, typecheck, Web/API tests, route smoke, container-image smoke, Playwright e2e, PostgreSQL integration, and the local-chain job (`pnpm dev --check --exit`) in separate stages. Required checks include deterministic SQLite SQL execution budgets for public list, detail and comments, which catch N+1 regressions independently of runner speed. The latency-based performance baseline remains advisory and is not part of the required gate because shared runners are noisy.
+
+The Bun gates are required too: `bun-pilot` runs the test suite under Bun's runner with the same file list as Node's, and `bun-dev-chain` runs the development chain itself under Bun's watcher (`pnpm dev --runtime bun --check --exit`, and the `--api-only` leg on PostgreSQL). The chain is a gate of its own because the two runtimes' **watchers** differ in which process the program runs in, and the tests start a role directly rather than through a watcher — so the difference was invisible to the suite and reached a developer's terminal instead. GitHub Actions is the only supported CI pipeline; the incomplete GitLab pipeline was removed rather than presenting a weaker gate as equivalent. See `.github/workflows/ci.yml`. Pushes to `main` and PRs targeting `main` are checked; a new commit cancels an older run of the same PR, but never a main-branch run. Branches without a PR do not run this workflow.
 
 ## Lexical note
 

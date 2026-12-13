@@ -662,6 +662,8 @@ api.github.com/rate_limit：
 | **BUN-08** | `patchedDependencies`（3 个 patch，含 `vite`）语义缺失 | `pnpm-workspace.yaml:20-23` | 中 | **已关**（ADR 0061：`pnpm patches:check`） |
 | **BUN-09** | API 的协议错误由运行时给出，两边不同 | §F.2.6、§J.4e | 中 | **已关**（ADR 0063） |
 | **BUN-10** | 同一连接上出现**两个** HTTP 答案（只有 Bun）：解析错误与应用答案都上线 | §J.4e | 中 | **已关**（ADR 0063 规则 22、23） |
+| **BUN-11** | Bun 的 watcher 在 POSIX 上把程序跑在 **watcher 自己的进程**里：干完活的程序不会结束，只 drain 不退出的角色会一直活着 | §J.4l；`bun --watch` 实测为同 PID 的 `RUN → SIGTERM → RUN` | 阻塞（静默） | **已关**（ADR 0060 第 12 条能力 `watch-exit`；角色释放完资源后显式结束自己的进程；真实 Bun watcher 的回归测试；开发链在 Bun 下进入 required checks） |
+| **BUN-12** | `process.exit()` 丢掉运行时还没写出去的缓冲：最后一个字（关闭报告）在两个运行时下都会丢 | §J.4l | 中 | **已关**（ADR 0060；`apps/api/src/infrastructure/process-output.ts`，等待边界取角色自己的清理预算） |
 
 ---
 
@@ -2114,6 +2116,106 @@ Web 行为测试**每个文件**都起自己的生产 Web server 和自己的 mo
   存储后面，而且重跑就绿了。它与本轮修的不是同一件事。
 - **没有**动任何产品的行为：本轮只改了一套测试怎么跑。
 
+### J.4l 第十一轮：Bun 的同进程 reload 与「同一进程内必须显式退出」（T14，2026-12-04 实现）
+
+#### 1. 现象
+
+在 Bun 的 watcher 下跑本地开发链，通知 worker 在**成功清理之后没有退出**：它写下关闭
+报告、释放了数据库，然后继续活着。监管方等满了关闭预算（`SHUTDOWN_GRACE_MS`），
+最后只能 SIGKILL 它。
+
+#### 2. 根因：不是清理失败，是**进程模型**
+
+Node 的 watcher 把程序放进**独立进程**，所以一个事件循环排空的程序会结束。Bun 的
+watcher 在 POSIX 上把程序放进 **watcher 自己的进程**（Windows 上没有 `execve`，所以
+那里起的是新进程）。watcher 的文件句柄让事件循环一直活着，所以一个「干完活就等事件
+循环排空」的角色**永远不会结束**。
+
+实测（Bun 1.4.5，POSIX）：`bun --watch` 的文件变更序列是**同一个 PID** 的
+`RUN → SIGTERM → RUN`。
+
+#### 3. 修法：角色释放完所有资源后**自己结束自己的进程**
+
+- API：`apps/api/src/server.ts` 的 terminate 路径。
+- 通知 worker：`apps/api/src/persistence/notification-worker.ts` 的清理之后。
+
+这**不是**绕开缺陷，而是两个运行时下唯一都成立的做法：在 Node 下它不改变任何可观察
+行为（程序本来也会结束），在 Bun 下它是「链路能停下来」与「链路只能靠 kill」的区别。
+
+#### 4. 差别的形状：reload 与 shutdown **必须分开说**
+
+Bun 的 reload 在信号到达的瞬间就替换进程，旧 run 的异步清理根本来不及完成，所以
+**reload 的关闭报告不会写出来**。而**监管方要求的关闭**是另一回事：进程被要求停下，
+它把清理做完、把报告写出来、然后结束。
+
+所以回归测试断言的正是这个区分：
+
+| 断言 | 内容 |
+| --- | --- |
+| reload | 必须再次 `worker_ready`（第二次运行确实发生了） |
+| 最终的 SIGTERM | 必须给出**完整**的关闭报告（`cleanupSucceeded: true`、退出码 0）并及时退出 |
+| Bun 的 reload | **不**要求第二份关闭报告——那个报告在 Bun 下不会存在 |
+
+**反向验证**：把「清理后显式退出」改回「只设置 `process.exitCode`」，该测试立刻失败，
+报的是「角色在 SIGTERM 之后没有结束」。所以它确实在守这条契约，而不是在守别的。
+
+#### 5. 差别的模型：第 12 条能力 `watch-exit`
+
+差别的形状进了能力模型（`scripts/lib/runtime-capabilities.ts`、
+`scripts/lib/capability-expectations.ts`、`scripts/lib/capability-measurements.ts`），
+而不只是留在注释里。探针测四个维度：
+
+| 维度 | Node（POSIX） | Bun（POSIX） | Windows（两者） |
+| --- | --- | --- | --- |
+| `ranTheProgram` | true | true | true |
+| `endedOnItsOwn` | true | **false** | true |
+| `reloadedAfterTheChange` | true | true | true |
+| `waitedForTheProgramToEnd` | true | **false** | false |
+
+`waitedForTheProgramToEnd` 是这一轮**新增**的观察维度，问的是「watcher 是否等程序把
+异步清理做完」。探针必须用**两个**程序：一个自己结束（测 `endedOnItsOwn`），一个保持
+运行（测 reload 前是否等待异步 cleanup）。第一版把两件事合在一个程序里，于是 Node 侧
+的子程序在文件变更之前就自然结束了，没有收到 SIGTERM，测出来的是错的答案。
+
+探针的第二个教训同样重要：**信号处理器本身不会让事件循环活着**（两个运行时都实测
+过）。「保持运行的程序」必须自己握着一个句柄，就像真实角色握着数据库连接和监听端口
+那样。第一版用「两秒后自己退出」来保持存活，那其实是在**跟测量赛跑**：慢机器上定时
+器会先到，探针于是报出一个并不存在的差别。现在程序自己一直活着，探针按**记录下来的
+进程号**清理，不靠定时器——所以探针既不会在慢机器上误报，也不会留下占着管道的后台
+进程。
+
+#### 6. 另一条独立的缺陷：`process.exit()` 丢掉还没写出去的缓冲
+
+`process.exit()` 立即结束进程，运行时还没写出去的缓冲跟着没了。两个运行时下都实测到：
+角色往读取端很慢的管道里写了几千行日志，然后结束进程，**最后一行丢了**。
+
+修法是角色在退出前等自己的最后一次写出去
+（`apps/api/src/infrastructure/process-output.ts`），等待的边界取角色自己的清理预算，
+因此永远不会比监管方等得更久。
+
+这一条与 Bun 的 reload 截断是**两件事**：reload 截断的是「还没写出来」的报告，flush
+救不了它；flush 救的是「写出来了但还在缓冲区里」的那一句。审计里把两者分开记
+（BUN-11 与 BUN-12）。
+
+#### 7. 门禁：开发链在 Bun 下也是门禁
+
+新增 CI 作业 `bun-dev-chain`：SQLite 上跑 `pnpm dev --runtime bun --check --exit`
+（完整开发链），PostgreSQL 上跑 `pnpm dev --runtime bun --api-only --check --exit`。
+
+这条腿之所以单列，是因为**测试直接启动角色，而开发链经由 watcher 启动角色**——
+watcher 的进程模型差别对测试套件不可见。它曾经不可见了很久，久到跑到了开发者的终端上。
+
+同日 `bun-pilot` 也进入 required checks。此前的理由是「Bun 升级不该挡住合并」；这个
+理由的前提是「Node 门禁覆盖了一切」，而前提不成立。
+
+#### 8. 这一轮**没有**证明的事
+
+- **没有**证明真实镜像契约：沙箱没有 Docker，镜像契约仍由 CI 验证。
+- **没有**在本地证明 PostgreSQL 那条开发链：沙箱没有 PostgreSQL 实例，该腿由 CI 的
+  `bun-dev-chain` 作业验证。
+- **没有**改变 Bun 的 reload 行为本身：Bun 的 watcher 仍然替换进程、仍然截断 reload
+  的异步关闭。仓库做的是**如实测量并建模**它，并让角色的行为在两个运行时下一致。
+
 ### J.5 代码证据索引
 
 | 结论 | 位置 |
@@ -2155,6 +2257,10 @@ Web 行为测试**每个文件**都起自己的生产 Web server 和自己的 mo
 | `bun test` 默认一个进程跑所有文件 | `scripts/lib/capability-measurements.ts`（`test-runner` 探针的全局泄漏检测）、`scripts/lib/bun-test.ts`（`--isolate` 补救） |
 | Bun 那一趟曾是 Node 那一趟的子集 | `scripts/container-image-smoke.ts`（唯一的契约）、`scripts/container-image-smoke.test.ts`（对称性断言）、`scripts/container-image-ci.test.ts`（工作流不再自己起容器）、ADR 0066 |
 | 容器契约的镜像层不变量不需要 Docker | `scripts/container-image-smoke.ts`（`containerRunArgs()` 返回纯参数数组） |
+| Bun 的 watcher 与程序**共用一个进程** | `scripts/lib/capability-measurements.ts`（`watch-exit` 探针的 PID 比对）、`scripts/lib/runtime-capabilities.ts`（`watch-exit` 条目）、ADR 0060 |
+| 角色释放完资源后**自己结束进程** | `apps/api/src/server.ts`（terminate 路径）、`apps/api/src/persistence/notification-worker.ts`（清理之后）、`apps/api/src/infrastructure/worker-watch-process.test.ts`（真实 Bun watcher 的回归） |
+| `process.exit()` 会丢掉还没写出去的缓冲 | `apps/api/src/infrastructure/process-output.ts`（等待最后一次写离开）、`apps/api/src/infrastructure/process-output.test.ts`（回归） |
+| 开发链在 Bun 下也是门禁 | `.github/workflows/ci.yml`（`bun-dev-chain` 作业与 required-checks）、`scripts/ci-policy.test.ts`（门禁的断言） |
 
 ### J.6 未验证事项（不做推断）
 

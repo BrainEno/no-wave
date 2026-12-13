@@ -23,6 +23,7 @@ Each row was reproduced on the commit this document was written against
 | G9 | Next.js only serves dev assets to trusted hostnames. | Opening the dev server from a phone or a preview proxy produced an unstyled page. | `WEB_DEV_ALLOWED_ORIGINS` -> `allowedDevOrigins`. |
 | G10 | The local chain was not exercised in CI. | Regressions in the wiring were only found by developers. | A `local-dev-chain` CI job boots SQLite *and* PostgreSQL legs through the same scripts. |
 | G11 | `DATABASE_PATH` is resolved against the API's working directory, not the repository root. | `data/no-wave.sqlite` could land in two different places depending on how the API was started. | The dev banner prints the resolved repository-relative path, without leaking the developer's home directory. |
+| G12 | The local chain was not exercised under **Bun** in CI. The Bun gate ran the *tests*, and the tests start a role directly rather than through a watcher. | Under Bun's watcher the notification worker reported a successful cleanup and then stayed alive, because Bun runs the program in the watcher's own process. The suite never saw it: the difference lives in the watcher, not in the role. | A `bun-dev-chain` CI job boots the SQLite and PostgreSQL legs through the same scripts under Bun's watcher, and the roles end their own process after their cleanup (`apps/api/src/persistence/notification-worker.ts`). |
 
 ## 当时验证发现的缺陷
 

@@ -1,7 +1,7 @@
 # ADR 0060: 运行时无关的启动器与分阶段的 Bun 迁移
 
 - Status: Accepted
-- Implementation: Partial — 启动器、API 脚本改造、Bun 工具链验证、整个 root 组在 Bun 下跑通（与 Node 同一批用例、同样 3310 通过 0 失败）、`packages/web-http` 的 Bun test runner 试点与 API 在 SQLite 与 PostgreSQL 上的双运行时并排观测已完成；**运行时可切换**（T5：启动器与开发链按 `--nw-runtime` / `NW_RUNTIME` 选择 Node.js 或 Bun，能力表与 `pnpm runtime:doctor` 如实列出两者差异，API 镜像同时携带两个运行时并由 `RUNTIME` 选择）已完成；Windows 上的 `node:sqlite` 验证尚未完成
+- Implementation: Partial — 启动器、API 脚本改造、Bun 工具链验证、整个 root 组在 Bun 下跑通（与 Node 同一批用例、同样 3310 通过 0 失败）、`packages/web-http` 的 Bun test runner 试点与 API 在 SQLite 与 PostgreSQL 上的双运行时并排观测已完成；**运行时可切换**（T5：启动器与开发链按 `--nw-runtime` / `NW_RUNTIME` 选择 Node.js 或 Bun，能力表与 `pnpm runtime:doctor` 如实列出两者差异，API 镜像同时携带两个运行时并由 `RUNTIME` 选择）已完成；**Bun 的同进程 reload 闭环**（第 12 条能力 `watch-exit`、角色在清理后显式结束自己的进程、真实 Bun watcher 的回归测试、开发链在 Bun 下进入 required checks）已完成；Windows 上的 `node:sqlite` 验证尚未完成
 - Date: 2026-12-04
 - 关联：[ADR 0010](0010-sqlite-first-and-online-provider-cutover.md)、[ADR 0029](0029-one-deployment-path.md)、[ADR 0017](0017-nextjs-retired-one-web-application.md)
 
@@ -150,6 +150,43 @@ node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/s
   启动前也检查 Node 版本。Bun 的 watch 语义与 `--watch-preserve-output` 不同，
   所以在 Bun 下跑 `pnpm dev` 之前需要另做决定。
 
+- **两个运行时的 watcher 不只是「重启方式」不同，而是「程序跑在哪个进程里」不同。**
+  这一条会一路影响到角色的关闭流程，所以它单独立了一条能力（`watch-exit`）：
+
+  | | Node.js | Bun（POSIX） | Bun（Windows） |
+  | --- | --- | --- | --- |
+  | 程序跑在哪 | 独立进程 | **watcher 自己的进程** | 独立进程 |
+  | 活干完的程序 | 事件循环排空即结束 | **不会结束**——watcher 的文件句柄让事件循环一直活着 | 事件循环排空即结束 |
+  | reload 时 | 起新进程，watcher **等**旧进程收完 | 立刻**替换**进程，异步关闭被截断 | 起新进程 |
+
+  实测（Bun 1.4.5，POSIX）：`bun --watch` 的文件变更序列是**同一个 PID** 的
+  `RUN → SIGTERM → RUN`。因此一个「释放完资源就自己结束」的角色，在 Bun 下必须
+  **显式结束自己的进程**：只 drain 而不退出，Bun 的 watcher 会让它一直活着，
+  本地开发链最后只能 SIGKILL 它。
+
+  仓库的答案是**两个运行时下同一句**：释放完所有资源的角色自己结束进程
+  （`apps/api/src/server.ts` 的 terminate 路径、
+  `apps/api/src/persistence/notification-worker.ts` 的清理之后）。在 Node 下这不改变
+  任何可观察行为（程序本来也会结束），在 Bun 下它是「链路能停下来」与「链路只能靠
+  kill」的区别。
+
+  另一侧是 **reload 与 shutdown 必须分开说**：Bun 的 reload 在信号到达的瞬间就替换
+  进程，旧 run 的异步清理根本来不及完成，所以**reload 的关闭报告不会写出来**；
+  而**监管方要求的关闭**（SIGTERM）是另一回事——进程被要求停下，它把清理做完、
+  把报告写出来、然后结束。回归测试
+  `apps/api/src/infrastructure/worker-watch-process.test.ts` 断言的正是这个区分：
+  reload 必须出现第二次 `worker_ready`，而**最终**的 SIGTERM 必须给出完整的关闭报告
+  与干净的退出码。
+
+- **角色结束进程时，最后一句话必须已经离开进程。** `process.exit()` 立即结束进程，
+  运行时还没写出去的缓冲就跟着没了。两个运行时下都实测到了：一个角色往读取端很慢的
+  管道里写了几千行日志，然后结束进程，**最后一行丢了**。所以角色在退出前等自己的
+  最后一次写出去（`apps/api/src/infrastructure/process-output.ts`），等待的边界取角色
+  自己的清理预算，因此永远不会比监管方等得更久。
+
+  这条与 Bun 的 reload 截断是**两件事**：reload 截断的是「还没写出来」的报告，flush
+  救不了它；flush 救的是「写出来了但还在缓冲区里」的那一句。
+
 - **启动器改变的是旗标拼写，不是语义。** `.env` 与 `.env.local` 的优先级顺序、
   shell 优先、缺失文件不报错这三条契约在 Node 与 Bun 下现在逐条一致，并由
   `scripts/run-launcher.integration.test.ts` 在两个真实运行时上验证（Node 恒定
@@ -269,3 +306,79 @@ node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/s
     运行时各跑一遍（15 个用例），CI 再用**同一个镜像**在 Bun 下起一次容器并从
     容器外探测 `/ready` 与健康状态。
 - 未完成：Windows 上的 `node:sqlite` 句柄缺陷仍未验证。
+
+## 本轮：Bun 的同进程 reload 与「同一进程内必须显式退出」（2026-12-04）
+
+### 问题
+
+在 Bun 的 watcher 下跑开发链时，通知 worker 在**成功清理之后没有退出**：它写下关闭
+报告、释放了数据库，然后继续活着。监管方等满了关闭预算，最后只能 SIGKILL 它。
+
+根因不是清理失败，而是**进程模型**：Bun 的 watcher 在 POSIX 上把程序跑在**自己的
+进程**里（Node 的 watcher 起的是独立进程）。watcher 的文件句柄让事件循环一直活着，
+所以一个「干完活就等事件循环排空」的角色永远不会结束。
+
+### 决定
+
+1. **角色释放完所有资源后，自己结束自己的进程。** API 在 terminate 路径里
+   （`apps/api/src/server.ts`），通知 worker 在清理之后
+   （`apps/api/src/persistence/notification-worker.ts`）。这不是绕开缺陷，而是**两个
+   运行时下唯一都成立**的做法——在 Node 下它不改变任何可观察行为。
+
+2. **把这条差异写进能力模型，而不是写进注释。** 新增第 12 条能力 `watch-exit`：
+   实测三个维度——程序是否跑起来、是否自己结束、reload 后是否又跑起来——再加一个
+   「watcher 是否等程序把异步清理做完」的观察维度。Node 在 POSIX 上
+   `ran=true, ended=true, reloaded=true, waited=true`；Bun 是
+   `ran=true, ended=false, reloaded=true, waited=false`；Windows 上两个运行时的
+   `ended` 都是 true。期望值、补救措施与证据都写在
+   `scripts/lib/capability-expectations.ts`，探针写在
+   `scripts/lib/capability-measurements.ts`。
+
+   探针本身有两个教训，都是**实测**出来的，写在这里是因为它们会再次咬人：
+
+   - **两件事要用两个程序。** 「程序会不会自己结束」和「watcher 会不会等异步清理
+     做完」不能合在一个程序里问：第一版合并的探针里，Node 侧的子程序在文件变更之前
+     就自然结束了，压根没收到 SIGTERM，于是测出「Node 不等」——一个**错的**答案。
+   - **信号处理器本身不会让事件循环活着**（两个运行时都实测过）。所以「保持运行的
+     程序」必须自己握着一个句柄，就像真实角色握着数据库连接和监听端口那样。第一版
+     用「两秒后自己退出」来保持存活，那其实是在**跟测量赛跑**：慢机器上定时器会先
+     到，于是探针报出一个并不存在的差别。现在程序自己一直活着，探针按**记录下来的
+     进程号**清理，不靠定时器。
+
+3. **reload 与 shutdown 分开验收。** 回归测试
+   `apps/api/src/infrastructure/worker-watch-process.test.ts` 用**真实的 Bun watcher**
+   起真实的 worker（复用 `apps/api/src/infrastructure/lifecycle-process.test.ts` 的
+   真实子进程断言范式），断言两件事：reload 之后必须再次 `worker_ready`；**最终**的
+   SIGTERM 必须给出完整的关闭报告（`cleanupSucceeded: true`、退出码 0）并且及时退出。
+   它**不**要求 Bun 的 reload 产生第二份关闭报告——那个报告在 Bun 下不会存在，
+   要求它存在就是把运行时的事实当成了缺陷。测试归入 `api-integration` 组
+   （`scripts/lib/test-discovery.ts`）。
+
+4. **开发链在 Bun 下也必须是门禁。** 新增 CI 作业 `bun-dev-chain`：SQLite 上跑
+   `pnpm dev --runtime bun --check --exit`（完整开发链），PostgreSQL 上跑
+   `pnpm dev --runtime bun --api-only --check --exit`。这条腿之所以单列，是因为
+   **测试直接启动角色，而开发链经由 watcher 启动角色**——watcher 的进程模型差别对
+   测试套件不可见。它曾经不可见了很久，久到跑到了开发者的终端上。
+
+   同日 `bun-pilot` 也进入 required checks。此前的理由是「Bun 升级不该挡住合并」；
+   这个理由的前提是「Node 门禁覆盖了一切」，而前提不成立。
+
+5. **角色退出前等最后一次写离开进程。** `process.exit()` 会丢掉运行时还没写出去的
+   缓冲，两个运行时下都实测到了最后一行丢失
+   （`apps/api/src/infrastructure/process-output.ts`）。等待的边界取角色自己的清理
+   预算，因此不会比监管方等得更久。
+
+### 证据
+
+- 能力：`pnpm runtime:capabilities --only watch-exit --json` 通过；完整能力表 12 项
+  中 11 passed、1 skipped、0 failed。
+- 真实 watcher 回归：`apps/api/src/infrastructure/worker-watch-process.test.ts`。
+  **反向验证**：把「清理后显式退出」改回「只设置 `process.exitCode`」，该测试失败，
+  报的是「角色在 SIGTERM 之后没有结束」——所以它确实在守这条契约，而不是在守别的。
+- 探针实测（Bun 1.4.5，POSIX）：`bun --watch` 的文件变更序列为**同一 PID** 的
+  `RUN → SIGTERM → RUN`；`bun --watch` 在收到 SIGTERM 后约 8ms 就开始新 run，旧 run
+  的异步 cleanup 被截断；Node 的 `--watch-preserve-output` 会等旧 run 的异步 cleanup
+  完成后才重启。
+- 链路的退出码：修复后 Bun 与 Node 的 SQLite 完整开发链都是 `EXIT=0`，热重载产生
+  两次 `worker_started`、两次 runtime identity、两次 `worker_ready`。
+- **沙箱没有 Docker**，所以真实镜像契约仍由 CI 验证；本地只验证了角色与链路。

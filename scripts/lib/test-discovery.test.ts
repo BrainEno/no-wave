@@ -63,6 +63,19 @@ test("API unit/integration partition is exhaustive, disjoint and includes intent
     ),
   );
   assert.ok(unit.includes("apps/api/src/transport/rest/json-encoding.test.ts"));
+  // The real-process suites are integration journeys: they start an actual
+  // role and observe it from the outside.
+  for (const file of [
+    "apps/api/src/infrastructure/api-startup-process.test.ts",
+    "apps/api/src/infrastructure/worker-process.test.ts",
+    "apps/api/src/infrastructure/worker-watch-process.test.ts",
+  ]) {
+    assert.ok(
+      integration.includes(file),
+      `${file} starts a real process, so it belongs to api-integration`,
+    );
+    assert.equal(unit.includes(file), false, `${file} must not be a unit test`);
+  }
   for (const group of ["root", "api-unit", "api-integration", "web"] as const) {
     const args = nodeTestArguments(group, root);
     assert.ok(args.includes("--test-concurrency=1"));

@@ -53,8 +53,10 @@ try {
 const scope = [
   "apps/api/healthcheck.mjs",
   "apps/api/src/infrastructure/persistence-runtime.ts",
+  "apps/api/src/infrastructure/process-output.ts",
   "apps/api/src/infrastructure/runtime-identity.ts",
   "apps/api/src/infrastructure/runtime-sqlite.ts",
+  "apps/api/src/persistence/notification-worker.ts",
   "apps/api/src/persistence/sqlite-lifecycle.ts",
   "apps/api/src/server.ts",
   "apps/api/src/transport/rest/http.ts",

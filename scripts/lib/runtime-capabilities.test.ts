@@ -161,6 +161,42 @@ test("the answers are the platform's, and both are asked about", () => {
   );
 });
 
+test("a watched program ends its own process under Node.js and not under Bun", () => {
+  // The difference that made the notification worker outlive its own
+  // shutdown under Bun: on POSIX the watched program runs in the
+  // watcher's own process, so the watcher's file handle keeps the event
+  // loop alive and a program that has finished its work stays alive.
+  //
+  // On Windows there is no difference to know about: Bun cannot replace
+  // the running process there, so it starts a new one, and the program
+  // runs in a process of its own just as it does under Node.js.
+  assert.equal(
+    capabilityAnswer("node", "watch-exit", "linux").behaviour,
+    "ends-the-program-process",
+  );
+  assert.equal(
+    capabilityAnswer("bun", "watch-exit", "linux").behaviour,
+    "keeps-the-program-process-alive",
+  );
+  assert.equal(
+    capabilityAnswer("bun", "watch-exit", "win32").behaviour,
+    "ends-the-program-process",
+  );
+  assert.ok(
+    runtimeCapabilityDifferences("linux").some(
+      (capability) => capability.id === "watch-exit",
+    ),
+    "on POSIX a watched program does not end by itself under Bun",
+  );
+  assert.equal(
+    runtimeCapabilityDifferences("win32").some(
+      (capability) => capability.id === "watch-exit",
+    ),
+    false,
+    "on Windows both runtimes end the program's own process",
+  );
+});
+
 test("a difference is a difference of behaviour, not of wording", () => {
   // Two sentences can differ while the behaviour does not. The table
   // carries a name for what each runtime **does**, and that is what the
@@ -188,6 +224,7 @@ test("the differences are the ones the repository has measured", () => {
     "env-file",
     "env-file-if-exists",
     "watch",
+    "watch-exit",
     "watch-preserve-output",
     "use-system-ca",
     "string-raw-non-ascii",

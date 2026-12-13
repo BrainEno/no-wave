@@ -12,6 +12,7 @@ import { createWorkerHealth } from "../infrastructure/worker-health.ts";
 import { integerSetting, shutdownSettings } from "../infrastructure/service-settings.ts";
 import { isMainModule } from "../infrastructure/entrypoint.ts";
 import { guardProcessFailures } from "../infrastructure/process-failures.ts";
+import { flushOutput, writeErrorLine, writeOutputLine } from "../infrastructure/process-output.ts";
 import { createOutboxBacklogSampler } from "../infrastructure/outbox-backlog.ts";
 import { createStartupDeadline } from "../infrastructure/startup-deadline.ts";
 
@@ -28,8 +29,8 @@ function writeWorkerLog(level: "info" | "warn" | "error", event: string, fields:
     event,
     ...fields,
   }) + "\n";
-  if (level === "warn" || level === "error") process.stderr.write(line);
-  else process.stdout.write(line);
+  if (level === "warn" || level === "error") writeErrorLine(line);
+  else writeOutputLine(line);
 }
 
 function safeMetricsPath(request: import("node:http").IncomingMessage): string {
@@ -272,7 +273,23 @@ export async function runNotificationWorkerProcess(env: NodeJS.ProcessEnv = proc
     process.off("SIGTERM", onTerm);
     failures.dispose();
   }
-  return fatalFailure || report.forced ? 1 : report.exitCode;
+  const exitCode = fatalFailure || report.forced ? 1 : report.exitCode;
+  // The shutdown report has to leave the process before the process ends:
+  // `process.exit()` ends the process immediately, and whatever the runtime
+  // still had buffered goes with it. The wait is bounded by the worker's
+  // own cleanup budget, so it can never outlive the supervisor that is
+  // waiting for this process.
+  await flushOutput(shutdown.cleanupMs);
+  // Releasing what the worker held is not the same as ending the worker.
+  // The worker has nothing left to do, so it ends its process — explicitly,
+  // because a role that only lets its event loop drain does not end under
+  // every runtime: under Bun's `--watch` the entry point and the watcher
+  // share one process, so the watcher's file handle keeps the event loop
+  // alive and the role would report a successful cleanup and then stay
+  // alive forever. The API role ends itself the same way, in its terminate
+  // path (`apps/api/src/server.ts`). See the `watch-exit` capability in
+  // `scripts/lib/runtime-capabilities.ts`.
+  process.exit(exitCode);
 }
 
 export function reportWorkerStartupFailure(error: unknown): void {
@@ -284,7 +301,10 @@ export function reportWorkerStartupFailure(error: unknown): void {
 }
 
 if (isMainModule(import.meta.url)) {
-  runNotificationWorkerProcess().then(code => { process.exitCode = code; if (code !== 0) process.exit(code); }, error => {
+  // The worker ends its own process once its work is done, so the only
+  // outcome left to handle here is a failure that stopped it from ever
+  // getting that far.
+  runNotificationWorkerProcess().catch(error => {
     reportWorkerStartupFailure(error);
     process.exit(1);
   });

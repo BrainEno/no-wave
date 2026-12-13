@@ -41,7 +41,15 @@ function apiIntegration(file: string): boolean {
   return (
     file.startsWith("apps/api/src/persistence/") ||
     file.endsWith(".integration.test.ts") ||
-    /\/infrastructure\/(?:worker|api-startup)-process\.test\.ts$/.test(file)
+    // The real-process suites: they start an actual role and observe it
+    // from the outside, so they belong with the other integration journeys.
+    //
+    // `worker-watch-process` is here for the same reason as `worker-process`
+    // and `api-startup-process`: it starts a **real** role — this time
+    // through a runtime's watcher — and asserts what that process does.
+    /\/infrastructure\/(?:worker|worker-watch|api-startup)-process\.test\.ts$/.test(
+      file,
+    )
   );
 }
 

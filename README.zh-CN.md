@@ -120,6 +120,16 @@ NW_RUNTIME=bun pnpm dev     # 同样的选择，只是写在环境里
 服务器**故意留在 Node.js 上：它是 Vite 进程，而 Vite 的插件宿主是 Node.js API。
 `pnpm runtime:inventory` 会列出哪些角色可切换、哪些固定。
 
+两个运行时的 **watcher** 有一处差别会影响到角色的关闭流程，所以两个运行时下角色的
+做法一致：**释放完所有资源后，角色自己结束自己的进程**。Node 的 watcher 把程序放在
+独立进程里，程序干完活就结束；Bun 的 watcher 在 POSIX 上把程序放在 **watcher 自己的
+进程**里，watcher 的文件句柄会让程序一直活着。Bun 还会在收到 reload 信号时立刻替换
+那个进程，于是 reload 会把需要多步完成的异步关闭**截断**——**监管方**要求关闭时，
+两个运行时下的关闭报告都是完整的；reload 的报告则不是。
+`pnpm runtime:doctor` 会在你这台机器上把差异逐条量出来；
+[ADR 0060](docs/architecture/decisions/0060-runtime-neutral-launcher-and-staged-bun-migration.md)
+记录了这些差异。
+
 ### 用 Bun 启动 Web 服务器
 
 **Web 服务器**（`apps/web-rr/server.ts`）是部署时运行的入口。先构建客户端——服务器提供
@@ -390,7 +400,7 @@ Windows PowerShell 需要先设置 `$env:TEST_DATABASE_URL`，再执行同一命
 <a id="ci"></a>
 ## CI
 
-CI 分阶段执行依赖安装、类型检查、Web/API 测试、路由 smoke、容器镜像 smoke、Playwright e2e、PostgreSQL 集成，以及本地链路任务（`pnpm dev --check --exit`）。GitHub Actions 是唯一受支持的 CI；覆盖不完整的 GitLab 流水线已移除，避免误把较弱检查当成同等门禁。见 `.github/workflows/ci.yml`。推送 main 和指向 main 的 PR 会触发检查；同一 PR 的新提交会取消旧运行，不会取消 main 的运行。没有 PR 的分支不会触发该工作流。
+CI 分阶段执行依赖安装、类型检查、Web/API 测试、路由 smoke、容器镜像 smoke、Playwright e2e、PostgreSQL 集成，以及本地链路任务（`pnpm dev --check --exit`）。Bun 侧的检查同样是门禁：`bun-pilot` 用 Bun 的 runner 跑测试套件，文件清单与 Node 完全一致；`bun-dev-chain` 直接在 Bun 的 watcher 下跑整条开发链（`pnpm dev --runtime bun --check --exit`，PostgreSQL 上跑 `--api-only` 那条）。开发链之所以要单列为门禁，是因为两个运行时的 **watcher** 在「程序跑在哪个进程里」上不同，而测试是直接启动角色的、不经过 watcher——于是这处差别对测试套件不可见，直到它跑到了开发者的终端上。GitHub Actions 是唯一受支持的 CI；覆盖不完整的 GitLab 流水线已移除，避免误把较弱检查当成同等门禁。见 `.github/workflows/ci.yml`。推送 main 和指向 main 的 PR 会触发检查；同一 PR 的新提交会取消旧运行，不会取消 main 的运行。没有 PR 的分支不会触发该工作流。
 
 <a id="lexical-note"></a>
 ## 术语说明
