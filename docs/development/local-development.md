@@ -486,6 +486,17 @@ developer's terminal.
 The `bun-pilot` job runs the test suite under Bun's runner, with the same
 file list as Node's, so the two runners cannot disagree about what runs.
 
+The `windows-capabilities` job measures the two runtimes **on Windows**,
+where the platform's own limits change the answer — a signal cannot be
+delivered to another process there, so no watcher waits for a finished
+shutdown. It is inside the one required gate, because the table of
+differences is what the whole capability model rests on, and a
+difference only Windows can see is a difference nobody wrote down until
+the job said so. Its failures are written as **annotations**: the log
+and the artifact storage have both answered with an EOF, and a pull
+request comment needs a pull-request event the job does not have — so
+the annotation is the only channel that always answers.
+
 `pnpm test` runs the tooling's own unit tests
 (`scripts/lib/local-dev-config.test.ts`, `scripts/local-dev-check.test.ts`,
 `packages/web-ui/src/lib/dev-origins.test.ts`) on every run, so the environment rules and

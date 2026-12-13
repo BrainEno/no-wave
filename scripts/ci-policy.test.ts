@@ -52,6 +52,7 @@ test("there is one documented required CI gate, not an incomplete second pipelin
     "container-image",
     "e2e",
     "full-local-suite",
+    "windows-capabilities",
   ]) {
     assert.match(workflow, new RegExp(`^  ${job}:`, "m"), `missing job ${job}`);
     const gate = workflow.slice(workflow.indexOf("  required-checks:"));
@@ -77,6 +78,32 @@ test("the required verify job audits all locked dependencies at high severity", 
   const gate = workflow.slice(workflow.indexOf("  required-checks:"));
   assert.match(gate, /needs\.verify\.result/);
   assert.match(gate, /\"\$VERIFY_RESULT\"/);
+});
+
+test("the Windows capability gate is inside the one gate, and its result is checked", () => {
+  // The capability table is measured **on Windows** as well as on POSIX,
+  // and a difference only Windows can see is a difference nobody wrote
+  // down until the job said so. The Windows expectations were once wrong
+  // about it, and the gate reported the difference — but the report could
+  // not be read, so the wrong expectation survived.
+  //
+  // The job is therefore inside the one gate, and its **result** is read:
+  // a job listed under `needs` but absent from the check would report as
+  // success by absence, which is the failure mode the gate exists to
+  // prevent.
+  const gate = workflow.slice(workflow.indexOf("  required-checks:"));
+  assert.match(gate, /^      - windows-capabilities$/m);
+  assert.match(gate, /needs\.windows-capabilities\.result/);
+  assert.match(gate, /\"\$WINDOWS_CAPABILITIES_RESULT\"/);
+  // And the check itself: the job has to fail when the gate did, and the
+  // failure has to be **readable**, so the report is written as an
+  // annotation as well as to the log.
+  const job = workflow.slice(
+    workflow.indexOf("  windows-capabilities:"),
+    workflow.indexOf("  required-checks:"),
+  );
+  assert.match(job, /::error::|capability-report\.ts/);
+  assert.match(job, /GATE_EXIT_CODE/);
 });
 
 test("the verify job gates unused dependencies with knip and publishes the full report", () => {

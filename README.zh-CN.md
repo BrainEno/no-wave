@@ -406,7 +406,7 @@ Windows PowerShell 需要先设置 `$env:TEST_DATABASE_URL`，再执行同一命
 <a id="ci"></a>
 ## CI
 
-CI 分阶段执行依赖安装、类型检查、Web/API 测试、路由 smoke、容器镜像 smoke、Playwright e2e、PostgreSQL 集成，以及本地链路任务（`pnpm dev --check --exit`）。Bun 侧的检查同样是门禁：`bun-pilot` 用 Bun 的 runner 跑测试套件，文件清单与 Node 完全一致；`bun-dev-chain` 直接在 Bun 的 watcher 下跑整条开发链（`pnpm dev --runtime bun --check --exit`，PostgreSQL 上跑 `--api-only` 那条）。开发链之所以要单列为门禁，是因为两个运行时的 **watcher** 在「程序跑在哪个进程里」上不同，而测试是直接启动角色的、不经过 watcher——于是这处差别对测试套件不可见，直到它跑到了开发者的终端上。GitHub Actions 是唯一受支持的 CI；覆盖不完整的 GitLab 流水线已移除，避免误把较弱检查当成同等门禁。见 `.github/workflows/ci.yml`。推送 main 和指向 main 的 PR 会触发检查；同一 PR 的新提交会取消旧运行，不会取消 main 的运行。没有 PR 的分支不会触发该工作流。
+CI 分阶段执行依赖安装、类型检查、Web/API 测试、路由 smoke、容器镜像 smoke、Playwright e2e、PostgreSQL 集成，以及本地链路任务（`pnpm dev --check --exit`）。Bun 侧的检查同样是门禁：`bun-pilot` 用 Bun 的 runner 跑测试套件，文件清单与 Node 完全一致；`bun-dev-chain` 直接在 Bun 的 watcher 下跑整条开发链（`pnpm dev --runtime bun --check --exit`，PostgreSQL 上跑 `--api-only` 那条）。开发链之所以要单列为门禁，是因为两个运行时的 **watcher** 在「程序跑在哪个进程里」上不同，而测试是直接启动角色的、不经过 watcher——于是这处差别对测试套件不可见，直到它跑到了开发者的终端上。**Windows 的能力门禁**同样是门禁：它在 Windows 上量两个运行时，而平台自身的限制会改变答案；它的失败写成 annotation，所以红灯仍然读得到。GitHub Actions 是唯一受支持的 CI；覆盖不完整的 GitLab 流水线已移除，避免误把较弱检查当成同等门禁。见 `.github/workflows/ci.yml`。推送 main 和指向 main 的 PR 会触发检查；同一 PR 的新提交会取消旧运行，不会取消 main 的运行。没有 PR 的分支不会触发该工作流。
 
 <a id="lexical-note"></a>
 ## 术语说明

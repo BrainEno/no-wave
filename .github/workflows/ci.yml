@@ -873,6 +873,19 @@ jobs:
   # 143). The retry in `playwright.config.ts` is one, deliberately: it absorbs a
   # single flake without letting a genuinely broken journey pass, and the failed
   # attempt is still in the uploaded report.
+  #
+  # `windows-capabilities` joined the gate on 2026-12-13. It measures the two
+  # runtimes **on Windows**, and the table of differences is what the whole
+  # capability model rests on — a difference that only Windows can see is a
+  # difference nobody wrote down until the job said so. It ran outside the gate
+  # for a while, and the cost of that was measured rather than assumed: the
+  # Windows expectations were wrong about a watched program's own process, the
+  # gate reported the difference, and **the report could not be read** — the log
+  # and the artifact storage both answered with an EOF, and the pull-request
+  # comment needed a pull-request event the job does not have. The job now
+  # writes the failure as an **annotation**, which the ordinary API does answer.
+  # A gate that cannot report is a gate that has to fail loudly instead, so it
+  # belongs inside the one gate rather than beside it.
   required-checks:
     name: required-checks
     if: ${{ always() }}
@@ -887,6 +900,7 @@ jobs:
       - container-image
       - e2e
       - full-local-suite
+      - windows-capabilities
     runs-on: ubuntu-latest
     steps:
       - name: Require every validation job to succeed
@@ -901,12 +915,13 @@ jobs:
           CONTAINER_RESULT: ${{ needs.container-image.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
           FULL_LOCAL_RESULT: ${{ needs.full-local-suite.result }}
+          WINDOWS_CAPABILITIES_RESULT: ${{ needs.windows-capabilities.result }}
         run: |
-          printf 'verify: %s\npostgres-integration: %s\nlocal-dev-chain: %s\nbun-dev-chain: %s\nbun-pilot: %s\nreact-router-prototype: %s\nportable-stack: %s\ncontainer-image: %s\ne2e: %s\nfull-local-suite: %s\n' \
-            "$VERIFY_RESULT" "$POSTGRES_RESULT" "$LOCAL_CHAIN_RESULT" "$BUN_CHAIN_RESULT" "$BUN_PILOT_RESULT" "$PROTOTYPE_RESULT" "$PORTABLE_STACK_RESULT" "$CONTAINER_RESULT" "$E2E_RESULT" "$FULL_LOCAL_RESULT"
-          for result in "$VERIFY_RESULT" "$POSTGRES_RESULT" "$LOCAL_CHAIN_RESULT" "$BUN_CHAIN_RESULT" "$BUN_PILOT_RESULT" "$PROTOTYPE_RESULT" "$PORTABLE_STACK_RESULT" "$CONTAINER_RESULT" "$E2E_RESULT" "$FULL_LOCAL_RESULT"; do
+          printf 'verify: %s\npostgres-integration: %s\nlocal-dev-chain: %s\nbun-dev-chain: %s\nbun-pilot: %s\nreact-router-prototype: %s\nportable-stack: %s\ncontainer-image: %s\ne2e: %s\nfull-local-suite: %s\nwindows-capabilities: %s\n' \
+            "$VERIFY_RESULT" "$POSTGRES_RESULT" "$LOCAL_CHAIN_RESULT" "$BUN_CHAIN_RESULT" "$BUN_PILOT_RESULT" "$PROTOTYPE_RESULT" "$PORTABLE_STACK_RESULT" "$CONTAINER_RESULT" "$E2E_RESULT" "$FULL_LOCAL_RESULT" "$WINDOWS_CAPABILITIES_RESULT"
+          for result in "$VERIFY_RESULT" "$POSTGRES_RESULT" "$LOCAL_CHAIN_RESULT" "$BUN_CHAIN_RESULT" "$BUN_PILOT_RESULT" "$PROTOTYPE_RESULT" "$PORTABLE_STACK_RESULT" "$CONTAINER_RESULT" "$E2E_RESULT" "$FULL_LOCAL_RESULT" "$WINDOWS_CAPABILITIES_RESULT"; do
             if [ "$result" != "success" ]; then
-              echo "::error::verify, postgres-integration, local-dev-chain, bun-dev-chain, bun-pilot, react-router-prototype, portable-stack, container-image, e2e and full-local-suite must all succeed."
+              echo "::error::verify, postgres-integration, local-dev-chain, bun-dev-chain, bun-pilot, react-router-prototype, portable-stack, container-image, e2e, full-local-suite and windows-capabilities must all succeed."
               exit 1
             fi
           done
