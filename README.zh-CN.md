@@ -123,9 +123,11 @@ NW_RUNTIME=bun pnpm dev     # 同样的选择，只是写在环境里
 两个运行时的 **watcher** 有一处差别会影响到角色的关闭流程，所以两个运行时下角色的
 做法一致：**释放完所有资源后，角色自己结束自己的进程**。Node 的 watcher 把程序放在
 独立进程里，程序干完活就结束；Bun 的 watcher 在 POSIX 上把程序放在 **watcher 自己的
-进程**里，watcher 的文件句柄会让程序一直活着。Bun 还会在收到 reload 信号时立刻替换
-那个进程，于是 reload 会把需要多步完成的异步关闭**截断**——**监管方**要求关闭时，
-两个运行时下的关闭报告都是完整的；reload 的报告则不是。
+进程**里，watcher 的文件句柄会让程序一直活着——在 Windows 上它同样让程序活着。Bun
+还会在收到 reload 信号时立刻替换那个进程，于是 reload 会把需要多步完成的异步关闭
+**截断**——**监管方**要求关闭时，两个运行时下的关闭报告都是完整的；reload 的报告则
+不是。在 Windows 上**两个**运行时都不会等关闭做完：那里没法把信号投递给另一个进程，
+`SIGTERM` 直接终止程序。
 `pnpm runtime:doctor` 会在你这台机器上把差异逐条量出来；
 [ADR 0060](docs/architecture/decisions/0060-runtime-neutral-launcher-and-staged-bun-migration.md)
 记录了这些差异。
@@ -213,6 +215,10 @@ Bun 的 watcher（按字符串比较路径）因此认为「自己工作目录�
 上**整体替换**通用期望；静态能力表里「两个运行时答得是否一样」由**行为**
 （`behaviour`）决定，而不是由**句子**决定，所以 doctor 在 Windows 上**不再**报告
 一条并不存在的差异。
+
+平台也会**改变差别的形状**：`watch-exit` 这条能力在 POSIX 与 Windows 上都存在——
+Bun 的 watcher 在两个平台上都让程序活着，而 Windows **另外**加上一条：那里没法把
+信号投递给另一个进程，所以两个运行时都不会等一次完成的关闭。
 
 <a id="persistence-runtime-and-deployment-guidance"></a>
 ## 持久化运行时与部署建议

@@ -23,6 +23,13 @@
  * line and one that is too long delays a shutdown that a supervisor is
  * already waiting for.
  *
+ * The wait covers **both** of the role's streams and covers them
+ * **together**. A role speaks through two pipes, and the report of a
+ * shutdown is written to the **error** one — so a wait that returned as
+ * soon as the first stream had emptied would end the process while the
+ * report was still on its way out. The wait therefore ends when the
+ * **last** stream has emptied, and not before.
+ *
  * The wait is bounded anyway. A pipe whose reader has gone away — or one
  * whose reader has stalled — can keep a write pending forever, and a role
  * that waits forever is worse than a role whose last line was lost: the
@@ -39,6 +46,19 @@ interface StreamProgress {
   issued: number;
   completed: number;
   waiting: Array<() => void>;
+}
+
+/**
+ * Release the waiters of a stream once everything given to it has left.
+ *
+ * The waiters are released together, and only when the stream has caught
+ * up with everything it was given: a stream flushes in order, so the
+ * last write leaving means the ones before it left as well.
+ */
+function releaseStreamWaiters(state: StreamProgress): void {
+  if (state.completed < state.issued) return;
+  const waiting = state.waiting.splice(0, state.waiting.length);
+  for (const release of waiting) release();
 }
 
 /** The two streams a role speaks through, and the state of each. */
@@ -78,32 +98,56 @@ export function createOutputTracker(
       stream.write(line, () => {
         state.completed += 1;
         // The waiters are released only when the last line has left.
-        if (state.completed < state.issued) return;
-        const waiting = state.waiting.splice(0, state.waiting.length);
-        for (const release of waiting) release();
+        releaseStreamWaiters(state);
       });
     } catch {
       // A stream that cannot be written to is a stream nobody is reading
       // from. The role still has to end, and the line is already lost.
       state.completed += 1;
+      releaseStreamWaiters(state);
     }
   };
   const flush = async (budgetMs = DEFAULT_FLUSH_BUDGET_MS): Promise<void> => {
-    const waiting = [progress(output), progress(error)].filter(
+    // The wait covers **both** streams, and it covers them **together**.
+    //
+    // A role speaks through two pipes, and a reader waits for the role's
+    // last words on whichever pipe they came out of. A flush that
+    // returned as soon as the *first* stream had emptied would end the
+    // process while a line was still on its way out of the other one —
+    // and the report of a shutdown is written to the **error** stream,
+    // so that is exactly the line that would be lost.
+    //
+    // So every stream that still owes a line is waited for, and the
+    // wait ends when the last of them has emptied or when the bound
+    // arrives.
+    const pending = [progress(output), progress(error)].filter(
       (state) => state.completed < state.issued,
     );
-    if (!waiting.length) return;
+    if (!pending.length) return;
     await new Promise<void>((resolve) => {
       let settled = false;
-      const release = () => {
+      let remaining = pending.length;
+      const finish = () => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         resolve();
       };
-      const timer = setTimeout(release, Math.max(0, budgetMs));
+      const timer = setTimeout(finish, Math.max(0, budgetMs));
       timer.unref?.();
-      for (const state of waiting) state.waiting.push(release);
+      for (const state of pending) {
+        state.waiting.push(() => {
+          if (settled) return;
+          remaining -= 1;
+          if (remaining <= 0) finish();
+        });
+        // The stream may already have emptied: the write callback is
+        // deferred, so it cannot have fired between the check above and
+        // this registration — but the state is asked again anyway, so a
+        // wait can never be left hanging on a stream that is already
+        // done.
+        releaseStreamWaiters(state);
+      }
     });
   };
   return {

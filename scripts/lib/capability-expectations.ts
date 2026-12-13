@@ -288,21 +288,23 @@ export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
         // needs more than one turn is cut short.
         { name: "waitedForTheProgramToEnd", value: false },
       ],
-      // **On Windows the two runtimes agree again.** Windows has no
-      // `execve`, so Bun cannot replace the running process: it
-      // terminates it and the watcher's parent starts a **new** one. The
-      // program therefore runs in a process of its own there, and ends it
-      // when its work is done — exactly as it does under Node.js.
+      // **On Windows the difference is still there, and the platform adds
+      // one of its own.** Windows has no `execve`, so Bun cannot replace
+      // the running process: it terminates it and the watcher's parent
+      // starts a **new** one. The watched program still does not end by
+      // itself there — its own `exit` marker never appears, exactly as
+      // on POSIX — so the difference between the two runtimes is the same
+      // one there.
       //
-      // The last answer is the same on Windows, and it is the platform's
-      // doing rather than either runtime's: **a signal cannot be
-      // delivered to another process on Windows.** `SIGTERM` there
-      // terminates the process outright, so a watched program never gets
-      // to finish a shutdown — under either runtime, and for the same
-      // reason. The watcher therefore never waits for one.
+      // What the platform adds is that **a signal cannot be delivered to
+      // another process on Windows.** `SIGTERM` there terminates the
+      // process outright, so a watched program never gets to finish a
+      // shutdown under either runtime, and neither watcher waits for
+      // one. Node's watcher waits on POSIX, where the signal can be
+      // delivered and the program can take its time.
       windows: {
         capability: "watch-exit",
-        sameAcrossRuntimes: true,
+        sameAcrossRuntimes: false,
         node: [
           { name: "ranTheProgram", value: true },
           { name: "endedOnItsOwn", value: true },
@@ -313,15 +315,18 @@ export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
         ],
         bun: [
           { name: "ranTheProgram", value: true },
-          { name: "endedOnItsOwn", value: true },
+          // The program does not end by itself here either, exactly as
+          // it does on POSIX: it is still running when the source
+          // changes.
+          { name: "endedOnItsOwn", value: false },
           { name: "reloadedAfterTheChange", value: true },
           { name: "waitedForTheProgramToEnd", value: false },
         ],
       },
       remedy:
-        "A role that has released everything it held ends its own process. The API role does it in its terminate path (`apps/api/src/server.ts`); the notification worker does it after its cleanup (`apps/api/src/persistence/notification-worker.ts`). Under Bun the watcher's file handle would otherwise keep the role alive after a clean shutdown, and the local development chain would have to kill it. A role's cleanup is asynchronous, so a watcher that does not wait for it cuts it short: the shutdown report of a **reload** is therefore lost under Bun, while the report of a real shutdown — the one a supervisor asked for — is complete.",
+        "A role that has released everything it held ends its own process. The API role does it in its terminate path (`apps/api/src/server.ts`); the notification worker does it after its cleanup (`apps/api/src/persistence/notification-worker.ts`). Under Bun the watcher's file handle would otherwise keep the role alive after a clean shutdown, and the local development chain would have to kill it — on POSIX and on Windows alike. A role's cleanup is asynchronous, so a watcher that does not wait for it cuts it short: the shutdown report of a **reload** is therefore lost under Bun, while the report of a real shutdown — the one a supervisor asked for — is complete.",
       evidence:
-        "ADR 0060; measured by `pnpm runtime:capabilities`: the watched program's own `exit` handler runs under Node.js and does not run under Bun until the program ends itself, and only Node.js's watcher gives the program the time to finish an asynchronous shutdown. The Windows answer follows the `watch` capability's measured behaviour there: Bun's watcher starts a new process instead of replacing the running one, and it still does not wait for the program to finish.",
+        "ADR 0060; measured by `pnpm runtime:capabilities`: the watched program's own `exit` handler runs under Node.js and does not run under Bun until the program ends itself, and only Node.js's watcher gives the program the time to finish an asynchronous shutdown. The Windows answers were **measured** by the Windows CI job, not assumed: there the watcher cannot deliver a signal to another process, so neither runtime waits for a shutdown.",
     },
     {
       capability: "test-runner",

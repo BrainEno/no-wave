@@ -163,13 +163,15 @@ test("the answers are the platform's, and both are asked about", () => {
 
 test("a watched program ends its own process under Node.js and not under Bun", () => {
   // The difference that made the notification worker outlive its own
-  // shutdown under Bun: on POSIX the watched program runs in the
-  // watcher's own process, so the watcher's file handle keeps the event
-  // loop alive and a program that has finished its work stays alive.
+  // shutdown under Bun: the watched program stays alive until the source
+  // changes, because the watcher keeps it. Node runs the program in a
+  // process of its own, so it ends when its work is done.
   //
-  // On Windows there is no difference to know about: Bun cannot replace
-  // the running process there, so it starts a new one, and the program
-  // runs in a process of its own just as it does under Node.js.
+  // The difference is **not** a POSIX one: Bun's watcher keeps the
+  // program alive on Windows too, even though it restarts it in a new
+  // process there. What Windows changes is the other half — a signal
+  // cannot be delivered to another process there, so a watched program
+  // never gets to finish a shutdown under either runtime.
   assert.equal(
     capabilityAnswer("node", "watch-exit", "linux").behaviour,
     "ends-the-program-process",
@@ -180,7 +182,7 @@ test("a watched program ends its own process under Node.js and not under Bun", (
   );
   assert.equal(
     capabilityAnswer("bun", "watch-exit", "win32").behaviour,
-    "ends-the-program-process",
+    "keeps-the-program-process-alive",
   );
   assert.ok(
     runtimeCapabilityDifferences("linux").some(
@@ -188,12 +190,11 @@ test("a watched program ends its own process under Node.js and not under Bun", (
     ),
     "on POSIX a watched program does not end by itself under Bun",
   );
-  assert.equal(
+  assert.ok(
     runtimeCapabilityDifferences("win32").some(
       (capability) => capability.id === "watch-exit",
     ),
-    false,
-    "on Windows both runtimes end the program's own process",
+    "on Windows a watched program does not end by itself under Bun either",
   );
 });
 

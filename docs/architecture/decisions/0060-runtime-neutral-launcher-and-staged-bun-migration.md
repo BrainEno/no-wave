@@ -156,8 +156,15 @@ node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/s
   | | Node.js | Bun（POSIX） | Bun（Windows） |
   | --- | --- | --- | --- |
   | 程序跑在哪 | 独立进程 | **watcher 自己的进程** | 独立进程 |
-  | 活干完的程序 | 事件循环排空即结束 | **不会结束**——watcher 的文件句柄让事件循环一直活着 | 事件循环排空即结束 |
+  | 活干完的程序 | 事件循环排空即结束 | **不会结束**——watcher 的文件句柄让事件循环一直活着 | **不会结束** |
   | reload 时 | 起新进程，watcher **等**旧进程收完 | 立刻**替换**进程，异步关闭被截断 | 起新进程 |
+  | 等一次完成的关闭 | POSIX 上**会等** | **不会等** | **不会等** |
+
+  Windows 那一列是 **Windows CI 实测**的结果，不是推演：Windows 没有 `execve`，所以
+  Bun 只能终止进程再另起一个，**程序仍然活着**直到源码变化——于是「活干完的程序会不会
+  结束」这处差别在两个平台上都存在；而 Windows **另外**加上一条：那里**没法把信号
+  投递给另一个进程**，`SIGTERM` 直接终止程序，所以**两个运行时**都不会等一次完成的
+  关闭。
 
   实测（Bun 1.4.5，POSIX）：`bun --watch` 的文件变更序列是**同一个 PID** 的
   `RUN → SIGTERM → RUN`。因此一个「释放完资源就自己结束」的角色，在 Bun 下必须
@@ -183,6 +190,10 @@ node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/s
   管道里写了几千行日志，然后结束进程，**最后一行丢了**。所以角色在退出前等自己的
   最后一次写出去（`apps/api/src/infrastructure/process-output.ts`），等待的边界取角色
   自己的清理预算，因此永远不会比监管方等得更久。
+
+  等待覆盖角色的**两条**输出流，而且**一起覆盖**：关闭报告写在 stderr 上，所以
+  「第一条流空了」不算结束，要等**最后**一条流空了。边界仍然兜底，卡住的流不会让
+  角色永远不结束。
 
   这条与 Bun 的 reload 截断是**两件事**：reload 截断的是「还没写出来」的报告，flush
   救不了它；flush 救的是「写出来了但还在缓冲区里」的那一句。
@@ -329,17 +340,23 @@ node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/s
    实测三个维度——程序是否跑起来、是否自己结束、reload 后是否又跑起来——再加一个
    「watcher 是否等程序把异步清理做完」的观察维度。Node 在 POSIX 上
    `ran=true, ended=true, reloaded=true, waited=true`；Bun 是
-   `ran=true, ended=false, reloaded=true, waited=false`；Windows 上两个运行时**完全
-   一致**（`ran=true, ended=true, reloaded=true, waited=false`）。期望值、补救措施与
-   证据都写在 `scripts/lib/capability-expectations.ts`，探针写在
+   `ran=true, ended=false, reloaded=true, waited=false`；Windows 上**差别的形状不同**：
+   Node 是 `ran=true, ended=true, reloaded=true, waited=false`，Bun 是
+   `ran=true, ended=false, reloaded=true, waited=false`。期望值、补救措施与证据都写在
+   `scripts/lib/capability-expectations.ts`，探针写在
    `scripts/lib/capability-measurements.ts`。
 
-   Windows 上「watcher 不会等程序把关闭做完」是**平台**的结论，不是运行时的：Windows
-   上**信号无法投递给另一个进程**——`SIGTERM` 直接终止进程（`TerminateProcess`），
-   所以被监视的程序根本来不及做清理，两个运行时都一样。探针因此**不靠信号处理器**来
-   测量这一项，而是量**标记的顺序**：程序在 `exit` 处理器里写下「我结束了」，watcher
-   若等它，这个标记就在下一次运行**之前**；watcher 若替换进程，这个标记根本不会出现。
-   这个测量在每个平台上都有定义，也不依赖信号能不能送到。
+   **Windows 的答案推翻了我最初的猜测**：我原以为「程序会不会自己结束」只是 POSIX 的
+   差别（Windows 上两个运行时都把程序放进独立进程），**Windows CI 实测不是**——
+   Bun 的 watcher 在 Windows 上**同样**让程序活着，直到源码变化。差的是另一半：
+   Windows 上**信号无法投递给另一个进程**——`SIGTERM` 直接终止进程
+   （`TerminateProcess`），所以被监视的程序根本来不及做清理，**两个运行时都**不会等。
+
+   探针因此**不靠信号处理器**来测量「watcher 会不会等」，而是量**标记的顺序**：程序在
+   `exit` 处理器里写下「我结束了」，watcher 若等它，这个标记就在下一次运行**之前**；
+   watcher 若替换进程，这个标记根本不会出现。这个测量在每个平台上都有定义，也不依赖
+   信号能不能送到。第一版靠信号处理器写下「我清理完了」，那个测量在 Windows 上
+   **没有定义**。
 
    探针本身有两个教训，都是**实测**出来的，写在这里是因为它们会再次咬人：
 

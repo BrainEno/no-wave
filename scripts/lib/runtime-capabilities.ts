@@ -185,10 +185,10 @@ export const RUNTIME_CAPABILITIES: readonly RuntimeCapability[] = Object.freeze(
         detail:
           "On POSIX `--watch` runs the program **in the watcher's own process**, so the watcher's file handle keeps the event loop alive: a program that has finished its work stays alive until it ends its process itself. The watcher also does not wait for the program to finish: it replaces the running process, and a shutdown that needs more than one turn is cut short.",
         onWindows: {
-          support: "supported",
-          behaviour: "ends-the-program-process",
+          support: "different",
+          behaviour: "keeps-the-program-process-alive",
           detail:
-            "Windows has no `execve`, so Bun cannot replace the running process: it terminates it and the watcher's parent starts **a new** one. The program therefore runs in a process of its own there, and ends it when its work is done — exactly as it does under Node.js. The two runtimes agree on Windows. Neither of them can wait for a shutdown there, though, and that is the platform's doing rather than either runtime's: **a signal cannot be delivered to another process on Windows**, so `SIGTERM` terminates the program outright and no cleanup of any kind runs.",
+            "Windows has no `execve`, so Bun cannot replace the running process: it terminates it and the watcher's parent starts **a new** one. The watched program still does not end by itself there — its own `exit` marker never appears, exactly as on POSIX — so the difference between the two runtimes is the same one there. What the platform adds is that **a signal cannot be delivered to another process on Windows**: `SIGTERM` terminates the program outright, so a watched program never gets to finish a shutdown under either runtime, and neither watcher waits for one.",
         },
       },
       remedy:

@@ -486,16 +486,16 @@ test("the gate compares against the expectation for the platform it ran on", () 
   assert.deepEqual(onWindows.differences, []);
 });
 
-test("the two runtimes agree on Windows about a watched program, and differ on POSIX", () => {
+test("the two runtimes differ about a watched program on Windows too", () => {
   // The difference that made the notification worker outlive its own
-  // shutdown under Bun is a POSIX one: on Windows both runtimes run the
-  // watched program in a process of its own, so it ends when its work is
-  // done.
+  // shutdown under Bun is **not** a POSIX one: Bun's watcher keeps the
+  // watched program alive on Windows as well, even though it restarts it
+  // in a new process there.
   //
-  // The last value is the platform's answer rather than either
-  // runtime's: **a signal cannot be delivered to another process on
-  // Windows**, so a watched program never gets to finish a shutdown
-  // there and the watcher never waits for one.
+  // What Windows changes is the other half: **a signal cannot be
+  // delivered to another process on Windows**, so a watched program never
+  // gets to finish a shutdown under either runtime, and neither watcher
+  // waits for one.
   const watchExit = CAPABILITY_EXPECTATIONS.find(
     (entry) => entry.capability === "watch-exit",
   );
@@ -514,8 +514,8 @@ test("the two runtimes agree on Windows about a watched program, and differ on P
   );
   assert.equal(
     windows.bun.find((value) => value.name === "endedOnItsOwn")?.value,
-    true,
-    "on Windows the program runs in a process of its own",
+    false,
+    "on Windows Bun keeps the program alive too",
   );
   assert.equal(
     windows.node.find((value) => value.name === "waitedForTheProgramToEnd")
@@ -529,15 +529,16 @@ test("the two runtimes agree on Windows about a watched program, and differ on P
     false,
     "on Windows a signal cannot be delivered, so no shutdown completes",
   );
-  // The two runtimes differ on POSIX and agree on Windows.
+  // The two runtimes differ on both platforms.
   assert.equal(posix.sameAcrossRuntimes, false);
-  assert.equal(windows.sameAcrossRuntimes, true);
+  assert.equal(windows.sameAcrossRuntimes, false);
 });
 
 test("the Windows measurement of a watched program holds on Windows", () => {
-  // The measurement Windows makes: the program ends when its work is
-  // done, the watcher runs it again when the source changes, and neither
-  // runtime waits for a shutdown that a signal cannot start.
+  // The measurement Windows made: the program ends when its work is
+  // done under Node.js, stays alive under Bun, the watcher runs it again
+  // when the source changes, and neither runtime waits for a shutdown
+  // that a signal cannot start.
   const watchExit = CAPABILITY_EXPECTATIONS.find(
     (entry) => entry.capability === "watch-exit",
   );
@@ -551,7 +552,7 @@ test("the Windows measurement of a watched program holds on Windows", () => {
     }),
     measurement("watch-exit", "bun", {
       ranTheProgram: true,
-      endedOnItsOwn: true,
+      endedOnItsOwn: false,
       reloadedAfterTheChange: true,
       waitedForTheProgramToEnd: false,
     }),
@@ -563,8 +564,8 @@ test("the Windows measurement of a watched program holds on Windows", () => {
   });
   assert.equal(onWindows.satisfied, true);
   assert.deepEqual(onWindows.differences, []);
-  // And the same measurement fails on POSIX, where Bun does keep the
-  // program alive.
+  // And the same measurement fails on POSIX, where Node's watcher does
+  // wait for the program to finish.
   const onPosix = compareCapabilityMeasurements({
     expectations: [watchExit],
     measurements,

@@ -1441,9 +1441,28 @@ Node.js 走 `sqlite3_close_v2`，永远不会报 `SQLITE_BUSY`，两个运行时
 > **都被问到**。跟着一起改掉的还有最后一个 POSIX 专属假设：写一个假的 Bun 的那个
 > 测试现在在 Windows 上写 `bun.exe`——那才是 Bun 在 Windows 上的名字。
 >
-> 这三处纠正有一个共同点值得记下来：**它们都不是「运行时有问题」，而是「探针问错了
-> 对象」**。闸门能报出「失败」，只是失败**指向了错误的地方**；真正把它掰回正的是
-> 报告里**运行时自己说的话**（watcher 的警告、驱动的释放结果），而不是闸门的判断。
+> **更正六（这一轮：猜测被 Windows 实测推翻）**：`watch-exit` 的 Windows 期望原本
+> 写的是「两个运行时在 Windows 上**一致**」。理由看起来很顺：Windows 没有 `execve`，
+> Bun 只能终止进程再另起一个，所以被监视的程序跑在**自己的进程**里、干完活就结束，
+> 与 Node 一样。**Windows CI 实测不是**：Bun 的 watcher 在 Windows 上**同样**让程序
+> 活着，直到源码变化。真正在 Windows 上多出来的是**另一半**——**信号无法投递给另一个
+> 进程**，`SIGTERM` 直接终止程序，所以两个运行时都不会等一次完成的关闭。
+>
+> 于是 `watch-exit` 的 Windows 期望改成了：Node `endedOnItsOwn=true`、
+> Bun `endedOnItsOwn=false`，两者 `waitedForTheProgramToEnd=false`，
+> `sameAcrossRuntimes=false`——**差别在两个平台上都存在，形状不同**。
+>
+> 这一条纠正与前面三处**不同**：不是探针问错了对象，而是**期望本身猜错了**。闸门
+> 如实报出差异，而差异本身没有错，错的是我们写在表里的那句话。这也说明为什么报告
+> 必须能被读到：Windows 那次失败的日志与产物存储都回 EOF，PR 评论又需要
+> pull_request 事件（这条作业也在 push 上跑，那里没有 PR 号），于是失败的作业等于
+> 没说。能力报告因此多写一份 **annotation**——那是唯一一条通过普通 API 就能读到的
+> 通道，每个没成立的 capability 一条，写清**实测到了什么**与**期望是什么**。
+>
+> 这几处纠正有一个共同点值得记下来：它们**都不是「运行时有问题」**——前几处是
+> 「探针问错了对象」，这一处是「期望猜错了」。闸门能报出「失败」，只是失败**指向的
+> 地方**未必是错的那一处；真正把它掰回正的是报告里**运行时自己说的话**
+> （watcher 的警告、驱动的释放结果、以及那个 `exit` 标记的顺序），而不是闸门的判断。
 
 #### 6. doctor 说出**哪些差异是量过的**
 
@@ -2128,8 +2147,8 @@ Web 行为测试**每个文件**都起自己的生产 Web server 和自己的 mo
 
 Node 的 watcher 把程序放进**独立进程**，所以一个事件循环排空的程序会结束。Bun 的
 watcher 在 POSIX 上把程序放进 **watcher 自己的进程**（Windows 上没有 `execve`，所以
-那里起的是新进程）。watcher 的文件句柄让事件循环一直活着，所以一个「干完活就等事件
-循环排空」的角色**永远不会结束**。
+那里起的是新进程——但**程序仍然活着**，直到源码变化）。watcher 的文件句柄让事件循环
+一直活着，所以一个「干完活就等事件循环排空」的角色**永远不会结束**。
 
 实测（Bun 1.4.5，POSIX）：`bun --watch` 的文件变更序列是**同一个 PID** 的
 `RUN → SIGTERM → RUN`。
@@ -2165,22 +2184,31 @@ Bun 的 reload 在信号到达的瞬间就替换进程，旧 run 的异步清理
 `scripts/lib/capability-expectations.ts`、`scripts/lib/capability-measurements.ts`），
 而不只是留在注释里。探针测四个维度：
 
-| 维度 | Node（POSIX） | Bun（POSIX） | Windows（两者） |
-| --- | --- | --- | --- |
-| `ranTheProgram` | true | true | true |
-| `endedOnItsOwn` | true | **false** | true |
-| `reloadedAfterTheChange` | true | true | true |
-| `waitedForTheProgramToEnd` | true | **false** | false |
+| 维度 | Node（POSIX） | Bun（POSIX） | Node（Windows） | Bun（Windows） |
+| --- | --- | --- | --- | --- |
+| `ranTheProgram` | true | true | true | true |
+| `endedOnItsOwn` | true | **false** | true | **false** |
+| `reloadedAfterTheChange` | true | true | true | true |
+| `waitedForTheProgramToEnd` | true | **false** | false | false |
 
-Windows 上两个运行时**完全一致**，而且「watcher 不会等程序把关闭做完」是**平台**的
-结论，不是运行时的：Windows 上**信号无法投递给另一个进程**——`SIGTERM` 直接终止
-进程（`TerminateProcess`），被监视的程序根本来不及做清理。
+**Windows 的答案推翻了我最初的猜测。** 我原以为「程序会不会自己结束」只是 POSIX 的
+差别（Windows 上两个运行时都把程序放进独立进程），**Windows CI 实测不是**：Bun 的
+watcher 在 Windows 上**同样**让程序活着，直到源码变化。
+
+差的是另一半：Windows 上**信号无法投递给另一个进程**——`SIGTERM` 直接终止进程
+（`TerminateProcess`），被监视的程序根本来不及做清理，所以**两个运行时**都不会等。
 
 因此探针**不靠信号处理器**测量这一项，而是量**标记的顺序**：程序在 `exit` 处理器里
 写下「我结束了」，watcher 若等它，这个标记就在下一次运行**之前**；watcher 若替换
 进程，这个标记根本不会出现。这个测量在每个平台上都有定义。第一版靠信号处理器写下
 「我清理完了」，那个测量在 Windows 上**没有定义**——信号根本送不到，探针于是报出一个
 并不存在的差别。
+
+Windows 那次失败的**报告读不出来**：日志与产物存储都回 EOF，PR 评论又需要
+pull_request 事件（这条作业也在 push 上跑，那里没有 PR 号）。于是失败的作业等于没
+说。现在能力报告也写成 **annotation**——那是唯一一条通过普通 API 就能读到的通道，
+每个没成立的 capability 一条，写清**实测到了什么**与**期望是什么**。正是这条通道
+让上面那个被推翻的猜测变得可读。
 
 `waitedForTheProgramToEnd` 是这一轮**新增**的观察维度，问的是「watcher 是否等程序把
 异步清理做完」。探针必须用**两个**程序：一个自己结束（测 `endedOnItsOwn`），一个保持
@@ -2206,6 +2234,16 @@ Windows 上两个运行时**完全一致**，而且「watcher 不会等程序把
 这一条与 Bun 的 reload 截断是**两件事**：reload 截断的是「还没写出来」的报告，flush
 救不了它；flush 救的是「写出来了但还在缓冲区里」的那一句。审计里把两者分开记
 （BUN-11 与 BUN-12）。
+
+等待本身还有一个**合并语义**的细节，也是这一轮补上的：角色有**两条**输出流
+（stdout 与 stderr），而**关闭报告写在 stderr 上**。所以等待必须覆盖**两条流并且
+一起覆盖**——第一条流空了不算结束，要等**最后**一条流空了才结束。第一版只等
+「第一个完成的流」，于是报告恰好在另一条流上时会被丢掉。现在两条流各自记账，
+等待数到零才返回；边界仍然兜底，所以卡住的流不会让角色永远不结束。
+
+回归测试直接问这条语义：一条流会排空、另一条永远不排空时，等待必须走到自己的
+边界（而不是在第一条流排空时就返回）；两条流都排空时，等待必须**立刻**返回
+（而不是把整个预算用完）。
 
 #### 7. 门禁：开发链在 Bun 下也是门禁
 

@@ -252,8 +252,8 @@ with the remedy for each:
 | `--use-system-ca` | supported | **silently ignored** | Font preparation always runs under Node. |
 | `node:sqlite` | available, `statement.close()` included | available, **`statement.close()` missing** | The adapter never calls it: statements are released by closing the database. |
 | `--watch` restart | a **new** process | a **new** process on Windows; the **same** process on POSIX | On POSIX Bun replaces the running process with a new image of the same program, so everything that process holds survives the restart. Windows has no `execve`, so Bun starts a new one there — and the two runtimes agree. |
-| `--watch` and a role that ends its own work | the program **ends** when its event loop drains | the program **stays alive** on POSIX | A role that has released everything it held ends its own process (`apps/api/src/server.ts`, `apps/api/src/persistence/notification-worker.ts`). Under Bun the watcher's file handle would otherwise keep it alive, and the chain would have to kill it. |
-| `--watch` and an asynchronous shutdown | the watcher **waits** for it | the watcher **does not wait** | Under Bun a reload replaces the process as soon as the signal arrives, so a shutdown that needs more than one turn is cut short and its report is lost. The report of a *real* shutdown — the one a supervisor asked for — is complete under both runtimes. |
+| `--watch` and a role that ends its own work | the program **ends** when its event loop drains | the program **stays alive** on POSIX and on Windows | A role that has released everything it held ends its own process (`apps/api/src/server.ts`, `apps/api/src/persistence/notification-worker.ts`). Under Bun the watcher's file handle would otherwise keep it alive, and the chain would have to kill it. |
+| `--watch` and an asynchronous shutdown | the watcher **waits** for it on POSIX | the watcher **does not wait** | Under Bun a reload replaces the process as soon as the signal arrives, so a shutdown that needs more than one turn is cut short and its report is lost. The report of a *real* shutdown — the one a supervisor asked for — is complete under both runtimes. On Windows neither runtime waits: a signal cannot be delivered to another process there. |
 | `node:sqlite` on Windows | closes, and releases the file | closes, and releases the file | The defect that used to make this a difference (Bun left the file locked, `EBUSY`) is **fixed in Bun 1.4.5** and measured on the Windows runner. The API still **refuses to start** under Bun on Windows — as a policy, not a workaround: this repository's data layer has never been run under that combination. |
 | `String.raw` with non-ASCII | correct | escapes to `\uXXXX` | No production code puts non-ASCII text inside `String.raw`. |
 | Test runner | one process per file | one process, 5s timeout | The Bun runner restores Node's isolation and timeout. |
@@ -276,9 +276,10 @@ difference reaches the roles' shutdown.
 
 | | Node.js | Bun (POSIX) | Bun (Windows) |
 | --- | --- | --- | --- |
-| Where the program runs | a process of its own | **the watcher's own process** | a process of its own |
-| A role whose work is done | the program ends when its event loop drains | the program **stays alive** — the watcher's file handle keeps the event loop alive | the program ends when its event loop drains |
-| A reload | a new process is started, and the watcher **waits** for the old one to finish | the running process is **replaced at once**, so an asynchronous shutdown is cut short | a new process is started |
+| Where the program runs | a process of its own | **the watcher's own process** | a process of its own, but the watcher keeps it alive |
+| A role whose work is done | the program ends when its event loop drains | the program **stays alive** — the watcher's file handle keeps the event loop alive | the program **stays alive** too, until the source changes |
+| A reload | a new process is started, and the watcher **waits** for the old one to finish | the running process is **replaced at once**, so an asynchronous shutdown is cut short | the program is terminated and a **new** one is started |
+| An asynchronous shutdown | the program gets the signal and takes the time it needs | the process is replaced mid-shutdown | **neither runtime waits**: a signal cannot be delivered to another process on Windows, so `SIGTERM` terminates the program outright |
 
 Three consequences, and each one is a rule the roles follow:
 
@@ -289,6 +290,8 @@ Three consequences, and each one is a rule the roles follow:
    (`apps/api/src/persistence/notification-worker.ts`). Under Node it changes
    nothing observable — the program would have ended anyway — and under Bun it
    is the difference between a chain that stops and a chain that has to kill.
+   The same holds on Windows: Bun's watcher keeps the program alive there
+   too, until the source changes.
 
 2. **The report of a *reload* is not the report of a *shutdown*.** Under Bun a
    reload replaces the process as soon as the signal arrives, so the old run's
@@ -308,6 +311,11 @@ Three consequences, and each one is a rule the roles follow:
    last line. The roles therefore wait for their last write to leave before
    they end (`apps/api/src/infrastructure/process-output.ts`), bounded by their
    own cleanup budget so the wait can never outlive the supervisor.
+
+   The wait covers the role's **two** output streams and covers them
+   **together**: a shutdown report is written to the **error** stream, so
+   the wait ends when the *last* stream has emptied — not when the first
+   one has.
 
 The differences are not written here from memory: `pnpm runtime:capabilities`
 measures them, and the `watch-exit` capability is the one that covers this

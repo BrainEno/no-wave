@@ -25,7 +25,10 @@ test("the tracker knows that a line has not left the process yet", async () => {
   const began = performance.now();
   await tracker.flush(50);
   const elapsed = performance.now() - began;
-  assert.ok(elapsed >= 40, `the flush returned after ${elapsed}ms, not its bound`);
+  assert.ok(
+    elapsed >= 40,
+    `the flush returned after ${elapsed}ms, not its bound`,
+  );
   assert.ok(elapsed < 2_000, `the flush waited ${elapsed}ms, not its bound`);
 });
 
@@ -37,10 +40,59 @@ test("the tracker returns at once when every line has already left", async () =>
   );
   tracker.write("a line that leaves\n");
   // The callback fires once the stream has taken the line.
-  await new Promise<void>(resolve => drained.write("", () => resolve()));
+  await new Promise<void>((resolve) => drained.write("", () => resolve()));
   const began = performance.now();
   await tracker.flush(5_000);
   assert.ok(performance.now() - began < 1_000, "the flush waited for nothing");
+});
+
+test("the flush waits for both streams, not for the first one to empty", async () => {
+  // The reason the wait covers both streams together: a shutdown report
+  // is written to the **error** stream, and a wait that returned when the
+  // output stream had emptied would end the process while the report was
+  // still on its way out.
+  //
+  // The error stream here never empties, so the wait has to reach its
+  // bound — it must not return the moment the output stream is done.
+  const output = new PassThrough();
+  const error = new PassThrough({ highWaterMark: 1 });
+  const tracker = createOutputTracker(
+    output as unknown as NodeJS.WriteStream,
+    error as unknown as NodeJS.WriteStream,
+  );
+  tracker.write("a line that leaves\n");
+  tracker.writeError("a line that cannot leave\n");
+  // The output stream's own write has been taken.
+  await new Promise<void>((resolve) => output.write("", () => resolve()));
+  const began = performance.now();
+  await tracker.flush(80);
+  const elapsed = performance.now() - began;
+  assert.ok(
+    elapsed >= 60,
+    `the flush returned after ${elapsed}ms, before its bound — it waited for one stream only`,
+  );
+});
+
+test("the flush returns once the last of the two streams has emptied", async () => {
+  // The other half of the same rule: the wait is not simply "always take
+  // the whole budget". Once **both** streams have emptied, the wait ends
+  // at once — even though the error stream was the last one to finish.
+  const output = new PassThrough();
+  const error = new PassThrough();
+  const tracker = createOutputTracker(
+    output as unknown as NodeJS.WriteStream,
+    error as unknown as NodeJS.WriteStream,
+  );
+  tracker.write("a line that leaves\n");
+  tracker.writeError("a line that leaves too\n");
+  await new Promise<void>((resolve) => output.write("", () => resolve()));
+  await new Promise<void>((resolve) => error.write("", () => resolve()));
+  const began = performance.now();
+  await tracker.flush(5_000);
+  assert.ok(
+    performance.now() - began < 1_000,
+    "the flush waited for a stream that had already emptied",
+  );
 });
 
 test("the default budget is bounded and positive", () => {
