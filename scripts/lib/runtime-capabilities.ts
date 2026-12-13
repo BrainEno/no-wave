@@ -188,7 +188,7 @@ export const RUNTIME_CAPABILITIES: readonly RuntimeCapability[] = Object.freeze(
           support: "supported",
           behaviour: "ends-the-program-process",
           detail:
-            "Windows has no `execve`, so Bun cannot replace the running process: it terminates it and the watcher's parent starts **a new** one. The program therefore runs in a process of its own there, and ends it when its work is done — exactly as it does under Node.js. The watcher still does not wait for the program to finish.",
+            "Windows has no `execve`, so Bun cannot replace the running process: it terminates it and the watcher's parent starts **a new** one. The program therefore runs in a process of its own there, and ends it when its work is done — exactly as it does under Node.js. The two runtimes agree on Windows. Neither of them can wait for a shutdown there, though, and that is the platform's doing rather than either runtime's: **a signal cannot be delivered to another process on Windows**, so `SIGTERM` terminates the program outright and no cleanup of any kind runs.",
         },
       },
       remedy:

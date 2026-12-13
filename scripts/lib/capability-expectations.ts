@@ -288,22 +288,28 @@ export const CAPABILITY_EXPECTATIONS: readonly CapabilityExpectation[] =
         // needs more than one turn is cut short.
         { name: "waitedForTheProgramToEnd", value: false },
       ],
-      // **On Windows the first answer is the same again.** Windows has
-      // no `execve`, so Bun cannot replace the running process: it
+      // **On Windows the two runtimes agree again.** Windows has no
+      // `execve`, so Bun cannot replace the running process: it
       // terminates it and the watcher's parent starts a **new** one. The
       // program therefore runs in a process of its own there, and ends it
       // when its work is done — exactly as it does under Node.js.
       //
-      // The last answer is the same difference on both platforms: Bun's
-      // watcher does not wait for the program to finish its shutdown.
+      // The last answer is the same on Windows, and it is the platform's
+      // doing rather than either runtime's: **a signal cannot be
+      // delivered to another process on Windows.** `SIGTERM` there
+      // terminates the process outright, so a watched program never gets
+      // to finish a shutdown — under either runtime, and for the same
+      // reason. The watcher therefore never waits for one.
       windows: {
         capability: "watch-exit",
-        sameAcrossRuntimes: false,
+        sameAcrossRuntimes: true,
         node: [
           { name: "ranTheProgram", value: true },
           { name: "endedOnItsOwn", value: true },
           { name: "reloadedAfterTheChange", value: true },
-          { name: "waitedForTheProgramToEnd", value: true },
+          // The program is terminated outright, so it never finishes a
+          // shutdown and the watcher never waits for one.
+          { name: "waitedForTheProgramToEnd", value: false },
         ],
         bun: [
           { name: "ranTheProgram", value: true },

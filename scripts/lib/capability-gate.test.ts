@@ -486,6 +486,93 @@ test("the gate compares against the expectation for the platform it ran on", () 
   assert.deepEqual(onWindows.differences, []);
 });
 
+test("the two runtimes agree on Windows about a watched program, and differ on POSIX", () => {
+  // The difference that made the notification worker outlive its own
+  // shutdown under Bun is a POSIX one: on Windows both runtimes run the
+  // watched program in a process of its own, so it ends when its work is
+  // done.
+  //
+  // The last value is the platform's answer rather than either
+  // runtime's: **a signal cannot be delivered to another process on
+  // Windows**, so a watched program never gets to finish a shutdown
+  // there and the watcher never waits for one.
+  const watchExit = CAPABILITY_EXPECTATIONS.find(
+    (entry) => entry.capability === "watch-exit",
+  );
+  assert.ok(watchExit, "the watch-exit expectation is missing");
+  const posix = expectationForPlatform(watchExit, "linux");
+  const windows = expectationForPlatform(watchExit, "win32");
+  assert.equal(
+    posix.bun.find((value) => value.name === "endedOnItsOwn")?.value,
+    false,
+    "on POSIX Bun keeps the program alive",
+  );
+  assert.equal(
+    posix.bun.find((value) => value.name === "waitedForTheProgramToEnd")?.value,
+    false,
+    "on POSIX Bun replaces the program instead of waiting for it",
+  );
+  assert.equal(
+    windows.bun.find((value) => value.name === "endedOnItsOwn")?.value,
+    true,
+    "on Windows the program runs in a process of its own",
+  );
+  assert.equal(
+    windows.node.find((value) => value.name === "waitedForTheProgramToEnd")
+      ?.value,
+    false,
+    "on Windows a signal cannot be delivered, so no shutdown completes",
+  );
+  assert.equal(
+    windows.bun.find((value) => value.name === "waitedForTheProgramToEnd")
+      ?.value,
+    false,
+    "on Windows a signal cannot be delivered, so no shutdown completes",
+  );
+  // The two runtimes differ on POSIX and agree on Windows.
+  assert.equal(posix.sameAcrossRuntimes, false);
+  assert.equal(windows.sameAcrossRuntimes, true);
+});
+
+test("the Windows measurement of a watched program holds on Windows", () => {
+  // The measurement Windows makes: the program ends when its work is
+  // done, the watcher runs it again when the source changes, and neither
+  // runtime waits for a shutdown that a signal cannot start.
+  const watchExit = CAPABILITY_EXPECTATIONS.find(
+    (entry) => entry.capability === "watch-exit",
+  );
+  assert.ok(watchExit);
+  const measurements = [
+    measurement("watch-exit", "node", {
+      ranTheProgram: true,
+      endedOnItsOwn: true,
+      reloadedAfterTheChange: true,
+      waitedForTheProgramToEnd: false,
+    }),
+    measurement("watch-exit", "bun", {
+      ranTheProgram: true,
+      endedOnItsOwn: true,
+      reloadedAfterTheChange: true,
+      waitedForTheProgramToEnd: false,
+    }),
+  ];
+  const onWindows = compareCapabilityMeasurements({
+    expectations: [watchExit],
+    measurements,
+    platform: "win32",
+  });
+  assert.equal(onWindows.satisfied, true);
+  assert.deepEqual(onWindows.differences, []);
+  // And the same measurement fails on POSIX, where Bun does keep the
+  // program alive.
+  const onPosix = compareCapabilityMeasurements({
+    expectations: [watchExit],
+    measurements,
+    platform: "linux",
+  });
+  assert.equal(onPosix.satisfied, false);
+});
+
 // ---------------------------------------------------------------------------
 // The table itself.
 // ---------------------------------------------------------------------------

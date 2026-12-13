@@ -22,6 +22,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  buildAnnotations,
   buildReportBody,
   clip,
   MAX_COMMENT_LENGTH,
@@ -86,4 +87,42 @@ test("a text that already fits is not touched", () => {
   assert.equal(clip("short", 60), "short");
   assert.equal(clip("", 60), "");
   assert.equal(clip("anything", 0), "");
+});
+
+test("a capability that did not hold is written as an annotation, with what was measured", () => {
+  // The log and the artifact storage answer with an EOF, and the
+  // pull-request comment needs a pull-request event. The annotations are
+  // the channel that answers through the ordinary API, so a failure has
+  // to carry its own evidence there.
+  const annotations = buildAnnotations(
+    JSON.stringify({
+      outcomes: [
+        {
+          capability: "watch-exit",
+          status: "fail",
+          reason: null,
+          node: { ranTheProgram: true, endedOnItsOwn: true },
+          bun: { ranTheProgram: true, endedOnItsOwn: false },
+        },
+        { capability: "watch", status: "pass", node: {}, bun: {} },
+      ],
+    }),
+  );
+  assert.equal(
+    annotations.length,
+    1,
+    "only the capability that failed is reported",
+  );
+  assert.match(annotations[0]!, /watch-exit/);
+  assert.match(annotations[0]!, /endedOnItsOwn=true/);
+  assert.match(annotations[0]!, /endedOnItsOwn=false/);
+});
+
+test("a report that cannot be read produces no annotation rather than a wrong one", () => {
+  assert.deepEqual(buildAnnotations("not json at all"), []);
+  assert.deepEqual(buildAnnotations(""), []);
+  assert.deepEqual(
+    buildAnnotations(JSON.stringify({ outcomes: "not a list" })),
+    [],
+  );
 });

@@ -230,6 +230,56 @@ export async function postReport(input: {
 }
 
 /**
+ * The capabilities that did not hold, as the platform's own annotations.
+ *
+ * A failure nobody can read is a failure nobody can act on, and the
+ * channels that carry a report are exactly the ones that have been
+ * failing: the log and the artifact storage both answer with an EOF,
+ * and the pull-request comment needs a pull-request event — the job also
+ * runs on a push, where there is no number to comment on.
+ *
+ * The **annotations** are the one channel that answers through the
+ * ordinary API, so the report is written there as well: one annotation
+ * per capability that did not hold, naming what was measured and what
+ * was expected.
+ */
+export function buildAnnotations(gateReport: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(gateReport);
+  } catch {
+    return [];
+  }
+  const outcomes = (parsed as { outcomes?: unknown }).outcomes;
+  if (!Array.isArray(outcomes)) return [];
+  const annotations: string[] = [];
+  for (const outcome of outcomes) {
+    const row = outcome as {
+      capability?: unknown;
+      status?: unknown;
+      reason?: unknown;
+      node?: unknown;
+      bun?: unknown;
+    };
+    if (row.status !== "fail") continue;
+    const measured = (value: unknown): string => {
+      if (!value || typeof value !== "object") return "(not measured)";
+      const entries = Object.entries(value as Record<string, unknown>);
+      if (!entries.length) return "(not measured)";
+      return entries
+        .map(([name, item]) => `${name}=${String(item)}`)
+        .join(", ");
+    };
+    annotations.push(
+      `the capability "${String(row.capability)}" did not hold on Windows` +
+        ` — node: ${measured(row.node)}; bun: ${measured(row.bun)}` +
+        (row.reason ? `; reason: ${String(row.reason)}` : ""),
+    );
+  }
+  return annotations;
+}
+
+/**
  * The report, as this program publishes it.
  *
  * The exit code is always zero: the program reports on the job, and
@@ -237,11 +287,12 @@ export async function postReport(input: {
  */
 async function main(): Promise<number> {
   const environment = process.env;
+  const gateReport = readIfPresent(
+    environment["CAPABILITY_REPORT_FILE"] ?? "capability-report.json",
+  );
   const body = buildReportBody({
     gateExitCode: environment["GATE_EXIT_CODE"] ?? null,
-    gateReport: readIfPresent(
-      environment["CAPABILITY_REPORT_FILE"] ?? "capability-report.json",
-    ),
+    gateReport,
     testExitCode: environment["TEST_EXIT_CODE"] ?? null,
     testOutput: readIfPresent(
       environment["CAPABILITY_TEST_OUTPUT_FILE"] ?? "windows-test-output.txt",
@@ -261,6 +312,11 @@ async function main(): Promise<number> {
   }
   // The log.
   process.stdout.write(`${body}\n`);
+  // The annotations: the one channel that answers through the ordinary
+  // API when the log and the artifact storage do not.
+  for (const annotation of buildAnnotations(gateReport)) {
+    process.stdout.write(`::error::${annotation}\n`);
+  }
   const repository = environment["GITHUB_REPOSITORY"] ?? "";
   const number =
     environment["PR_NUMBER"] ?? environment["GITHUB_PR_NUMBER"] ?? "";

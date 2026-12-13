@@ -429,6 +429,20 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
         "import { appendFileSync } from 'node:fs';",
         `const marker = ${JSON.stringify(stoppingMarker)};`,
         "appendFileSync(marker, 'run:' + process.pid + '\\n');",
+        // The program says when it **ended**. The marker is written from
+        // the `exit` handler, so it is the runtime's own word for "this
+        // process is over" — and the order of the markers is what
+        // answers the question: a watcher that waits for the program puts
+        // this marker **before** the next run, and a watcher that replaces
+        // the program never gets to write it.
+        //
+        // The order is the measurement, rather than the marker's
+        // presence, because a signal cannot be delivered to another
+        // process on Windows: there, `SIGTERM` terminates the process
+        // outright, so no cleanup of any kind runs there. A measurement
+        // that needed the signal handler would report "the program never
+        // finished" for a watcher that did everything it could.
+        "process.on('exit', () => { appendFileSync(marker, 'ended\\n'); });",
         // The program stays alive until it is asked to stop. A signal
         // handler on its own does **not** keep an event loop running —
         // measured on both runtimes — so the program needs a handle of
@@ -524,6 +538,15 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
         );
         const lines = runLines(stoppingMarker);
         const runs = lines.filter((line) => line.startsWith("run:"));
+        // The order of the markers is the answer. The first run's `ended`
+        // marker means the program finished; the second run's `run`
+        // marker means the watcher started it again. A watcher that waits
+        // for the program puts the first before the second, and a watcher
+        // that replaces the program never gets to write the first at all.
+        const firstEnd = lines.indexOf("ended");
+        const secondRun = lines.findIndex(
+          (line, index) => index > 0 && line.startsWith("run:"),
+        );
         return {
           values: {
             ranTheProgram: ranTheProgram && started,
@@ -533,7 +556,8 @@ export const CAPABILITY_PROBES: readonly CapabilityProbe[] = Object.freeze([
             // — or it did not, and the program's own end never happened.
             // A role's cleanup is asynchronous, so a watcher that does not
             // wait cuts it short.
-            waitedForTheProgramToEnd: lines.includes("closed"),
+            waitedForTheProgramToEnd:
+              firstEnd >= 0 && secondRun >= 0 && firstEnd < secondRun,
           },
           diagnostics: {
             // The process ids are per-runtime facts, so they are recorded

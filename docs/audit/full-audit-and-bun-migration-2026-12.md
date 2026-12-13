@@ -2172,6 +2172,16 @@ Bun 的 reload 在信号到达的瞬间就替换进程，旧 run 的异步清理
 | `reloadedAfterTheChange` | true | true | true |
 | `waitedForTheProgramToEnd` | true | **false** | false |
 
+Windows 上两个运行时**完全一致**，而且「watcher 不会等程序把关闭做完」是**平台**的
+结论，不是运行时的：Windows 上**信号无法投递给另一个进程**——`SIGTERM` 直接终止
+进程（`TerminateProcess`），被监视的程序根本来不及做清理。
+
+因此探针**不靠信号处理器**测量这一项，而是量**标记的顺序**：程序在 `exit` 处理器里
+写下「我结束了」，watcher 若等它，这个标记就在下一次运行**之前**；watcher 若替换
+进程，这个标记根本不会出现。这个测量在每个平台上都有定义。第一版靠信号处理器写下
+「我清理完了」，那个测量在 Windows 上**没有定义**——信号根本送不到，探针于是报出一个
+并不存在的差别。
+
 `waitedForTheProgramToEnd` 是这一轮**新增**的观察维度，问的是「watcher 是否等程序把
 异步清理做完」。探针必须用**两个**程序：一个自己结束（测 `endedOnItsOwn`），一个保持
 运行（测 reload 前是否等待异步 cleanup）。第一版把两件事合在一个程序里，于是 Node 侧

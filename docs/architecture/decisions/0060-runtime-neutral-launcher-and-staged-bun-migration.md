@@ -329,10 +329,17 @@ node --env-file-if-exists=../../.env --env-file-if-exists=../../.env.local src/s
    实测三个维度——程序是否跑起来、是否自己结束、reload 后是否又跑起来——再加一个
    「watcher 是否等程序把异步清理做完」的观察维度。Node 在 POSIX 上
    `ran=true, ended=true, reloaded=true, waited=true`；Bun 是
-   `ran=true, ended=false, reloaded=true, waited=false`；Windows 上两个运行时的
-   `ended` 都是 true。期望值、补救措施与证据都写在
-   `scripts/lib/capability-expectations.ts`，探针写在
+   `ran=true, ended=false, reloaded=true, waited=false`；Windows 上两个运行时**完全
+   一致**（`ran=true, ended=true, reloaded=true, waited=false`）。期望值、补救措施与
+   证据都写在 `scripts/lib/capability-expectations.ts`，探针写在
    `scripts/lib/capability-measurements.ts`。
+
+   Windows 上「watcher 不会等程序把关闭做完」是**平台**的结论，不是运行时的：Windows
+   上**信号无法投递给另一个进程**——`SIGTERM` 直接终止进程（`TerminateProcess`），
+   所以被监视的程序根本来不及做清理，两个运行时都一样。探针因此**不靠信号处理器**来
+   测量这一项，而是量**标记的顺序**：程序在 `exit` 处理器里写下「我结束了」，watcher
+   若等它，这个标记就在下一次运行**之前**；watcher 若替换进程，这个标记根本不会出现。
+   这个测量在每个平台上都有定义，也不依赖信号能不能送到。
 
    探针本身有两个教训，都是**实测**出来的，写在这里是因为它们会再次咬人：
 
