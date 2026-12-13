@@ -32,15 +32,33 @@ test("the surface probe measures the driver this process actually has", () => {
   }
 });
 
-test("the one measured difference is recorded rather than discovered later", () => {
+test("the measured difference is recorded rather than discovered later", () => {
   const checks = measureSqliteSurface();
   const close = checks.find(check => check.capability === "statement.close");
   assert.ok(close, "the statement.close capability is measured");
-  // Node.js has StatementSync.close(); Bun does not. The repository never
-  // calls it, and this assertion is what keeps that a decision instead of
-  // an accident: under Bun the method is absent, and the note says so.
   const runtime = describeRuntimeIdentity().runtime;
-  assert.equal(close.present, runtime === "node");
+  // Bun's `StatementSync` never had `close()`. Node.js had it until 24.19
+  // removed it, so the measured difference is now "absent on both" rather
+  // than "Node has it, Bun does not".
+  //
+  // The assertion stays a capability check rather than a tautology: it fails
+  // if *either* runtime reintroduces the method, which is the event that
+  // would make the repository's "never call statement.close()" rule worth
+  // revisiting. It deliberately does not consult a pinned version — that is
+  // what let the old form pass on a floating `node-version` and then fail
+  // once the runner moved past 24.18.
+  //
+  // On an older Node.js the failure is a version complaint, not a
+  // regression, and it says so: `.nvmrc` names the version the repository
+  // tests against.
+  assert.equal(
+    close.present,
+    false,
+    `${runtime} exposes statement.close(); the adapter finalizes statements ` +
+      `through the database and must never call it. On Node.js this method ` +
+      `was removed in 24.19 — if this process predates that, move to the ` +
+      `version in .nvmrc rather than working around the probe.`,
+  );
   assert.match(close.note, /never call statement\.close\(\)/);
 });
 
