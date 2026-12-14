@@ -832,6 +832,234 @@ const hour = new Date(Date.now() + 3_600_000).toISOString();
     }
   });
 
+  /**
+   * What a search term means (issue #438).
+   *
+   * The PostgreSQL provider matches a term with a `LIKE` pattern, so that the
+   * trigram index of migration 0042 can serve it. A pattern gives `%` and `_`
+   * a meaning they must not have here: a reader who types `100%` is looking for
+   * the name that contains `100%`, not for every name. The term is also
+   * matched against the profile's *preferred* name only — the one in the
+   * requested locale — so a profile is found by the name the directory shows.
+   *
+   * Both providers have to answer the same thing, which is why this is a
+   * contract and not a PostgreSQL test: the SQLite provider matches with
+   * `instr`, which has always been literal.
+   */
+  test(`${adapterName}: a directory term is a literal substring of the preferred name`, options, async () => {
+    const runtime = await fixture();
+    const suffix = randomUUID().slice(0, 8);
+    const preferredId = `dir-locale-${suffix}`;
+    const underscoreId = `dir-underscore-${suffix}`;
+    const percentId = `dir-percent-${suffix}`;
+    const plainId = `dir-plain-${suffix}`;
+    const blocks = [{ id: "p1", type: "paragraph", text: "A published body." }];
+    const publish = (authorId: string, slug: string) =>
+      runtime.store.createArticle({ authorId, slug, title: slug, summary: "", locale: "zh-CN", contentBlocks: blocks, publish: true });
+    try {
+      // One profile, two names. The directory shows the one in the requested
+      // locale, so the other one is not what a reader can find.
+      await runtime.store.upsertAuthorProfile({ userId: preferredId, displayName: `首选 ${suffix}`, bio: "", locale: "zh-CN" });
+      await runtime.store.upsertAuthorProfile({ userId: preferredId, displayName: `Alternative ${suffix}`, bio: "", locale: "en" });
+      await publish(preferredId, `dir-locale-${suffix}`);
+      // Names with the characters a SQL pattern would interpret.
+      await runtime.store.upsertAuthorProfile({ userId: underscoreId, displayName: `带_下划线 ${suffix}`, bio: "", locale: "zh-CN" });
+      await publish(underscoreId, `dir-underscore-${suffix}`);
+      await runtime.store.upsertAuthorProfile({ userId: percentId, displayName: `100% 折扣 ${suffix}`, bio: "", locale: "zh-CN" });
+      await publish(percentId, `dir-percent-${suffix}`);
+      await runtime.store.upsertAuthorProfile({ userId: plainId, displayName: `没有符号 ${suffix}`, bio: "", locale: "zh-CN" });
+      await publish(plainId, `dir-plain-${suffix}`);
+
+      const ids = async (query: string) =>
+        (await runtime.store.searchAuthors({ locale: "zh-CN", query, limit: 50 })).map((row) => row.userId);
+
+      assert.ok((await ids(`首选 ${suffix}`)).includes(preferredId), "the name in the requested locale is found");
+      assert.equal(
+        (await ids(`Alternative ${suffix}`)).includes(preferredId),
+        false,
+        "the name in another locale is not: the directory shows one name per profile",
+      );
+
+      // A wildcard character is a character.
+      assert.ok((await ids("_")).includes(underscoreId), "a name that contains an underscore is found by it");
+      assert.equal((await ids("_")).includes(plainId), false, "and it does not match every name");
+      assert.ok((await ids("100%")).includes(percentId), "a name that contains a percent sign is found by it");
+      assert.equal((await ids("100%")).includes(plainId), false, "and it does not match every name");
+      assert.equal((await ids("%")).includes(plainId), false, "a bare percent sign is a percent sign, not a wildcard");
+    } finally {
+      await runtime.cleanup(undefined, suffix);
+    }
+  });
+
+  /**
+   * The fold is the same on both providers (issue #438).
+   *
+   * A name is folded before it is compared, and the two providers used to
+   * fold differently: SQLite's `lower()` stops at ASCII, while PostgreSQL's
+   * folds whatever its database's collation folds — which on a `C` cluster is
+   * also just ASCII, and on a UTF-8 cluster the whole Unicode range. So the
+   * same reader, the same name and the same term gave different answers
+   * depending on the provider and on how the database was created.
+   *
+   * The fold is now Unicode's default case conversion on both sides —
+   * `nw_fold` on SQLite, the ICU root collation on PostgreSQL — and the
+   * contract is that a name with a case-marked letter above ASCII is found by
+   * a term that differs from it only in case. Accents stay significant: `Eclair`
+   * and `Éclair` are two names, because folding case is not folding accents.
+   */
+  test(`${adapterName}: a directory term folds case the same way on every provider`, options, async () => {
+    const runtime = await fixture();
+    const suffix = randomUUID().slice(0, 8);
+    const accentedId = `dir-accented-${suffix}`;
+    const plainId = `dir-unaccented-${suffix}`;
+    const blocks = [{ id: "p1", type: "paragraph", text: "A published body." }];
+    const publish = (authorId: string, slug: string) =>
+      runtime.store.createArticle({ authorId, slug, title: slug, summary: "", locale: "zh-CN", contentBlocks: blocks, publish: true });
+    try {
+      await runtime.store.upsertAuthorProfile({ userId: accentedId, displayName: `Éclair ${suffix}`, bio: "", locale: "zh-CN" });
+      await publish(accentedId, `dir-accented-${suffix}`);
+      await runtime.store.upsertAuthorProfile({ userId: plainId, displayName: `Eclair ${suffix}`, bio: "", locale: "zh-CN" });
+      await publish(plainId, `dir-unaccented-${suffix}`);
+
+      const ids = async (query: string) =>
+        (await runtime.store.searchAuthors({ locale: "zh-CN", query, limit: 50 })).map((row) => row.userId);
+
+      assert.ok((await ids(`éclair ${suffix}`)).includes(accentedId), "a lower-case term finds a name with an accented capital");
+      assert.ok((await ids(`ÉCLAIR ${suffix}`)).includes(accentedId), "and an upper-case term finds it too");
+      assert.ok((await ids(`Éclair ${suffix}`)).includes(accentedId), "and the name itself finds itself");
+      assert.equal(
+        (await ids(`éclair ${suffix}`)).includes(plainId),
+        false,
+        "folding case is not folding accents: Eclair is a different name",
+      );
+      assert.equal(
+        (await ids(`eclair ${suffix}`)).includes(accentedId),
+        false,
+        "the accented name is not found by the unaccented term",
+      );
+
+      // The member search folds the same way, and so does the taxonomy list.
+      const members = await runtime.store.searchUsers({ query: `éclair ${suffix}`, locale: "zh-CN", limit: 50 });
+      assert.ok(
+        members.some((row) => row.userId === accentedId),
+        "the member search folds case the same way the directory does",
+      );
+    } finally {
+      await runtime.cleanup(undefined, suffix);
+    }
+  });
+
+  /**
+   * A cancelled read does no work (issue #438).
+   *
+   * The directory reads run inside the collection read's budget, and the
+   * budget's signal is what the stores watch. A read that nobody is waiting
+   * for must not start a scan: the store refuses before it touches the
+   * database, which is the only thing a synchronous SQLite provider can do —
+   * its query cannot be interrupted once it has begun.
+   */
+  test(`${adapterName}: a cancelled directory read does not reach the database`, options, async () => {
+    const runtime = await fixture();
+    const controller = new AbortController();
+    controller.abort();
+    try {
+      await assert.rejects(
+        Promise.resolve().then(() => runtime.store.searchAuthors({ locale: "zh-CN", limit: 1, signal: controller.signal })),
+        (error: unknown) => error === controller.signal.reason,
+        "the store refuses a read that was already cancelled",
+      );
+      await assert.rejects(
+        Promise.resolve().then(() => runtime.store.searchUsers({ query: "someone", locale: "zh-CN", limit: 1, signal: controller.signal })),
+        (error: unknown) => error === controller.signal.reason,
+        "the member search refuses it too",
+      );
+      await assert.rejects(
+        Promise.resolve().then(() => runtime.store.listTaxonomies({ kind: "tag", locale: "zh-CN", limit: 1, signal: controller.signal })),
+        (error: unknown) => error === controller.signal.reason,
+        "and so does the taxonomy list",
+      );
+    } finally {
+      await runtime.cleanup();
+    }
+  });
+
+  /**
+   * The directory pages are stable, and the statistics on a page are that
+   * page's statistics (issue #438).
+   *
+   * The directory answers a bare array, so `limit` and `offset` are the only
+   * paging it has. Two properties make that paging usable:
+   *
+   * - **the order is total.** Reach comes first, but two authors with the
+   *   same reach must not be able to swap places between two requests, or a
+   *   reader who pages would meet one of them twice and never meet the
+   *   other. The order therefore ends in the account id, which is unique.
+   * - **the statistics are the page's.** The counts a page reports are the
+   *   counts of the rows on that page — and the page is ordered by the reach
+   *   it reports, so the order and the numbers cannot contradict each other.
+   */
+  test(`${adapterName}: the directory pages in a stable order and reports the page's own counts`, options, async () => {
+    const runtime = await fixture();
+    const suffix = randomUUID().slice(0, 8);
+    const blocks = [{ id: "p1", type: "paragraph", text: "A published body." }];
+    const publish = (authorId: string, slug: string) =>
+      runtime.store.createArticle({ authorId, slug, title: slug, summary: "", locale: "zh-CN", contentBlocks: blocks, publish: true });
+    // Five authors, deliberately with equal reach among some of them: the
+    // tie is what the account-id tiebreak has to settle.
+    const authorIds = [0, 1, 2, 3, 4].map((index) => `dir-stable-${index}-${suffix}`);
+    try {
+      for (const [index, authorId] of authorIds.entries()) {
+        await runtime.store.upsertAuthorProfile({ userId: authorId, displayName: `稳定作者 ${index} ${suffix}`, bio: "", locale: "zh-CN" });
+        await publish(authorId, `dir-stable-${index}-${suffix}`);
+      }
+      // Reach: author 4 has two followers, author 3 has one, the rest none.
+      await runtime.store.followUser({ actorId: authorIds[0], targetUserId: authorIds[4] });
+      await runtime.store.followUser({ actorId: authorIds[1], targetUserId: authorIds[4] });
+      await runtime.store.followUser({ actorId: authorIds[2], targetUserId: authorIds[3] });
+
+      const whole = await runtime.store.searchAuthors({ locale: "zh-CN", limit: 50 });
+      const mine = whole.filter((row) => authorIds.includes(row.userId));
+      assert.equal(mine.length, 5, "every seeded author is in the directory");
+      assert.equal(mine[0].userId, authorIds[4], "the most-followed author comes first");
+      assert.equal(mine[0].followerCount, 2);
+      assert.equal(mine[1].followerCount, 1);
+      assert.deepEqual(
+        mine.map((row) => row.followerCount),
+        [...mine.map((row) => row.followerCount)].sort((a, b) => b - a),
+        "the page is ordered by the reach it reports",
+      );
+
+      // The order is total: reading the same page twice gives the same rows,
+      // and so does reading a page inside a bigger page.
+      const again = await runtime.store.searchAuthors({ locale: "zh-CN", limit: 50 });
+      assert.deepEqual(again.map((row) => row.userId), whole.map((row) => row.userId), "the order does not move between two reads");
+      const firstPage = await runtime.store.searchAuthors({ locale: "zh-CN", limit: 2 });
+      const secondPage = await runtime.store.searchAuthors({ locale: "zh-CN", limit: 2, offset: 2 });
+      assert.deepEqual(
+        firstPage.map((row) => row.userId),
+        whole.slice(0, 2).map((row) => row.userId),
+        "the first page is the head of the whole directory",
+      );
+      const seen = new Set([...firstPage, ...secondPage].map((row) => row.userId));
+      assert.equal(seen.size, firstPage.length + secondPage.length, "two pages do not show the same author twice");
+      assert.deepEqual(
+        [...firstPage, ...secondPage].map((row) => row.userId),
+        whole.slice(0, 4).map((row) => row.userId),
+        "paging through the directory loses nobody and repeats nobody",
+      );
+
+      // The counts on a page are the counts of that page: they are the same
+      // numbers the whole directory reports for the same authors.
+      for (const row of firstPage) {
+        const inWhole = whole.find((other) => other.userId === row.userId);
+        assert.equal(row.followerCount, inWhole?.followerCount, "a page reports the same count as the whole directory");
+        assert.equal(row.workCount, inWhole?.workCount);
+      }
+    } finally {
+      await runtime.cleanup(undefined, suffix);
+    }
+  });
+
   test(`${adapterName}: the author directory refuses unbounded queries and pages`, options, async () => {
     const runtime = await fixture();
     const bad = [

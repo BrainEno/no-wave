@@ -1,4 +1,4 @@
-import { assertWriteRateLimitsCoverRoutes } from "../../application/rate-limit.ts";
+import { assertReadRateLimitsCoverRoutes, assertWriteRateLimitsCoverRoutes } from "../../application/rate-limit.ts";
 
 /**
  * Declarative REST route table.
@@ -30,6 +30,18 @@ export type RestRoute = {
   readonly methods: readonly HttpMethod[];
   /** Segments after `/api/v1`. */
   readonly segments: readonly RouteSegment[];
+  /**
+   * Whether this route is one of the public directory and search reads.
+   *
+   * The four of them (`/users`, `/authors`, `/tags`, `/categories`) are the
+   * only reads an unauthenticated caller can use to make the database read a
+   * whole directory, so they are charged to the directory read budget
+   * (issue #438). The marker lives in the route table rather than in a second
+   * hand-written list, and `assertReadRateLimitsCoverRoutes` checks the two
+   * against each other at boot: a route that is renamed, removed or turned
+   * into a write cannot leave a policy pointing at nothing.
+   */
+  readonly directoryRead?: boolean;
 };
 
 const literal = (value: string): RouteSegment => ({ kind: "literal", value });
@@ -102,7 +114,8 @@ export const REST_ROUTES: readonly RestRoute[] = Object.freeze([
   { id: "admin.moderation.cases.item.decisions", methods: ["POST"], segments: [literal("admin"), literal("moderation"), literal("cases"), param("caseId"), literal("decisions")] },
   { id: "admin.moderation.appeals.item.resolutions", methods: ["POST"], segments: [literal("admin"), literal("moderation"), literal("appeals"), param("appealId"), literal("resolutions")] },
 
-  { id: "users", methods: ["GET"], segments: [literal("users")] },
+  // A directory read: the whole account directory, no session needed (#438).
+  { id: "users", methods: ["GET"], segments: [literal("users")], directoryRead: true },
   { id: "users.follow", methods: ["POST", "DELETE"], segments: [literal("users"), param("userId"), literal("follow")] },
   { id: "users.role", methods: ["PUT"], segments: [literal("users"), param("userId"), literal("role")] },
   {
@@ -159,12 +172,13 @@ export const REST_ROUTES: readonly RestRoute[] = Object.freeze([
     segments: [literal("imports"), literal("notion"), literal("export")],
   },
 
-  { id: "tags", methods: ["GET", "POST"], segments: [literal("tags")] },
+  // The `GET` half is a directory read; the `POST` half is a write.
+  { id: "tags", methods: ["GET", "POST"], segments: [literal("tags")], directoryRead: true },
   { id: "tags.item", methods: ["GET"], segments: [literal("tags"), param("slug")] },
   { id: "tags.articles", methods: ["GET"], segments: [literal("tags"), param("slug"), literal("articles")] },
   { id: "taxonomies", methods: ["POST"], segments: [literal("taxonomies")] },
   { id: "taxonomies.item", methods: ["DELETE"], segments: [literal("taxonomies"), param("id")] },
-  { id: "categories", methods: ["GET"], segments: [literal("categories")] },
+  { id: "categories", methods: ["GET"], segments: [literal("categories")], directoryRead: true },
   { id: "categories.item", methods: ["GET"], segments: [literal("categories"), param("slug")] },
   {
     id: "categories.articles",
@@ -173,7 +187,7 @@ export const REST_ROUTES: readonly RestRoute[] = Object.freeze([
   },
   // The collection first: `/authors` is the public directory (ADR 0024), and it
   // must not be swallowed by the `/authors/:userId` pattern below it.
-  { id: "authors", methods: ["GET"], segments: [literal("authors")] },
+  { id: "authors", methods: ["GET"], segments: [literal("authors")], directoryRead: true },
   { id: "authors.item", methods: ["GET"], segments: [literal("authors"), param("userId")] },
   { id: "authors.articles", methods: ["GET"], segments: [literal("authors"), param("userId"), literal("articles")] },
   { id: "media.item", methods: ["GET"], segments: [literal("media"), param("id")] },
@@ -207,6 +221,16 @@ export const REST_ROUTES: readonly RestRoute[] = Object.freeze([
  * limiter kept its own hand-written list of paths.
  */
 assertWriteRateLimitsCoverRoutes(REST_ROUTES);
+
+/**
+ * The same check for the public directory reads (issue #438).
+ *
+ * A directory read is public, so nothing else stands between a caller and a
+ * full scan of the site's profiles, works or taxonomies. The route table marks
+ * the four of them; this refuses to start when a marked route has no budget or
+ * when a budget points at a route that is no longer a directory read.
+ */
+assertReadRateLimitsCoverRoutes(REST_ROUTES);
 
 export type RouteResolution =
   | { readonly kind: "matched"; readonly id: string; readonly params: Readonly<Record<string, string>> }

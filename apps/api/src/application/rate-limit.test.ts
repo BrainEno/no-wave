@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  DIRECTORY_READ_RATE_LIMIT,
   IDENTITY_THROTTLED_ROUTE_IDS,
+  assertReadRateLimitsCoverRoutes,
   assertWriteRateLimitsCoverRoutes,
   createRateLimitService,
+  resolveReadRateLimitPolicy,
   resolveWriteRateLimitPolicy,
+  type ReadRateLimitPolicy,
   type WriteRateLimitPolicy,
 } from "./rate-limit.ts";
 import { REST_ROUTES } from "../transport/rest/routes.ts";
@@ -256,4 +260,157 @@ test("a failed expired-state prune is reported, and the user's write still goes 
   assert.deepEqual(failures, [{ task: "identity-prune", errorName: "TypeError" }]);
   assert.equal(JSON.stringify(failures).includes("hunter2"), false);
   assert.equal(JSON.stringify(failures).includes("db.internal"), false);
+});
+
+/**
+ * The four public directory reads used to have no budget at all (issue #438).
+ *
+ * `GET /users`, `GET /authors`, `GET /tags` and `GET /categories` are the only
+ * reads an unauthenticated caller can use to make the database read a whole
+ * directory: every profile, every author, every taxonomy the site has. The
+ * admission pool bounds how many of them run at once; this table bounds how
+ * many one address may *start*, which is the half an attacker with many
+ * connections would otherwise get for free.
+ *
+ * The table is keyed by the route table's own ids, exactly like the write
+ * table, and the assertion below is what keeps the two honest: a directory
+ * read that nobody gave a budget, and a budget that points at a route that is
+ * no longer a directory read, are both a boot failure.
+ */
+test("the read policy table and the route table are the same table", () => {
+  assert.doesNotThrow(() => assertReadRateLimitsCoverRoutes(REST_ROUTES));
+
+  const marked = REST_ROUTES.filter((route) => route.directoryRead === true);
+  assert.deepEqual(
+    marked.map((route) => route.id).sort(),
+    ["authors", "categories", "tags", "users"],
+    "exactly the four public directory reads are marked",
+  );
+  for (const route of marked) {
+    assert.ok(route.methods.includes("GET"), `${route.id} must answer GET`);
+    const policy = resolveReadRateLimitPolicy("GET", route.id);
+    assert.ok(policy, `${route.id} is a directory read and must have a read budget`);
+  }
+});
+
+test("the boot-time read validator refuses a table that has drifted", () => {
+  // A new search endpoint that nobody gave a budget: the same silence the
+  // write side had before a test noticed it.
+  assert.throws(
+    () => assertReadRateLimitsCoverRoutes([
+      { id: "authors", methods: ["GET"], directoryRead: true },
+      { id: "users", methods: ["GET"], directoryRead: true },
+      { id: "tags", methods: ["GET", "POST"], directoryRead: true },
+      { id: "categories", methods: ["GET"], directoryRead: true },
+      { id: "search.everything", methods: ["GET"], directoryRead: true },
+    ]),
+    /search\.everything/,
+    "a directory read with no budget must fail at boot, not go unthrottled",
+  );
+
+  // A budget for a route that is no longer a directory read — a rename, or a
+  // route deleted without its entry.
+  assert.throws(
+    () => assertReadRateLimitsCoverRoutes([
+      { id: "authors", methods: ["GET"], directoryRead: true },
+      { id: "tags", methods: ["GET", "POST"], directoryRead: true },
+      { id: "categories", methods: ["GET"], directoryRead: true },
+    ]),
+    /users/,
+    "a budget for a route that is no longer a directory read is stale and must fail",
+  );
+
+  // A directory read that stopped answering GET cannot be charged a GET budget.
+  assert.throws(
+    () => assertReadRateLimitsCoverRoutes([{ id: "authors", methods: ["POST"], directoryRead: true }]),
+    /authors/,
+    "a directory read that does not answer GET must fail",
+  );
+});
+
+test("an unknown route is never silently throttled by a generic read policy", () => {
+  assert.equal(resolveReadRateLimitPolicy("GET", "no.such.route"), null);
+  assert.equal(resolveReadRateLimitPolicy("GET", ""), null);
+  assert.equal(resolveReadRateLimitPolicy("GET", null), null);
+  assert.equal(resolveReadRateLimitPolicy("GET", "articles"), null, "article pages are not directory reads");
+  assert.equal(resolveReadRateLimitPolicy("POST", "tags"), null, "the write half of tags is a write");
+});
+
+test("the four directory reads share one budget", () => {
+  // One budget on purpose: they cost the same order of magnitude and answer the
+  // same product question, so a caller throttled on one of them has no business
+  // hammering the other three either.
+  for (const routeId of ["users", "authors", "tags", "categories"]) {
+    assert.deepEqual(resolveReadRateLimitPolicy("GET", routeId), DIRECTORY_READ_RATE_LIMIT);
+  }
+  assert.deepEqual(DIRECTORY_READ_RATE_LIMIT, { endpoint: "directory.read", windowSeconds: 60, limit: 120 });
+});
+
+test("the read limiter charges one address bucket and refuses with a retry-after", async () => {
+  const calls = [];
+  const service = createRateLimitService({
+    env,
+    store: {
+      async consumeRateLimit(input) {
+        calls.push(input);
+        return { allowed: true, resetAt: new Date(Date.now() + 60000).toISOString() };
+      },
+    },
+  });
+  await service.checkRead({ policy: DIRECTORY_READ_RATE_LIMIT, ip: "192.0.2.10" });
+  assert.equal(calls.length, 1, "a read has no account bucket: the reads are public");
+  assert.equal(calls[0].limit, 120);
+  assert.equal(calls[0].windowSeconds, 60);
+  assert.ok(/^[a-f0-9]{64}$/.test(calls[0].key), "the bucket key is an opaque digest");
+  assert.ok(!calls[0].key.includes("192.0.2.10"), "the address never appears in the key");
+
+  const resetAt = new Date(Date.now() + 3200).toISOString();
+  const refusing = createRateLimitService({
+    env,
+    store: { async consumeRateLimit() { return { allowed: false, resetAt }; } },
+  });
+  await assert.rejects(
+    refusing.checkRead({ policy: DIRECTORY_READ_RATE_LIMIT, ip: "192.0.2.10" }),
+    (error) => error.code === "RATE_LIMITED" && error.retryAfterSeconds >= 1 && error.retryAfterSeconds <= 4,
+  );
+});
+
+test("a read budget and a write budget never share a bucket", async () => {
+  // The same endpoint name on both sides is the only way to see the namespace
+  // doing its job: without it the two derivations would produce the same key
+  // and a reader could spend the write budget, or the other way round.
+  const calls = [];
+  const service = createRateLimitService({
+    env,
+    store: {
+      async consumeRateLimit(input) {
+        calls.push(input);
+        return { allowed: true, resetAt: new Date(Date.now() + 60000).toISOString() };
+      },
+    },
+  });
+  const shared: ReadRateLimitPolicy = { endpoint: "shared.endpoint", windowSeconds: 60, limit: 5 };
+  const write: WriteRateLimitPolicy = { endpoint: "shared.endpoint", windowSeconds: 60, ipLimit: 5, userLimit: 5 };
+  await service.checkRead({ policy: shared, ip: "192.0.2.10" });
+  await service.checkWrite({ policy: write, ip: "192.0.2.10", actorId: null });
+  assert.equal(calls.length, 2);
+  assert.notEqual(calls[0].key, calls[1].key, "the read and write namespaces must not collide");
+});
+
+test("the read budget works on an instance that has no JWT secret", async () => {
+  // The four reads are public: "no identity configured" must not mean "no
+  // limit". The buckets are then derived from a secret this process made up,
+  // which caps one process — a fleet shares them once a JWT secret is set.
+  const calls = [];
+  const service = createRateLimitService({
+    env: { AUTH_JWT_SECRET: "short" },
+    store: {
+      async consumeRateLimit(input) {
+        calls.push(input);
+        return { allowed: true, resetAt: new Date(Date.now() + 60000).toISOString() };
+      },
+    },
+  });
+  await service.checkRead({ policy: DIRECTORY_READ_RATE_LIMIT, ip: "192.0.2.10" });
+  assert.equal(calls.length, 1, "a public read is still charged without a JWT secret");
 });

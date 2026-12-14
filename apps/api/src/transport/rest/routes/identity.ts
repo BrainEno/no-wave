@@ -2,6 +2,7 @@ import type { RestRouteContext, RestRouteHandler } from "./context.ts";
 import { MAX_QUERY_LENGTH, authenticatedActorId, authenticatedUser, authenticatedWriteActor, authenticatedWriteUser, decodeUserId, optionalViewerId, parseInteger, parseLocale, readJsonObject, requestHasBody, sendBadInput, sendBodyNotAllowed, sendJson, sendJsonBodyError, sendServiceError, sendUnauthenticated, sendUnavailable } from "../http.ts";
 import { normalizeProfileWriteBody, normalizeRoleWriteBody } from "../bodies.ts";
 import { heldTargetIds, maskHeldProfile } from "../moderation-holds.ts";
+import { directoryReadOptions } from "../directory-read.ts";
 
 /** Current-user, profile, session and follow-graph endpoints
  * (`me`, `me.profile`, `me.session`, `users*`). */
@@ -347,7 +348,9 @@ const IDENTITY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
     }
     try {
       const viewerId = await optionalViewerId(request, services, env);
-      const users = await services.searchUsers({ query, locale, limit, viewerId });
+      const read = directoryReadOptions(response);
+      const users = await services.searchUsers({ query, locale, limit, viewerId, signal: read.signal });
+      read.checkpoint();
       // The identity search is a profile projection: a held profile is masked
       // here as well (ADR 0026 §4, Profile row).
       const held = await heldTargetIds(services, "profile");
@@ -372,9 +375,11 @@ const IDENTITY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
     }
     try {
       const viewerId = await optionalViewerId(request, services, env);
+      const read = directoryReadOptions(response);
       const users = relation === "followers"
-        ? await services.listFollowers({ userId, locale, limit, viewerId })
-        : await services.listFollowing({ userId, locale, limit, viewerId });
+        ? await services.listFollowers({ userId, locale, limit, viewerId, signal: read.signal })
+        : await services.listFollowing({ userId, locale, limit, viewerId, signal: read.signal });
+      read.checkpoint();
       // A follow list is a profile projection too.
       const held = await heldTargetIds(services, "profile");
       sendJson(response, 200, { data: users.map((entry) => maskHeldProfile(entry, held)) });

@@ -132,11 +132,14 @@ pnpm perf:baseline --json   # also prints machine-readable results
 ```
 
 It starts the portable stack (the same launcher `pnpm stack:check` uses), seeds 200
-published works, and measures three paths:
+published works plus a directory of 200 authors with a follow graph, and measures
+five paths:
 
 | Path | How it is driven | Why |
 | --- | --- | --- |
 | Public page read | `GET /api/v1/articles?locale=zh-CN&limit=20` over real HTTP | The dominant traffic shape: full HTTP stack, serializer, SQLite reads |
+| Author directory | `GET /api/v1/authors?locale=zh-CN&limit=20` over real HTTP | The whole directory of the site, ordered by reach; its cost grows with the directory |
+| Member search | `GET /api/v1/users?query=…&locale=zh-CN&limit=20` over real HTTP | The public name search; the path a stranger uses to find a person |
 | Authenticated write | Adapter `createArticle` in-process | One SQLite writer; every write blocks the event loop |
 | Message send | Adapter `persistMessage` with an outbox worker draining in parallel | Heaviest single write: message, conversation and outbox in one transaction |
 
@@ -145,6 +148,14 @@ rate limited by product policy (`article.create` is 10/hour/user; registration i
 20/hour/IP). Driving those over HTTP measures how fast the limiter refuses, not how
 fast the database writes. The read path goes over real HTTP because that is where
 HTTP-level costs live.
+
+**The directory reads are measured from several addresses.** The public directory
+budget is per address (120 reads a minute, issue #438), and one baseline run sends
+several hundred requests; from a single address the limiter would answer `429` half
+way through and the run would measure the refusal instead of the read. The harness
+therefore rotates sixteen signed bridge addresses — signed with the same
+implementation the API uses, not a second copy of the rule — so that no address
+reaches its budget while the counter rows stay bounded.
 
 Three properties of the harness matter, and each exists because its absence would
 produce a flattering but wrong number:

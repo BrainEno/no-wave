@@ -43,7 +43,7 @@ for (const provider of integrityProviders) {
     // Later migrations run in the same pass; they do not touch work types.
     const pending = provider === "sqlite"
       ? [version, "0027_edition_language", "0028_moderation"]
-      : [version, "0040_edition_language", "0041_moderation"];
+      : [version, "0040_edition_language", "0041_moderation", "0042_profile_display_name_trigram_index"];
     if (f.db) assert.deepEqual(await runSqliteMigrations(f.db), pending);
     else assert.deepEqual((await runMigrations(f.sql!)).applied, pending);
 

@@ -11,7 +11,7 @@ export function collectionReadBudgetFor(response: ServerResponse): CollectionRea
   return reading.get(response);
 }
 export class CollectionReadEndedError extends Error {
-  constructor() { super("The article collection read has ended."); this.name = "CollectionReadEndedError"; }
+  constructor() { super("The collection read has ended."); this.name = "CollectionReadEndedError"; }
 }
 
 /**
@@ -68,7 +68,7 @@ export class CollectionReadBudget {
     if (this.response.headersSent) this.response.destroy();
     else {
       this.response.writeHead(504, JSON_HEADERS);
-      this.response.end(JSON.stringify({ error: { code: "COLLECTION_READ_TIMEOUT", message: "The article collection could not be read in time." } }));
+      this.response.end(JSON.stringify({ error: { code: "COLLECTION_READ_TIMEOUT", message: "The collection could not be read in time." } }));
     }
   }
 

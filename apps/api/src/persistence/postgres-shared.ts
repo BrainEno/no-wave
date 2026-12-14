@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { validateArticleLocale, validateArticleSlug } from "../domain/article.ts";
 import { ArticleInputError, IdempotencyConflictError, ProfileInputError } from "../domain/errors.ts";
 import { normalizeStoredRole } from "../domain/profile.ts";
+import { foldSearchTerm, postgresFolded, postgresFoldedSortKey, searchContainsPattern } from "../domain/search-term.ts";
 import { validateTaxonomyKind } from "../domain/taxonomy.ts";
 import { MEDIA_SRC_PATTERN } from "../application/media-assets.ts";
 import { requiredText } from "../domain/validation.ts";
@@ -197,21 +198,23 @@ export function mapArticle(row: PgRow) {
 }
 export async function listTaxonomiesFrom(
   executor: PgExecutor,
-  { kind, locale = "zh-CN", query = "", limit = 100, offset = 0 }: {
+  { kind, locale = "zh-CN", query = "", limit = 100, offset = 0, signal }: {
     kind: string;
     locale?: string;
     query?: string;
     limit?: number;
     offset?: number;
+    signal?: AbortSignal;
   },
 ) {
+  signal?.throwIfAborted();
   validateTaxonomyKind(kind);
   validateArticleLocale(locale);
   if (typeof query !== "string" || query.length > 200) throw new ArticleInputError("query must be a string no longer than 200 characters.");
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new ArticleInputError("limit must be an integer between 1 and 100.");
   if (!Number.isInteger(offset) || offset < 0 || offset > 1000000) throw new ArticleInputError("offset must be an integer between 0 and 1000000.");
-  const normalizedQuery = query.trim() ? query.trim().toLocaleLowerCase(locale) : null;
-  const rows = await executor.unsafe(
+  const normalizedQuery = query.trim() ? searchContainsPattern(foldSearchTerm(query.trim())) : null;
+  const taxonomyQuery = executor.unsafe(
     `SELECT tax.id, tax.kind, tax.slug, tax.created_by,
             COALESCE(requested.name, fallback.name) AS name,
             COALESCE(requested.description, fallback.description, '') AS description,
@@ -225,11 +228,17 @@ export async function listTaxonomiesFrom(
      LEFT JOIN taxonomy_translations AS requested ON requested.taxonomy_id = tax.id AND requested.locale = $2
      LEFT JOIN taxonomy_translations AS fallback ON fallback.taxonomy_id = tax.id AND fallback.locale = 'zh-TW'
      WHERE tax.kind = $1 AND COALESCE(requested.name, fallback.name) IS NOT NULL
-       AND ($3::text IS NULL OR position($3 in lower(COALESCE(requested.name, fallback.name))) > 0)
-     ORDER BY lower(COALESCE(requested.name, fallback.name)), tax.id
+       AND ($3::text IS NULL OR ${postgresFolded("COALESCE(requested.name, fallback.name)")} LIKE $3 ESCAPE E'\\\\')
+     ORDER BY ${postgresFoldedSortKey("COALESCE(requested.name, fallback.name)")}, tax.id
      LIMIT $4 OFFSET $5`,
     [kind, locale, normalizedQuery, limit, offset],
   );
+  if (signal) {
+    if (!taxonomyQuery.signal) throw new Error("The PostgreSQL adapter cannot cancel directory reads safely.");
+    void taxonomyQuery.signal(signal);
+  }
+  const rows = await taxonomyQuery;
+  signal?.throwIfAborted();
   return rows.map(mapTaxonomy);
 }
 /**
@@ -399,14 +408,16 @@ export async function findAuthorProfilesByIds(
 }
 export async function listRelatedProfiles(
   executor: PgExecutor,
-  { relationship, userId, locale = "zh-CN", viewerId = null, limit = 50 }: {
+  { relationship, userId, locale = "zh-CN", viewerId = null, limit = 50, signal }: {
     relationship: "following" | "followers";
     userId: string;
     locale?: string;
     viewerId?: string | null;
     limit?: number;
+    signal?: AbortSignal;
   },
 ) {
+  signal?.throwIfAborted();
   requiredText("userId", userId, 300);
   validateArticleLocale(locale);
   if (viewerId !== null) requiredText("viewerId", viewerId, 300);
@@ -414,7 +425,7 @@ export async function listRelatedProfiles(
   const join = relationship === "following"
     ? "relation.follower_id = $1 AND relation.followed_id = p.user_id"
     : "relation.followed_id = $1 AND relation.follower_id = p.user_id";
-  const rows = await executor.unsafe(
+  const relatedQuery = executor.unsafe(
     `SELECT p.user_id, p.role, p.avatar_url, p.website_url, p.created_at,
             GREATEST(p.updated_at, translated.updated_at) AS updated_at,
             translated.display_name, translated.bio, translated.locale,
@@ -436,6 +447,12 @@ export async function listRelatedProfiles(
      LIMIT $4`,
     [userId, locale, viewerId, limit],
   );
+  if (signal) {
+    if (!relatedQuery.signal) throw new Error("The PostgreSQL adapter cannot cancel directory reads safely.");
+    void relatedQuery.signal(signal);
+  }
+  const rows = await relatedQuery;
+  signal?.throwIfAborted();
   return rows.map(mapAuthorProfile);
 }
 export async function findMessage(tx: PgExecutor, senderId: string, idempotencyKey: string) {

@@ -37,7 +37,7 @@ for (const provider of integrityProviders) {
     const before = await f.query(`SELECT ${oldColumns} FROM outbox_events ORDER BY id`);
     const later = provider === "sqlite"
       ? ["0025_notion_import_jobs", "0026_three_work_types", "0027_edition_language", "0028_moderation"]
-      : ["0038_notion_import_jobs", "0039_three_work_types", "0040_edition_language", "0041_moderation"];
+      : ["0038_notion_import_jobs", "0039_three_work_types", "0040_edition_language", "0041_moderation", "0042_profile_display_name_trigram_index"];
     if (f.db) assert.deepEqual(await runSqliteMigrations(f.db), [version, ...later]);
     else assert.deepEqual((await runMigrations(f.sql!)).applied, [version, ...later]);
     assert.deepEqual(await f.query(`SELECT ${oldColumns} FROM outbox_events ORDER BY id`), before);

@@ -48,3 +48,25 @@ export function createBffClientAddressResolver(env: NodeJS.ProcessEnv, now: () =
     return supplied.length === expected.length && timingSafeEqual(supplied, expected) ? address : fallback;
   };
 }
+
+/**
+ * The proof a bridge sends for one request.
+ *
+ * It is the other half of the resolver above, and it is exported because a
+ * caller that is not the browser still has to be able to *be* the bridge: the
+ * capacity baseline measures the directory reads from many addresses, because
+ * the directory budget is per address, and it must not be answered with a
+ * `429` halfway through the measurement.
+ *
+ * The proof binds the address, the method and the exact target, so a proof
+ * cannot be moved to another request — that is what makes the header
+ * trustworthy enough to choose a rate-limit bucket with.
+ */
+export function signBffClientAddressProof(
+  secret: string,
+  { address, method, target, seconds }: { address: string; method: string; target: string; seconds: number },
+): string {
+  const digest = createHmac("sha256", secret)
+    .update(JSON.stringify(["no-wave:bff-client-address:v1", seconds, method, target, address])).digest("hex");
+  return `v1.${seconds}.${digest}`;
+}

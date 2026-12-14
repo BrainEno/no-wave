@@ -112,6 +112,12 @@ API 原生服务另有文章 GET 集合容量池：默认 4 active / 16 queued /
 `API_COLLECTION_CONCURRENCY` 1–32、`API_COLLECTION_QUEUE` 0–128、
 `API_COLLECTION_QUEUE_TIMEOUT_MS` 1–5000。满载/排队到期返回私有 `503 COLLECTION_BUSY`、
 Retry-After 1；身份、health、detail 和所有 mutation 不经过该池。
+
+四个公共目录读（`users`、`authors`、`tags`、`categories`）与 `users.relationships`
+**共用这一个池**（issue #438）：目录读要读全站目录，一个池才能保住「数据库同时做
+多少事」的上限，另开一个池等于抬高它。目录读另有一份**按地址**的持久预算（每个
+地址每 60 秒 120 次，四个接口共用），超预算回答 `429 RATE_LIMITED` + Retry-After。
+预算是按地址而不是按账号：这些读不需要会话，没有会话的调用方正是它要管的人。
 槽须等 handler 与 native response **都**结束：客户端先断开、持久层未确认结束时，
 `api_http_collection_detached` 保持非零，不能靠超时创建无限替代查询。关闭服务拒绝队列，
 不伪称未知数据库工作已结束。该池不是跨实例全局限流或全页内存预留。

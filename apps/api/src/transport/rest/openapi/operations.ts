@@ -306,9 +306,12 @@ export const OPERATIONS: Readonly<Record<string, OperationMetadata>> = Object.fr
 
   "GET users": {
     summary: "Search members",
+    description:
+      "One address may read the member directory 120 times a minute; the budget is shared by the four public directory reads (`users`, `authors`, `tags`, `categories`). Over the budget the answer is `429 RATE_LIMITED` with `Retry-After`, and a full read pool is `503 COLLECTION_BUSY` with `Retry-After`.",
     security: "optional-session",
     tags: ["identity"],
     query: [queryParameter(), localeParameter(), limitParameter(20)],
+    errors: [429, 503, 504],
     response: { description: "Matching profiles, with follow state when a token was presented.", data: "AuthorProfile", array: true },
   },
 
@@ -717,9 +720,12 @@ export const OPERATIONS: Readonly<Record<string, OperationMetadata>> = Object.fr
 
   "GET tags": {
     summary: "Discover hashtags",
+    description:
+      "One address may read the tag directory 120 times a minute; the budget is shared by the four public directory reads (`users`, `authors`, `tags`, `categories`). Over the budget the answer is `429 RATE_LIMITED` with `Retry-After`, and a full read pool is `503 COLLECTION_BUSY` with `Retry-After`.",
     security: "none",
     tags: ["taxonomy"],
     query: TAXONOMY_PAGE,
+    errors: [429, 503, 504],
     response: { description: "Tags matching the query.", data: "Taxonomy", array: true },
   },
 
@@ -755,9 +761,12 @@ export const OPERATIONS: Readonly<Record<string, OperationMetadata>> = Object.fr
 
   "GET categories": {
     summary: "Discover categories",
+    description:
+      "One address may read the category directory 120 times a minute; the budget is shared by the four public directory reads (`users`, `authors`, `tags`, `categories`). Over the budget the answer is `429 RATE_LIMITED` with `Retry-After`, and a full read pool is `503 COLLECTION_BUSY` with `Retry-After`.",
     security: "none",
     tags: ["taxonomy"],
     query: TAXONOMY_PAGE,
+    errors: [429, 503, 504],
     response: { description: "Categories matching the query.", data: "Taxonomy", array: true },
   },
 
@@ -805,10 +814,12 @@ export const OPERATIONS: Readonly<Record<string, OperationMetadata>> = Object.fr
 
   "GET authors": {
     summary: "The public author directory",
-    description: "A reader-facing list of people with published work, not a member list.",
+    description:
+      "A reader-facing list of people with published work, not a member list. One address may read the directory 120 times a minute; the budget is shared by the four public directory reads (`users`, `authors`, `tags`, `categories`). Over the budget the answer is `429 RATE_LIMITED` with `Retry-After`, and a full read pool is `503 COLLECTION_BUSY` with `Retry-After`.",
     security: "none",
     tags: ["authors"],
     query: [localeParameter(), queryParameter(), limitParameter(20), offsetParameter(AUTHOR_OFFSET_MAX)],
+    errors: [429, 503, 504],
     response: { description: "Authors with reach and published-work counts.", data: "AuthorDirectoryEntry", array: true },
   },
 
@@ -1097,7 +1108,8 @@ export const ERROR_DESCRIPTIONS: Readonly<Record<number, string>> = Object.freez
   422: "A third party refused the request on the caller's behalf (`NOTION_TOKEN_INVALID`, `NOTION_NOT_SHARED`).",
   429: "Rate or import queue capacity limit reached (`RATE_LIMITED`, `IMPORT_QUEUE_FULL`); observe Retry-After.",
   502: "A third-party API this route reads could not be read (`NOTION_UNAVAILABLE`).",
-  503: "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`).",
+  503: "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
+  504: "The collection read did not finish in time (`COLLECTION_READ_TIMEOUT`).",
 });
 
 /** The key used by `OPERATIONS` and by the generator's coverage check. */

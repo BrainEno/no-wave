@@ -21,7 +21,11 @@ import { randomUUID } from "node:crypto";
  */
 
 export type ScenarioName =
-  "public-page-read" | "authenticated-write" | "message-send";
+  | "public-page-read"
+  | "authenticated-write"
+  | "message-send"
+  | "directory-read"
+  | "directory-search";
 
 export type ScenarioPlan = {
   name: ScenarioName;
@@ -50,6 +54,20 @@ export const DEFAULT_PLAN: readonly ScenarioPlan[] = Object.freeze([
     concurrency: 8,
     operations: 40,
     warmup: 8,
+  },
+  {
+    name: "directory-read",
+    title: "作者目录读（GET /api/v1/authors，无关键词）",
+    concurrency: 4,
+    operations: 25,
+    warmup: 6,
+  },
+  {
+    name: "directory-search",
+    title: "成员搜索（GET /api/v1/users?query=…）",
+    concurrency: 4,
+    operations: 25,
+    warmup: 6,
   },
   {
     name: "authenticated-write",
@@ -97,6 +115,50 @@ export const DEFAULT_SEED: SeedShape = Object.freeze({
   authors: 5,
   works: 200,
 });
+
+/**
+ * 目录基线的种子规模（issue #438）。
+ *
+ * 目录读的成本**随目录规模增长**，所以用五个作者测它等于没测：全表扫描、
+ * 每人一次相关子查询、每人一次关注数聚合，在这种规模下都在噪声里。这里的
+ * 规模是「够让一次扫描明显慢于一次索引查找」：两百位作者、每人两篇已发布
+ * 作品（作者目录只列有作品的人）、以及一层关注关系（目录按关注数排序，
+ * 没有关注数时排序键全相等，测不到排序本身）。
+ *
+ * 规模也决定基线的运行时间：每位作者两次作品写入、两次关注写入，都是
+ * 事务，所以两百位作者大约是八百次事务。CI 上可接受，本机也跑得完。
+ */
+export type DirectorySeedShape = {
+  authors: number;
+  worksPerAuthor: number;
+  /** 每位作者被多少人关注；关注数是目录的排序键。 */
+  followersPerAuthor: number;
+};
+
+export const DEFAULT_DIRECTORY_SEED: DirectorySeedShape = Object.freeze({
+  authors: 200,
+  worksPerAuthor: 2,
+  followersPerAuthor: 2,
+});
+
+/**
+ * 目录基线里作者的名字。
+ *
+ * 名字带一个固定前缀，是为了让成员搜索有确定的关键词：`search` 场景搜的
+ * 就是这个前缀，它会命中目录里的每一位作者——搜索路径要付的代价是
+ * 「在一堆匹配里取前 20 条」，而不是「一条匹配也没有」。
+ */
+export function seedDirectoryAuthor(index: number, locale = "zh-CN") {
+  return {
+    userId: `perf-directory-author-${index}`,
+    displayName: `基線目錄作者 ${index}`,
+    bio: "用于目录容量基线的账号。",
+    locale,
+  };
+}
+
+/** 成员搜索场景使用的关键词：命中目录里的每一位作者。 */
+export const DIRECTORY_SEARCH_TERM = "基線目錄";
 
 /**
  * 作品数据。
@@ -185,6 +247,38 @@ export const BASELINE_THRESHOLDS = Object.freeze({
       limit: 150,
       rationale:
         "本机约 600 req/s、c=1 约 500。#162 之前即使 c=8 也只有约 170，所以 150 是「序列化放大回来了」的警戒线；runner 更慢也不该低于一页 20 篇 150 req/s。",
+    },
+  ],
+  "directory-read": [
+    {
+      metric: "p95" as const,
+      direction: "atMost" as const,
+      limit: 120,
+      rationale:
+        "两百位作者的目录读在本机 p95 约 11ms。120ms 允许共享 runner 慢十倍，同时仍能拦住「每人一次相关子查询」：那种形态会把 200 次同步语句摊进一次请求，p95 进入数百毫秒；也拦得住上限被去掉之后的一次十万行目录。",
+    },
+    {
+      metric: "throughput" as const,
+      direction: "atLeast" as const,
+      limit: 80,
+      rationale:
+        "目录读每读一次就要写一次持久限流计数，本机约 425 req/s。低于 80 req/s 说明每次读多做了不止一次全表量级的工作；这条线比文章列表低，因为目录本来就比一页作品贵。",
+    },
+  ],
+  "directory-search": [
+    {
+      metric: "p95" as const,
+      direction: "atMost" as const,
+      limit: 120,
+      rationale:
+        "成员搜索在本机 p95 约 19ms。120ms 给共享 runner 六倍余量，同时仍能拦住「退回全表扫描」：那种形态把整个目录的每一行都对一遍，而带索引的形态是个位数毫秒。",
+    },
+    {
+      metric: "throughput" as const,
+      direction: "atLeast" as const,
+      limit: 100,
+      rationale:
+        "搜索与目录读同一条路径（同一份预算、同一套准入），只是过滤条件更窄，所以下限与目录读相当。本机约 505 req/s，低于 100 req/s 说明过滤条件没有把工作量摊薄。",
     },
   ],
   "authenticated-write": [

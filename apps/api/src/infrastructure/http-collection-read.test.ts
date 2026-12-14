@@ -57,7 +57,7 @@ test("a native collection read deadline answers a blocked database caller withou
   const response = await pending;
   assert.equal(response.status, 504);
   assert.equal(response.headers.get("cache-control"), "no-store");
-  assert.deepEqual(await response.json(), { error: { code: "COLLECTION_READ_TIMEOUT", message: "The article collection could not be read in time." } });
+  assert.deepEqual(await response.json(), { error: { code: "COLLECTION_READ_TIMEOUT", message: "The collection could not be read in time." } });
   await active(fixture.origin, /api_http_collection_detached 1/);
   assert.equal((await fetch(fixture.origin + "/api/v1/articles")).status, 503);
   assert.equal((await fetch(fixture.origin + "/health")).status, 200);

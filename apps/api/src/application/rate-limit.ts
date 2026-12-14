@@ -1,5 +1,5 @@
-import { createHmac } from "node:crypto";
-import { WriteRateLimitError } from "../domain/errors.ts";
+import { createHmac, randomBytes } from "node:crypto";
+import { ReadRateLimitError, WriteRateLimitError } from "../domain/errors.ts";
 import { runReportedTask, type BackgroundFailureReporter } from "./background-tasks.ts";
 
 export type RateLimitBucket = {
@@ -123,6 +123,80 @@ function writeRateLimitPolicyKey(method: string, routeId: string): string {
   return `${method.toUpperCase()} ${routeId}`;
 }
 
+/** The read table uses the same key shape as the write table. */
+function readRateLimitPolicyKey(method: string, routeId: string): string {
+  return `${method.toUpperCase()} ${routeId}`;
+}
+
+/**
+ * The read budget for the public directory and search endpoints (issue #438).
+ *
+ * These four reads are the only ones an unauthenticated caller can use to make
+ * the database do a full scan: `GET /users`, `GET /authors`, `GET /tags` and
+ * `GET /categories` each read a directory of every profile, work or taxonomy
+ * the site has, and none of them needs a session. The admission pool bounds how
+ * many of them run at once; this policy bounds how many a single address may
+ * *start*, which is the half an attacker with many connections would otherwise
+ * get for free.
+ *
+ * One budget for all four, on purpose: they cost the same order of magnitude,
+ * they answer the same product question ("what does this site contain?"), and a
+ * caller that is throttled on one of them has no business hammering the other
+ * three either. The limit is per address, never per account: the whole point is
+ * that the caller does not need an account.
+ */
+export type ReadRateLimitPolicy = {
+  /** The canonical operation name the HMAC bucket keys are derived from. */
+  endpoint: string;
+  windowSeconds: number;
+  /** How many reads one address may start inside one window. */
+  limit: number;
+};
+
+/**
+ * The single read policy the four directory endpoints share.
+ *
+ * The numbers are a budget for a reader, not a wall: the author directory, the
+ * tag list and the category index are pages somebody browses and a search box
+ * somebody types into, so a few dozen reads a minute per address is ordinary
+ * use. It is also two orders of magnitude below what an unthrottled loop can
+ * reach, which is the difference between "a page" and "a full table scan per
+ * request".
+ */
+export const DIRECTORY_READ_RATE_LIMIT: ReadRateLimitPolicy = Object.freeze({
+  endpoint: "directory.read",
+  windowSeconds: 60,
+  limit: 120,
+});
+
+/**
+ * The route ids that are charged to the directory read budget.
+ *
+ * Keyed by `<METHOD> <route id>`, like the write table: `tags` answers `GET`
+ * and `POST`, and only the read is a directory read. The route id is the route
+ * table's own identity, so a resource id or a slug can never become part of a
+ * bucket key.
+ */
+const READ_POLICIES: Readonly<Record<string, ReadRateLimitPolicy>> = Object.freeze({
+  "GET users": DIRECTORY_READ_RATE_LIMIT,
+  "GET authors": DIRECTORY_READ_RATE_LIMIT,
+  "GET tags": DIRECTORY_READ_RATE_LIMIT,
+  "GET categories": DIRECTORY_READ_RATE_LIMIT,
+});
+
+/**
+ * The read policy for a request the transport already matched.
+ *
+ * `null` means "not a directory read": unthrottled by *this* limiter, never
+ * silently throttled by some default. Every route the route table marks as a
+ * directory read has to be listed here — the boot check below is what makes
+ * that a requirement rather than a hope.
+ */
+export function resolveReadRateLimitPolicy(method: string, routeId: string | null): ReadRateLimitPolicy | null {
+  if (typeof routeId !== "string" || routeId.length === 0) return null;
+  return READ_POLICIES[readRateLimitPolicyKey(method, routeId)] ?? null;
+}
+
 /**
  * The policy for a request the transport already matched.
  *
@@ -183,9 +257,61 @@ export function assertWriteRateLimitsCoverRoutes(routes: readonly RateLimitedRou
   }
 }
 
-function bucketKey(secret: string, endpoint: string, scope: "user" | "ip", subject: string): string {
-  const namespace = createHmac("sha256", secret).update("bot-thk:write-rate-limit:v1").digest();
-  return createHmac("sha256", namespace).update(JSON.stringify([endpoint, scope, subject])).digest("hex");
+/**
+ * Refuse to start when the directory read policy and the route table disagree.
+ *
+ * The write side has the same shape for the same reason: a limiter that is
+ * pointed at a route that no longer exists is a limiter that no longer runs.
+ * Here the two tables are checked against each other in both directions:
+ *
+ * - a route the table marks as a directory read that has no policy (a new
+ *   search endpoint that nobody gave a budget), and
+ * - a policy that no marked route points at (a renamed or removed route).
+ *
+ * The route table is the only thing that knows a route exists, so this runs at
+ * module load there, and the unit test calls it too.
+ */
+export function assertReadRateLimitsCoverRoutes(routes: readonly (RateLimitedRoute & { directoryRead?: boolean })[]): void {
+  const problems: string[] = [];
+  const marked = new Set<string>();
+
+  for (const route of routes) {
+    if (route.directoryRead !== true) continue;
+    marked.add(route.id);
+    if (!route.methods.includes("GET")) {
+      problems.push(`${route.id} is marked as a directory read but does not answer GET`);
+      continue;
+    }
+    if (!(readRateLimitPolicyKey("GET", route.id) in READ_POLICIES)) {
+      problems.push(`${route.id} is marked as a directory read but has no read rate-limit policy`);
+    }
+  }
+  for (const key of Object.keys(READ_POLICIES)) {
+    const routeId = key.slice(key.indexOf(" ") + 1);
+    if (!marked.has(routeId)) problems.push(`${key} has a read policy but is not a directory read`);
+  }
+
+  if (problems.length > 0) {
+    throw new Error(`The read rate-limit table does not match the route table: ${problems.join("; ")}.`);
+  }
+}
+
+/**
+ * The HMAC namespace a bucket key is derived in.
+ *
+ * Two namespaces, never one: a read bucket and a write bucket that share a key
+ * would let a caller spend the write budget by reading, or the read budget by
+ * writing. The version suffix is what makes a change to the derivation a new
+ * namespace instead of a silent reinterpretation of the rows already stored.
+ */
+const BUCKET_NAMESPACES = Object.freeze({
+  write: "bot-thk:write-rate-limit:v1",
+  read: "bot-thk:read-rate-limit:v1",
+});
+
+function bucketKey(secret: string, namespace: string, endpoint: string, scope: "user" | "ip", subject: string): string {
+  const namespaced = createHmac("sha256", secret).update(namespace).digest();
+  return createHmac("sha256", namespaced).update(JSON.stringify([endpoint, scope, subject])).digest("hex");
 }
 
 function retryAfterSeconds(resetAt: string, windowSeconds: number): number {
@@ -201,6 +327,19 @@ export function createRateLimitService({ store, env, onBackgroundFailure = null 
   onBackgroundFailure?: BackgroundFailureReporter;
 }) {
   let rateOperations = 0;
+  // The read budget must work on an instance that has no identity configured:
+  // these four reads are public, so "no JWT secret" must not mean "no limit".
+  // The JWT secret is still the first choice — it is already a secret the
+  // instance has, and it keeps the buckets shared between the instances of one
+  // deployment. Without it the buckets are derived from a secret this process
+  // made up, which still caps one process but not a fleet: an operator who
+  // wants a fleet-wide budget configures a JWT secret, exactly as the write
+  // limiter already requires for the same reason.
+  const readSecret = (() => {
+    const configured = env.AUTH_JWT_SECRET;
+    if (typeof configured === "string" && Buffer.byteLength(configured, "utf8") >= 32) return configured;
+    return randomBytes(32).toString("hex");
+  })();
 
   return Object.freeze({
     /**
@@ -246,13 +385,13 @@ export function createRateLimitService({ store, env, onBackgroundFailure = null 
       const buckets: RateLimitBucket[] = [];
       if (input.actorId) {
         buckets.push({
-          key: bucketKey(secret, policy.endpoint, "user", input.actorId),
+          key: bucketKey(secret, BUCKET_NAMESPACES.write, policy.endpoint, "user", input.actorId),
           limit: policy.userLimit,
           windowSeconds: policy.windowSeconds,
         });
       }
       buckets.push({
-        key: bucketKey(secret, policy.endpoint, "ip", input.ip || "unknown"),
+        key: bucketKey(secret, BUCKET_NAMESPACES.write, policy.endpoint, "ip", input.ip || "unknown"),
         limit: policy.ipLimit,
         windowSeconds: policy.windowSeconds,
       });
@@ -265,6 +404,34 @@ export function createRateLimitService({ store, env, onBackgroundFailure = null 
         if (!result.allowed) {
           throw new WriteRateLimitError(retryAfterSeconds(result.resetAt, policy.windowSeconds));
         }
+      }
+    },
+
+    /**
+     * Charge the budget for one already-matched public directory read.
+     *
+     * One bucket, keyed by the address the transport already resolved (the
+     * signed BFF address when the bridge is configured, otherwise the socket
+     * peer or the configured trusted-proxy hop — never a bare
+     * `X-Forwarded-For`). No account is involved: the reads are public, so a
+     * caller without a session is exactly the caller this budget is for.
+     */
+    async checkRead(input: {
+      policy: ReadRateLimitPolicy;
+      ip: string;
+    }): Promise<void> {
+      const policy = input.policy;
+      const bucket: RateLimitBucket = {
+        key: bucketKey(readSecret, BUCKET_NAMESPACES.read, policy.endpoint, "ip", input.ip || "unknown"),
+        limit: policy.limit,
+        windowSeconds: policy.windowSeconds,
+      };
+      const result = await store.consumeRateLimit(bucket);
+      if (!result || typeof result.allowed !== "boolean" || typeof result.resetAt !== "string") {
+        throw new Error("Rate limiter returned an invalid response.");
+      }
+      if (!result.allowed) {
+        throw new ReadRateLimitError(retryAfterSeconds(result.resetAt, policy.windowSeconds));
       }
     },
   });

@@ -84,6 +84,76 @@ test("the body search is backed by a generated column and a trigram index", inte
   assert.match(plan.join("\n"), /article_translations_content_search_trgm_idx/);
 });
 
+/**
+ * The profile directory search and its trigram index (migration 0042, #438).
+ *
+ * `GET /users` and `GET /authors` are public reads, and the name was matched
+ * with `position(needle in lower(name))` — a function call over a column, which
+ * no index can serve. Every search was therefore a full scan of the profile
+ * table, and the search was the cheapest way for an unauthenticated caller to
+ * make the database do a whole table's worth of work.
+ *
+ * What is asserted here is the same shape the body-search test asserts: the
+ * index exists, it is over the *expression* the query compares (an index on
+ * the bare column would not serve `lower(display_name) LIKE ...`), and the
+ * planner can answer the store's predicate from it — with sequential scans
+ * disabled, because a plan that still scans proves nothing about the index.
+ */
+test("the profile directory search is backed by a trigram index over the folded name", integrationOptions, async () => {
+  const [index] = await sql.unsafe(
+    `SELECT indexdef FROM pg_indexes
+      WHERE schemaname = current_schema() AND tablename = 'user_profile_translations'
+        AND indexname = 'user_profile_translations_display_name_trgm_idx'`,
+  );
+  assert.ok(index, "the trigram index exists");
+  assert.match(index.indexdef, /USING gin/);
+  assert.match(index.indexdef, /gin_trgm_ops/);
+  assert.match(index.indexdef, /lower\(\(display_name COLLATE nw_unicode\)\)/, "it indexes the folded name, which is what the query compares");
+  assert.match(index.indexdef, /nw_unicode/, "and it folds with the collation both providers share, not with the database's own");
+
+  const [userIndex] = await sql.unsafe(
+    `SELECT indexdef FROM pg_indexes
+      WHERE schemaname = current_schema() AND tablename = 'user_profiles'
+        AND indexname = 'user_profiles_user_id_trgm_idx'`,
+  );
+  assert.ok(userIndex, "the account id is searchable too: it is the other half of the same scan");
+  assert.match(userIndex.indexdef, /lower\(\(user_id COLLATE nw_unicode\)\)/);
+
+  // The predicate the store sends, with sequential scans disabled: a plan
+  // without the index means the index cannot serve the query.
+  let plan: string[] = [];
+  await sql.begin(async (tx) => {
+    await tx.unsafe("SET LOCAL enable_seqscan = off");
+    const rows = await tx.unsafe(
+      "EXPLAIN SELECT t.user_id FROM user_profile_translations t WHERE lower(t.display_name COLLATE nw_unicode) LIKE $1 ESCAPE E'\\\\'",
+      ["%a-directory-term%"],
+    );
+    plan = rows.map((row: Record<string, string>) => row["QUERY PLAN"]);
+  });
+  assert.match(plan.join("\n"), /user_profile_translations_display_name_trgm_idx/);
+});
+
+/**
+ * The fold is Unicode's default case conversion, on every cluster.
+ *
+ * `lower()` follows the *database's* collation, so on a `C` cluster it folds
+ * exactly `A`–`Z` and on a UTF-8 one it folds the whole Unicode range — the
+ * same search therefore gave different answers on different deployments, and
+ * different answers than the SQLite provider. The ICU root collation of
+ * migration 0042 folds the same characters in the same way everywhere, which
+ * is what the SQLite provider's `nw_fold` does.
+ */
+test("the profile directory folds case the way the SQLite provider does", integrationOptions, async () => {
+  const rows = await sql.unsafe(
+    `SELECT lower('Éclair' COLLATE nw_unicode) AS lowered,
+            lower('ÉCLAIR' COLLATE nw_unicode) AS uppered,
+            lower('İ' COLLATE nw_unicode) AS dotted`,
+  );
+  assert.equal(rows[0].lowered, "éclair", "an accented capital folds like JavaScript's toLowerCase does");
+  assert.equal(rows[0].uppered, "éclair");
+  assert.equal(rows[0].dotted, "İ".toLowerCase(), "even the characters whose fold is not one character to one");
+});
+
 test("PostgreSQL comment idempotency migration preserves existing comments", integrationOptions, async () => {
   const migration = await readFile(new URL("./migrations/0016_article_comment_idempotency.sql", import.meta.url), "utf8");
   const commentId = randomUUID();
