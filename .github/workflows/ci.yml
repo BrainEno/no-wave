@@ -597,7 +597,7 @@ jobs:
       # The same report as an artifact, for the record.
       - name: Upload the capability report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: capability-report-windows
           path: capability-report.json
