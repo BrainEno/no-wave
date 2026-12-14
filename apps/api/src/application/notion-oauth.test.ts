@@ -56,7 +56,16 @@ test("start builds Notion's authorize URL with a state that only this author can
   refused(() => consumeNotionOAuthState(config, "author-2", started.state, used, NOW));
   refused(() => consumeNotionOAuthState(config, "author-1", started.state, used, NOW + 601_000));
   refused(() => consumeNotionOAuthState(readNotionOAuthConfig({ ...ENV, NOTION_OAUTH_CLIENT_SECRET: "rotated-secret" })!, "author-1", started.state, used, NOW));
-  refused(() => consumeNotionOAuthState(config, "author-1", started.state.slice(0, -2) + "AA", used, NOW));
+  // A state whose MAC does not verify is refused. The last two characters
+  // are replaced, and the replacement has to actually **change** them:
+  // the state is random, so roughly one in a thousand of them already
+  // ends in "AA" — and then the mutation is a no-op, the state verifies,
+  // and the refusal this line asserts simply does not happen. The test
+  // then fails with "Missing expected exception", which says nothing
+  // about the code it meant to exercise.
+  const tampered = started.state.slice(0, -2) + (started.state.endsWith("AA") ? "AB" : "AA");
+  assert.notEqual(tampered, started.state, "the tampered state has to differ from the real one");
+  refused(() => consumeNotionOAuthState(config, "author-1", tampered, used, NOW));
   refused(() => consumeNotionOAuthState(config, "author-1", "v1.9999999999.x.y", used, NOW));
   consumeNotionOAuthState(config, "author-1", started.state, used, NOW + 30_000);
   refused(() => consumeNotionOAuthState(config, "author-1", started.state, used, NOW + 31_000));
