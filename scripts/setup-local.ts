@@ -8,6 +8,13 @@
  * is indistinguishable from a real outage. Generating a valid secret removes
  * that failure mode from the first-run path.
  *
+ * It also generates the client-address bridge key (ADR 0027). Without it the
+ * API cannot tell one local visitor from another — every request carries the
+ * Web's own socket address — so the local stack shares one identity/quota
+ * bucket and one anonymous-view count across the whole machine. The key is
+ * separate from the JWT secret and is shared by both processes through this
+ * one file.
+ *
  * Options:
  *   --postgres   Configure for local PostgreSQL (docker compose) instead of SQLite.
  *   --force, -f  Overwrite .env.local if it already exists.
@@ -68,6 +75,24 @@ export function parseSetupArguments(argv: readonly string[]): {
 
 /** 48 random bytes render as 64 URL-safe characters: well above the 32-byte floor. */
 export function generateAuthSecret(): string {
+  return randomBytes(48).toString("base64url");
+}
+
+/**
+ * The key for the signed client-address bridge (ADR 0027), generated for the
+ * same reason as the JWT secret and with the same specification: the local
+ * stack is the documented first-run path, and without a bridge key the API
+ * falls back to the Web's socket address — every local visitor then shares one
+ * identity/quota bucket and one anonymous-view count, which is the local
+ * reproduction of the merged-visitor bug the bridge exists to prevent.
+ *
+ * It is a *separate* key from `AUTH_JWT_SECRET`: it is shared with the Web
+ * process to sign visitor addresses, so reusing the session secret would
+ * widen what a leak of either one exposes. 48 random bytes render as 64
+ * base64url characters, inside the 32-512 non-whitespace ASCII window the
+ * runtime accepts.
+ */
+export function generateClientAddressSecret(): string {
   return randomBytes(48).toString("base64url");
 }
 
@@ -133,6 +158,7 @@ async function main(): Promise<void> {
 
   const content = buildLocalEnvFile({
     jwtSecret: generateAuthSecret(),
+    clientAddressSecret: generateClientAddressSecret(),
     provider: postgres ? "postgres" : "sqlite",
     databaseUrl,
     testDatabaseUrl: process.env.TEST_DATABASE_URL,
@@ -163,7 +189,8 @@ async function main(): Promise<void> {
     process.stdout.write(
       [
         `Wrote ${relative(repositoryRoot, localEnvFile)} (provider: ${postgres ? "postgres" : "sqlite"}, mode 0600).`,
-        "It is git-ignored and contains a randomly generated development JWT secret.",
+        "It is git-ignored and contains two randomly generated development secrets:",
+        "the JWT session secret and the client-address bridge key shared by Web and API.",
         ...(postgres && ignoredExternalDatabaseUrl
           ? [
               "note   Ignored an external DATABASE_URL from the shell; local PostgreSQL uses compose.yaml, not Neon.",

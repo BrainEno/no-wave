@@ -39,6 +39,20 @@ export const MAX_SUPPORTED_NODE_MAJOR = 24;
  */
 export const MIN_AUTH_SECRET_BYTES = 32;
 
+/**
+ * The signed client-address bridge accepts a key of 32 to 512 non-whitespace
+ * ASCII characters. Both runtime validators enforce exactly this window
+ * (`packages/web-http/src/client-address.node.ts` and
+ * `apps/api/src/transport/rest/bff-client-address.ts`); the tooling repeats
+ * the rule so an unusable key is a sentence at generation time instead of a
+ * startup crash in one of the two processes.
+ */
+export const MIN_CLIENT_ADDRESS_SECRET_LENGTH = 32;
+export const MAX_CLIENT_ADDRESS_SECRET_LENGTH = 512;
+export const BFF_CLIENT_ADDRESS_SECRET_PATTERN = new RegExp(
+  `^[\\x21-\\x7e]{${MIN_CLIENT_ADDRESS_SECRET_LENGTH},${MAX_CLIENT_ADDRESS_SECRET_LENGTH}}$`,
+);
+
 export const DEFAULT_API_PORT = 4000;
 export const DEFAULT_WEB_PORT = 3000;
 export const DEFAULT_WORKER_HEALTH_PORT = 4001;
@@ -170,6 +184,43 @@ export function evaluateAuthSecret(secret: string | undefined): {
     };
   }
   return { ok: true, bytes };
+}
+
+/**
+ * The bridge key is a separate secret from the JWT one, and it is shared with
+ * the Web server, so it is checked before it is written anywhere: a key the
+ * runtime would reject is a broken local stack, not a warning.
+ */
+export function evaluateClientAddressSecret(secret: string | undefined): {
+  ok: boolean;
+  length: number;
+  issue?: LocalDevIssue;
+} {
+  if (typeof secret !== "string" || secret.length === 0) {
+    return {
+      ok: false,
+      length: 0,
+      issue: {
+        code: "BFF_CLIENT_ADDRESS_SECRET_MISSING",
+        message: "BFF_CLIENT_ADDRESS_SECRET is not set.",
+        remedy:
+          "Run `pnpm setup:local` to generate .env.local, or set a separate key of at least 32 non-whitespace ASCII characters.",
+      },
+    };
+  }
+  if (!BFF_CLIENT_ADDRESS_SECRET_PATTERN.test(secret)) {
+    return {
+      ok: false,
+      length: secret.length,
+      issue: {
+        code: "BFF_CLIENT_ADDRESS_SECRET_INVALID",
+        message: `BFF_CLIENT_ADDRESS_SECRET is ${secret.length} characters; the bridge requires ${MIN_CLIENT_ADDRESS_SECRET_LENGTH} to ${MAX_CLIENT_ADDRESS_SECRET_LENGTH} non-whitespace ASCII characters.`,
+        remedy:
+          "Use >=32 random bytes encoded as base64url or hex; never reuse AUTH_JWT_SECRET.",
+      },
+    };
+  }
+  return { ok: true, length: secret.length };
 }
 
 export function parsePort(
@@ -376,6 +427,14 @@ export function resolveLocalDevConfig(
 
 export type LocalEnvFileOptions = {
   jwtSecret: string;
+  /**
+   * The signed client-address bridge key. It is required, not optional: the
+   * local file feeds the API and the Web at the same time, and a file without
+   * a bridge key silently merges every visitor into the Web's own socket
+   * address — one shared identity bucket and one shared anonymous view count
+   * for the whole machine.
+   */
+  clientAddressSecret: string;
   provider: "sqlite" | "postgres";
   databaseUrl?: string;
   testDatabaseUrl?: string;
@@ -390,6 +449,15 @@ export type LocalEnvFileOptions = {
 export function buildLocalEnvFile(options: LocalEnvFileOptions): string {
   const apiPort = options.apiPort ?? DEFAULT_API_PORT;
   const webPort = options.webPort ?? DEFAULT_WEB_PORT;
+  const bridgeSecret = evaluateClientAddressSecret(options.clientAddressSecret);
+  if (!bridgeSecret.ok) {
+    // A key the runtime would reject is written nowhere: the file is the
+    // contract for both processes, so a broken key has to stop the generation
+    // instead of producing a local stack that fails in a stranger way later.
+    throw new Error(
+      `${bridgeSecret.issue?.message} ${bridgeSecret.issue?.remedy}`,
+    );
+  }
   // Never persist a remote/Neon URL inherited from the shell into a local file.
   const databaseUrl =
     options.databaseUrl && isLocalDatabaseUrl(options.databaseUrl)
@@ -429,11 +497,24 @@ export function buildLocalEnvFile(options: LocalEnvFileOptions): string {
     "AUTH_JWT_ISSUER=http://localhost:4000",
     "AUTH_JWT_AUDIENCE=no-wave",
     "AUTH_JWT_MAX_TTL_SECONDS=900",
+    "# Bridge mode: the signed client-address key replaces the legacy positional",
+    "# hop policy, and the API refuses to start with a non-zero hop count.",
+    "TRUSTED_PROXY_HOPS=0",
+    "",
+    "# --- Visitor address provenance (Web + API, ADR 0027) -------------------------",
+    "# The signed client-address bridge. The Web signs each upstream request with",
+    "# the visitor's address and the API verifies it, so every visitor keeps its",
+    "# own identity, quota and anonymous-view bucket instead of sharing the Web's",
+    "# socket address. Generated here because this file feeds both processes;",
+    "# it is a separate key from AUTH_JWT_SECRET and must never be reused as one.",
+    `BFF_CLIENT_ADDRESS_SECRET=${options.clientAddressSecret}`,
     "",
     "# --- Web dev server --------------------------------------------------------",
     "# Read by apps/web-rr/vite.config.ts, so one root file configures both processes.",
     `API_BASE_URL=${loopbackBaseUrl(apiPort)}`,
     `WEB_PORT=${webPort}`,
+    "# The browser is observed directly in local development: no proxy in front.",
+    "WEB_TRUSTED_PROXY_HOPS=0",
     "",
   ].join("\n");
 }

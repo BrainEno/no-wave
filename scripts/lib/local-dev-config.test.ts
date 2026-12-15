@@ -184,6 +184,7 @@ test("generated .env.local documents every key it needs in .env.example", async 
   for (const provider of ["sqlite", "postgres"] as const) {
     const generated = buildLocalEnvFile({
       jwtSecret: "s".repeat(32),
+      clientAddressSecret: "c".repeat(48),
       provider,
     });
     for (const key of extractEnvFileKeys(generated)) {
@@ -198,9 +199,61 @@ test("generated .env.local documents every key it needs in .env.example", async 
   }
 });
 
+test("generated .env.local carries a separate client-address bridge key", () => {
+  const jwtSecret = "s".repeat(32);
+  const clientAddressSecret = "c".repeat(48);
+  const generated = buildLocalEnvFile({
+    jwtSecret,
+    clientAddressSecret,
+    provider: "sqlite",
+  });
+
+  // The bridge key reaches both processes through this one file, so it has to
+  // be in it — and it has to be a different value from the session secret.
+  assert.match(
+    generated,
+    new RegExp(`^BFF_CLIENT_ADDRESS_SECRET=${clientAddressSecret}$`, "m"),
+  );
+  assert.equal(
+    generated.includes(`AUTH_JWT_SECRET=${clientAddressSecret}`),
+    false,
+    "the bridge key must not double as the JWT secret",
+  );
+  // Bridge mode replaces the legacy positional hop policy on both sides.
+  assert.match(generated, /^TRUSTED_PROXY_HOPS=0$/m);
+  assert.match(generated, /^WEB_TRUSTED_PROXY_HOPS=0$/m);
+});
+
+test("buildLocalEnvFile refuses a bridge key the runtime would reject", () => {
+  for (const invalid of ["", "short", "c".repeat(31), "c".repeat(513)]) {
+    assert.throws(
+      () =>
+        buildLocalEnvFile({
+          jwtSecret: "s".repeat(32),
+          clientAddressSecret: invalid,
+          provider: "sqlite",
+        }),
+      /BFF_CLIENT_ADDRESS_SECRET/,
+      `"${invalid}" must not reach the generated file`,
+    );
+  }
+  // A key with whitespace is refused too: the runtime's window is printable
+  // ASCII without spaces, because the value travels in an env file.
+  assert.throws(
+    () =>
+      buildLocalEnvFile({
+        jwtSecret: "s".repeat(32),
+        clientAddressSecret: `${"c".repeat(31)} `,
+        provider: "sqlite",
+      }),
+    /BFF_CLIENT_ADDRESS_SECRET/,
+  );
+});
+
 test("generated .env.local never persists a remote database URL", () => {
   const remote = buildLocalEnvFile({
     jwtSecret: "s".repeat(32),
+    clientAddressSecret: "c".repeat(48),
     provider: "postgres",
     databaseUrl:
       "postgres://app:hunter2@ep-example.neon.tech/no_wave?sslmode=require",
@@ -214,6 +267,7 @@ test("generated .env.local never persists a remote database URL", () => {
 
   const local = buildLocalEnvFile({
     jwtSecret: "s".repeat(32),
+    clientAddressSecret: "c".repeat(48),
     provider: "postgres",
     databaseUrl: "postgres://dev:dev@127.0.0.1:5433/custom",
   });
@@ -226,6 +280,7 @@ test("generated .env.local never persists a remote database URL", () => {
 test("generated .env.local selects exactly one persistence provider", () => {
   const sqlite = buildLocalEnvFile({
     jwtSecret: "s".repeat(32),
+    clientAddressSecret: "c".repeat(48),
     provider: "sqlite",
   });
   assert.match(sqlite, /^DATABASE_PROVIDER=sqlite$/m);
@@ -233,6 +288,7 @@ test("generated .env.local selects exactly one persistence provider", () => {
 
   const postgres = buildLocalEnvFile({
     jwtSecret: "s".repeat(32),
+    clientAddressSecret: "c".repeat(48),
     provider: "postgres",
   });
   assert.match(postgres, /^DATABASE_PROVIDER=postgres$/m);

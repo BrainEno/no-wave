@@ -24,6 +24,7 @@ for that.
 ```sh
 # once, after `pnpm install`
 pnpm setup:local          # writes .env.local with a generated 48-byte JWT secret
+                          # and a generated client-address bridge key
                           # and the local SQLite provider (no Neon)
 
 # SQLite (default)
@@ -169,11 +170,38 @@ or deleting `apps/api/data/` (SQLite) is the documented reset.
 - **Seeded demo content.** The probe's own write path covers the read-back
   assertion, and a fixture set would need its own maintenance contract.
 
+### 2.7 The local stack knows one visitor from another
+
+The Web server is the only thing that talks to the API in the local chain, so
+without help the API cannot tell one visitor from another: every request
+arrives from the Web's own socket address, and the whole machine shares one
+login bucket, one write quota and one anonymous-view count.
+
+`pnpm setup:local` therefore writes a second generated secret into
+`.env.local`, `BFF_CLIENT_ADDRESS_SECRET`, next to the JWT secret. The Web
+signs the visitor address it observed with that key, and the API verifies the
+signature before it uses the address for anything. The two processes read the
+same key from the same file, and the key is never the JWT secret.
+
+Two consequences are worth knowing:
+
+- The API refuses to start with a non-zero `TRUSTED_PROXY_HOPS` while the
+  bridge is on, so the generated file also pins `TRUSTED_PROXY_HOPS=0` and
+  `WEB_TRUSTED_PROXY_HOPS=0`. There is no proxy in front of the browser in
+  local development.
+- A `.env.local` written before this key existed keeps the old behaviour until
+  it is regenerated: `pnpm setup:local --force`.
+
+The container path was never affected — `pnpm stack:run` generates its own key
+per run and hands it to the Web and the API. See
+[ADR 0027](../architecture/decisions/0027-client-address-behind-a-proxy.md) and
+[the visitor address runbook](../operations/portable-stack.md#visitor-address-provenance).
+
 ## 3. Command reference
 
 | Command | Effect |
 | --- | --- |
-| `pnpm setup:local` | Create `.env.local` with SQLite and a generated secret; refuses to overwrite. |
+| `pnpm setup:local` | Create `.env.local` with SQLite and two generated secrets (JWT, client-address bridge); refuses to overwrite. |
 | `pnpm setup:local --postgres` | Same, selecting PostgreSQL and the compose connection URL. |
 | `pnpm setup:local --print` | Print the file to stdout without writing. |
 | `pnpm db:up` / `db:down` / `db:reset` | Postgres 17 up (waiting for healthy), stop keeping data, stop and delete the volume. |
@@ -507,6 +535,7 @@ the probe's skip semantics cannot silently regress.
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `AUTH_JWT_SECRET is N bytes` from `pnpm dev` | Secret shorter than 32 bytes. | `pnpm setup:local --force`. |
+| Two browsers on this machine share one login/quota bucket, or anonymous views merge | `.env.local` has no `BFF_CLIENT_ADDRESS_SECRET`, so the API sees the Web's socket address for every visitor. | `pnpm setup:local --force` (the generated file carries a bridge key); see §2.7. |
 | Auth routes return `503 SERVICE_UNAVAILABLE` without a startup error | The API is running with a missing/short secret (the REST layer masks it). | Restart with a valid secret; `pnpm dev` now checks this. |
 | `DATABASE_URL is required when DATABASE_PROVIDER=postgres.` | PostgreSQL selected without a URL. | `pnpm db:up` and set `DATABASE_URL`, or switch to SQLite. |
 | `SQLite schema is not current` | Never migrated after checkout. | `pnpm db:migrate`. |
