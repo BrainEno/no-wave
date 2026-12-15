@@ -471,7 +471,11 @@ test("REST category index uses the shared taxonomy service and forwards bounded 
     const response = await fetch(`${baseUrl}/api/v1/categories?locale=zh-CN&query=poe&limit=10&offset=20`);
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { data: categories });
-    assert.deepEqual(received, { kind: "category", locale: "zh-CN", query: "poe", limit: 10, offset: 20 });
+    // The read hands the database its bounds **and** its cancellation: a
+    // directory read that nobody waits for must not keep the database busy.
+    const { signal, ...bounded } = received;
+    assert.deepEqual(bounded, { kind: "category", locale: "zh-CN", query: "poe", limit: 10, offset: 20 });
+    assert.ok(signal instanceof AbortSignal, "the read is cancellable");
   }, {
     store: {
       async listTaxonomies(args) { received = args; return categories; },
@@ -497,12 +501,16 @@ test("REST author directory is a public read that forwards bounded pagination", 
     const response = await fetch(`${baseUrl}/api/v1/authors?locale=zh-CN&query=林&limit=10&offset=20`);
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { data: authors });
-    assert.deepEqual(received, { locale: "zh-CN", query: "林", limit: 10, offset: 20 });
+    const { signal, ...bounded } = received;
+    assert.deepEqual(bounded, { locale: "zh-CN", query: "林", limit: 10, offset: 20 });
+    assert.ok(signal instanceof AbortSignal, "the read is cancellable");
 
     // No query is the directory itself, with the service's own defaults.
     const directory = await fetch(`${baseUrl}/api/v1/authors`);
     assert.equal(directory.status, 200);
-    assert.deepEqual(received, { locale: "zh-CN", query: "", limit: 20, offset: 0 });
+    const { signal: directorySignal, ...directoryBounds } = received;
+    assert.deepEqual(directoryBounds, { locale: "zh-CN", query: "", limit: 20, offset: 0 });
+    assert.ok(directorySignal instanceof AbortSignal, "the directory read is cancellable too");
     assert.deepEqual(await directory.json(), { data: authors });
 
     // Nothing here is per-reader: the response is the same for everybody, so it
@@ -579,7 +587,9 @@ test("REST tag index reuses the taxonomy service and forwards bounded pagination
     assert.equal(response.status, 200);
     assert.match(response.headers.get("cache-control") ?? "", /no-store/i);
     assert.deepEqual(await response.json(), { data: tags });
-    assert.deepEqual(received, { kind: "tag", locale: "zh-CN", query: "人工", limit: 10, offset: 20 });
+    const { signal, ...bounded } = received;
+    assert.deepEqual(bounded, { kind: "tag", locale: "zh-CN", query: "人工", limit: 10, offset: 20 });
+    assert.ok(signal instanceof AbortSignal, "the read is cancellable");
   }, {
     store: {
       async listTaxonomies(args) { received = args; return tags; },

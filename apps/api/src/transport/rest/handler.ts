@@ -27,8 +27,29 @@ import { hasDuplicateQueryParameters, NO_ROUTE_PARAMS, sendBadInput, sendJson, t
  * too: one address, both deployments.
  */
 const MEDIA_APPLICATION_PATH = /^\/api\/media\/([^/]+)\/?$/;
-const ARTICLE_COLLECTION_READS = new Set(["articles", "articles.related", "featured", "authors.articles", "tags.articles", "categories.articles",
-  "me.articles", "me.deleted-articles", "me.liked-articles", "me.feed"]);
+/**
+ * The reads that are allowed to hold a database connection while they work.
+ *
+ * These are the reads that read a *collection* of the catalogue: a page of
+ * works, a shelf, an author's works, a tag's works. They are the expensive
+ * ones, and they are the ones an admission pool has to bound, because a pool
+ * that bounds nothing bounds nothing.
+ *
+ * The four directory reads (`users`, `authors`, `tags`, `categories`) are in
+ * here for the same reason and were missing for a long time (issue #438): each
+ * of them reads a whole directory of the site — every profile, every work or
+ * every taxonomy — and none of them needs a session, so an unauthenticated
+ * caller could start as many of them as it liked. `users.relationships` reads
+ * one account's followers or following, which is an indexed lookup rather than
+ * a scan, but it is a profile projection and it belongs to the same budget.
+ *
+ * One pool, one set of limits: the point of the admission is to bound how much
+ * work the database may be doing at once, and a second pool would raise that
+ * bound instead of keeping it.
+ */
+const COLLECTION_READS = new Set(["articles", "articles.related", "featured", "authors.articles", "tags.articles", "categories.articles",
+  "me.articles", "me.deleted-articles", "me.liked-articles", "me.feed",
+  "users", "authors", "tags", "categories", "users.relationships"]);
 
 /**
  * The REST entry point.
@@ -85,7 +106,9 @@ export function createRestHandler({
   // the process at startup, not produce a 500 on the first login attempt.
   const resolveClientAddress = createBffClientAddressResolver(env);
   const readTimeoutMs = collectionReadTimeout(env);
-  const writeRateLimiter = rateLimitStore
+  // One limiter, two policies: the write buckets and the read buckets are
+  // derived from different HMAC namespaces but share the durable store.
+  const rateLimiter = rateLimitStore
     ? createRateLimitService({ store: rateLimitStore, env, onBackgroundFailure })
     : null;
 
@@ -144,17 +167,17 @@ export function createRestHandler({
       notionJobs,
       notionPoller,
       identity,
-      writeRateLimiter,
+      rateLimiter,
     });
 
-    const isCollectionRead = request.method === "GET" && route.kind === "matched" && ARTICLE_COLLECTION_READS.has(route.id);
+    const isCollectionRead = request.method === "GET" && route.kind === "matched" && COLLECTION_READS.has(route.id);
     let collectionLease: CollectionReadLease | undefined;
     if (collectionAdmission && isCollectionRead) {
       const acquired = await collectionAdmission.acquire(response);
       if (!acquired) {
         if (!response.destroyed && !response.writableEnded) {
           response.setHeader("retry-after", "1");
-          sendJson(response, 503, { error: { code: "COLLECTION_BUSY", message: "Article collection capacity is unavailable." } });
+          sendJson(response, 503, { error: { code: "COLLECTION_BUSY", message: "Collection capacity is unavailable." } });
         }
         return true;
       }

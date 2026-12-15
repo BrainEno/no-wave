@@ -69,7 +69,12 @@ test("REST user search and relationship lists preserve complete author fields", 
     });
     assert.equal(search.status, 200);
     assert.deepEqual(await search.json(), { data: [profile] });
-    assert.deepEqual(calls[0], ["search", { query: "作者", locale: "zh-CN", limit: 7, viewerId: "viewer-user" }]);
+    // The search hands the database its cancellation as well as its bounds.
+    const [searchName, searchInput] = calls[0];
+    const { signal, ...bounded } = searchInput;
+    assert.equal(searchName, "search");
+    assert.deepEqual(bounded, { query: "作者", locale: "zh-CN", limit: 7, viewerId: "viewer-user" });
+    assert.ok(signal instanceof AbortSignal, "the search is cancellable");
 
     for (const relation of ["followers", "following"]) {
       const response = await fetch(baseUrl + "/api/v1/users/target-user/" + relation + "?limit=9", {
@@ -78,8 +83,13 @@ test("REST user search and relationship lists preserve complete author fields", 
       assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), { data: [profile] });
     }
-    assert.deepEqual(calls[1], ["followers", { userId: "target-user", locale: "zh-CN", limit: 9, viewerId: "viewer-user" }]);
-    assert.deepEqual(calls[2], ["following", { userId: "target-user", locale: "zh-CN", limit: 9, viewerId: "viewer-user" }]);
+    for (const [index, relation] of [[1, "followers"], [2, "following"]]) {
+      const [name, input] = calls[index];
+      const { signal: relationSignal, ...relationBounds } = input;
+      assert.equal(name, relation);
+      assert.deepEqual(relationBounds, { userId: "target-user", locale: "zh-CN", limit: 9, viewerId: "viewer-user" });
+      assert.ok(relationSignal instanceof AbortSignal, "the relationship list is cancellable");
+    }
   }, {
     env: authEnv,
     store: {

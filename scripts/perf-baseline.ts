@@ -27,12 +27,16 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   BASELINE_THRESHOLDS,
+  DEFAULT_DIRECTORY_SEED,
   DEFAULT_PLAN,
   DEFAULT_SEED,
+  DIRECTORY_SEARCH_TERM,
   seedAuthor,
+  seedDirectoryAuthor,
   seedWork,
   type ScenarioPlan,
 } from "./lib/perf-scenarios.ts";
+import { signBffClientAddressProof } from "../apps/api/src/transport/rest/bff-client-address.ts";
 import {
   checkThreshold,
   formatScenarioLine,
@@ -71,7 +75,10 @@ function planWithScale(quick: boolean): ScenarioPlan[] {
  * 两者差了一个数量级（新建连接 48ms vs 复用 0.7ms），把它算进服务端延迟会让基线
  * 完全失去意义。报告里写明这一点。
  */
-export function createKeepAliveRequester(maxSockets: number) {
+export function createKeepAliveRequester(
+  maxSockets: number,
+  headersFor?: (url: string) => Record<string, string>,
+) {
   const agent = new Agent({ keepAlive: true, maxSockets });
   const request = (
     url: string,
@@ -80,7 +87,11 @@ export function createKeepAliveRequester(maxSockets: number) {
       const startedAt = performance.now();
       const outgoing = httpRequest(
         url,
-        { method: "GET", agent },
+        {
+          method: "GET",
+          agent,
+          headers: headersFor ? headersFor(url) : undefined,
+        },
         (response) => {
           response.resume();
           response.on("end", () =>
@@ -143,8 +154,12 @@ function judge(
 async function runHttpScenario(
   plan: ScenarioPlan,
   url: string,
+  headersFor?: (url: string) => Record<string, string>,
 ): Promise<{ result: ScenarioResult; ladder: LadderRung[] }> {
-  const { request, close } = createKeepAliveRequester(plan.concurrency);
+  const { request, close } = createKeepAliveRequester(
+    plan.concurrency,
+    headersFor,
+  );
   try {
     // Warm up through the same pool the measurement uses, so the first
     // request's statement preparation is not counted as tail latency.
@@ -173,7 +188,7 @@ async function runHttpScenario(
     );
     for (const concurrency of rungs) {
       const perLane = Math.max(10, Math.round(plan.operations / concurrency));
-      const lane = createKeepAliveRequester(concurrency);
+      const lane = createKeepAliveRequester(concurrency, headersFor);
       for (let index = 0; index < 5; index += 1) await lane.request(url);
       const rungStart = performance.now();
       await Promise.all(
@@ -376,6 +391,87 @@ async function seedDatabase(
   }
 }
 
+/**
+ * 灌目录基线的种子：两百位作者、每人两篇已发布作品、一层关注关系。
+ *
+ * 目录读的成本随目录规模增长，五个作者的目录测不出任何东西（issue #438）。
+ * 关注关系是必须的：作者目录按关注数排序，没有关注数时排序键全相等，排序
+ * 本身就没有被测到；而「每人一次相关子查询数关注」正是这次要拦住的形态。
+ */
+async function seedDirectory(
+  databasePath: string,
+): Promise<{ authorIds: string[] }> {
+  const runtime = await openAdapter(databasePath);
+  try {
+    const authorIds: string[] = [];
+    for (let index = 0; index < DEFAULT_DIRECTORY_SEED.authors; index += 1) {
+      const author = seedDirectoryAuthor(index);
+      await runtime.adapter.upsertAuthorProfile(author);
+      authorIds.push(author.userId);
+    }
+    for (let index = 0; index < authorIds.length; index += 1) {
+      for (
+        let work = 0;
+        work < DEFAULT_DIRECTORY_SEED.worksPerAuthor;
+        work += 1
+      ) {
+        await runtime.adapter.createArticle(
+          seedWork(100_000 + index * 10 + work, authorIds[index], null),
+        );
+      }
+      for (
+        let follower = 0;
+        follower < DEFAULT_DIRECTORY_SEED.followersPerAuthor;
+        follower += 1
+      ) {
+        const actor = authorIds[(index + follower + 1) % authorIds.length]!;
+        if (actor === authorIds[index]) continue;
+        await runtime.adapter.followUser({
+          actorId: actor,
+          targetUserId: authorIds[index]!,
+        });
+      }
+    }
+    return { authorIds };
+  } finally {
+    await runtime.close();
+  }
+}
+
+/**
+ * 目录读按地址计费，所以压测要用**若干个**地址，而不是一个。
+ *
+ * 预算是每个地址每分钟 120 次（issue #438）；一次基线要打三百多次，全部
+ * 记在一个地址上会被限流器挡成 429，测到的就成了「限流器多快拒绝」而不是
+ * 「目录读多贵」。这里轮换十六个回环地址：每个地址的计数远低于预算，
+ * 而计数行的数量是有界的——这一点很重要，因为每次目录读都要写一次持久
+ * 限流计数，无界的地址会让写路径本身越来越慢。
+ *
+ * 地址用签名桥送（`x-nw-client-address` + 证明）：未签名的请求一律回落到
+ * socket 对端，也就是全部记在 127.0.0.1 一个桶里。签名规则与 API 里的是
+ * 同一份实现，不是第二份。
+ */
+function createAddressPool(
+  secret: string,
+  size: number,
+): (url: string) => Record<string, string> {
+  let cursor = 0;
+  return (url: string) => {
+    const address = `127.0.0.${(cursor++ % size) + 1}`;
+    const seconds = Math.floor(Date.now() / 1000);
+    const target = new URL(url).pathname + new URL(url).search;
+    return {
+      "x-nw-client-address": address,
+      "x-nw-client-address-proof": signBffClientAddressProof(secret, {
+        address,
+        method: "GET",
+        target,
+        seconds,
+      }),
+    };
+  };
+}
+
 function report(
   results: ScenarioResult[],
   ladder: LadderRung[],
@@ -505,6 +601,9 @@ async function main(): Promise<void> {
     webBaseUrl: string;
     processes: unknown[];
   } | null = null;
+  // The signed bridge the directory reads are charged to: the budget is per
+  // address, and one address would be throttled halfway through the run.
+  const clientAddressSecret = randomBytes(32).toString("hex");
   try {
     started = await stack.startPortableStack({
       apiPort,
@@ -512,6 +611,7 @@ async function main(): Promise<void> {
       databasePath,
       siteUrl: `http://127.0.0.1:${webPort}`,
       jwtSecret: randomBytes(32).toString("hex"),
+      clientAddressSecret,
       repositoryRoot,
     });
     process.stdout.write(`stack ready: API ${started.apiBaseUrl}\n`);
@@ -519,6 +619,10 @@ async function main(): Promise<void> {
     const seeded = await seedDatabase(databasePath);
     process.stdout.write(
       `seeded ${DEFAULT_SEED.works} works across ${DEFAULT_SEED.authors} authors\n`,
+    );
+    await seedDirectory(databasePath);
+    process.stdout.write(
+      `seeded a directory of ${DEFAULT_DIRECTORY_SEED.authors} authors with ${DEFAULT_DIRECTORY_SEED.followersPerAuthor} followers each\n`,
     );
 
     const plans = planWithScale(options.quick);
@@ -529,6 +633,23 @@ async function main(): Promise<void> {
       `${started.apiBaseUrl}/api/v1/articles?locale=zh-CN&limit=20`,
     );
     results.push(read.result);
+
+    // The two directory reads (issue #438): the whole author directory, and the
+    // member search. Both are public, both are charged to the per-address
+    // budget, so they are measured from a pool of signed addresses.
+    const addressPool = createAddressPool(clientAddressSecret, 16);
+    const directoryRead = await runHttpScenario(
+      plans.find((plan) => plan.name === "directory-read")!,
+      `${started.apiBaseUrl}/api/v1/authors?locale=zh-CN&limit=20`,
+      addressPool,
+    );
+    results.push(directoryRead.result);
+    const directorySearch = await runHttpScenario(
+      plans.find((plan) => plan.name === "directory-search")!,
+      `${started.apiBaseUrl}/api/v1/users?query=${encodeURIComponent(DIRECTORY_SEARCH_TERM)}&locale=zh-CN&limit=20`,
+      addressPool,
+    );
+    results.push(directorySearch.result);
 
     // Writes run in-process against the same file the API is serving, with the
     // outbox worker draining it concurrently.

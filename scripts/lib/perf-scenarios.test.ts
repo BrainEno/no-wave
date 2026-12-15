@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   BASELINE_THRESHOLDS,
+  DEFAULT_DIRECTORY_SEED,
   DEFAULT_PLAN,
   DEFAULT_SEED,
+  DIRECTORY_SEARCH_TERM,
   jobsFor,
   seedAuthor,
+  seedDirectoryAuthor,
   seedWork,
   totalSamples,
 } from "./perf-scenarios.ts";
@@ -124,4 +127,33 @@ test("作者档案带上语言，否则列表读不到它", () => {
   const author = seedAuthor(2);
   assert.equal(author.userId, "perf-author-2");
   assert.equal(author.locale, "zh-CN");
+});
+
+/**
+ * 目录基线的种子（issue #438）。
+ *
+ * 目录读的成本随目录规模增长：五个作者的目录测不出任何东西，全表扫描与
+ * 「每人一次相关子查询」在这种规模下都在噪声里。所以这里断言种子本身
+ * 足够大，而且**每一位作者都有作品**——作者目录只列有已发布作品的人，
+ * 没有作品的作者根本不会出现在目录里，等于没种。
+ */
+test("目录种子足够大，而且每位作者都有作品与关注者", () => {
+  assert.ok(
+    DEFAULT_DIRECTORY_SEED.authors >= 100,
+    "a directory of a handful of authors measures nothing",
+  );
+  assert.ok(
+    DEFAULT_DIRECTORY_SEED.worksPerAuthor >= 1,
+    "an author without a published work is not in the directory",
+  );
+  assert.ok(
+    DEFAULT_DIRECTORY_SEED.followersPerAuthor >= 1,
+    "without followers every reach tie sorts alike and the ordering is not measured",
+  );
+  const author = seedDirectoryAuthor(7);
+  assert.equal(author.userId, "perf-directory-author-7");
+  assert.ok(
+    author.displayName.includes(DIRECTORY_SEARCH_TERM),
+    "the search term must match the seeded names, or the search path is never exercised",
+  );
 });

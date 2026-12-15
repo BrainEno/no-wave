@@ -80,7 +80,7 @@ for (const provider of integrityProviders) {
     // migration does not touch the editions.
     const applied = provider === "sqlite"
       ? [version, "0028_moderation"]
-      : [version, "0041_moderation"];
+      : [version, "0041_moderation", "0042_profile_display_name_trigram_index"];
     if (f.db) assert.deepEqual(await runSqliteMigrations(f.db), applied);
     else assert.deepEqual((await runMigrations(f.sql!)).applied, applied);
 

@@ -6,6 +6,7 @@ import {
   ArticleInputError, ArticleAuthorizationError, TaxonomyConflictError,
 } from "../domain/errors.ts";
 import { normalizeHashtag, validateTaxonomyKind } from "../domain/taxonomy.ts";
+import { foldSearchTerm } from "../domain/search-term.ts";
 import { validateArticleLocale, validateArticleSlug } from "../domain/article.ts";
 import { isUuid, requiredText } from "../domain/validation.ts";
 import type { TypedPersistenceAdapterContract } from "../application/persistence-ports.ts";
@@ -71,18 +72,24 @@ export function createSqliteTaxonomyStore(db: SqliteRunner, options: { transacti
     if (typeof query !== "string" || query.length > 200) throw new ArticleInputError("query must be a string no longer than 200 characters.");
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new ArticleInputError("limit must be an integer between 1 and 100.");
     if (!Number.isInteger(offset) || offset < 0 || offset > 1000000) throw new ArticleInputError("offset must be an integer between 0 and 1000000.");
-    return { locale, query: query.trim().toLocaleLowerCase(locale), offset };
+    return { locale, query: foldSearchTerm(query.trim()), offset };
   }
   return Object.freeze({
-    listTaxonomies({ kind, locale = "zh-CN", query = "", limit = 100, offset = 0 }) {
+    listTaxonomies({ kind, locale = "zh-CN", query = "", limit = 100, offset = 0, signal }) {
+      // A request that nobody is waiting for must not start a query.
+      signal?.throwIfAborted();
       validateTaxonomyKind(kind);
       const input = validateList({ locale, query, limit, offset });
+      // `nw_fold` rather than SQLite's `lower`: the same Unicode fold the
+      // profile directory uses and the PostgreSQL provider uses, so a tag named
+      // `Éclair` is found by `éclair` on either provider.
       const rows = all(taxonomySelect + `
         WHERE tax.kind = ? AND COALESCE(requested.name, fallback.name) IS NOT NULL
-          AND (? = '' OR instr(lower(COALESCE(requested.name, fallback.name)), ?) > 0)
-        ORDER BY lower(COALESCE(requested.name, fallback.name)), tax.id LIMIT ? OFFSET ?
-      `, input.locale, input.locale, input.locale, kind, input.query, input.query, limit, input.offset);
-      return rows.map(mapTaxonomyRow);
+          AND (? = '' OR instr(nw_fold(COALESCE(requested.name, fallback.name)), ?) > 0)
+        ORDER BY nw_fold(COALESCE(requested.name, fallback.name)), tax.id LIMIT ? OFFSET ?
+      `, input.locale, input.locale, input.locale, kind, input.query, input.query, limit, input.offset).map(mapTaxonomyRow);
+      signal?.throwIfAborted();
+      return rows;
     },
     getTaxonomyBySlug({ kind, slug, locale = "zh-CN" }) {
       validateTaxonomyKind(kind); validateArticleSlug(slug); validateArticleLocale(locale);

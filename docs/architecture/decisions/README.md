@@ -75,6 +75,7 @@ which of two `0011`s meant what.
 | [0065](0065-runtime-capability-gate.md) | 运行时能力声明变成可回归的双运行时闸门 | Accepted | Done | 2026-12-08 |
 | [0066](0066-one-production-image-contract-for-both-runtimes.md) | 生产镜像只有一份容器契约，两个运行时共用 | Accepted | Done | 2026-12-11 |
 | [0067](0067-cloudflare-containers-shape-prepared-not-enabled.md) | Cloudflare 容器形态先备好、不启用 | Proposed | Partial | 2026-12-11 |
+| [0068](0068-public-directory-read-governance.md) | 公共目录读由准入池、按地址预算与索引共同治理 | Accepted | Done | 2026-12-14 |
 
 The status column carries the leading word of each file's `- Status:` line —
 read the file for the qualifier ("Superseded by ADR 0012", "Accepted as the

@@ -34,7 +34,14 @@ export type RestRouteContext = {
   readonly notionJobs: NotionJobService | null;
   readonly notionPoller: NotionJobPoller | null;
   readonly identity: ReturnType<typeof createIdentityService> | null;
-  readonly writeRateLimiter: ReturnType<typeof createRateLimitService> | null;
+  /**
+   * The durable limiter, shared by the write and the read policies.
+   *
+   * One service, two namespaces: the write buckets and the read buckets are
+   * derived from different HMAC namespaces, so spending one never spends the
+   * other, and both are charged against the same durable store.
+   */
+  readonly rateLimiter: ReturnType<typeof createRateLimitService> | null;
 };
 
 /**

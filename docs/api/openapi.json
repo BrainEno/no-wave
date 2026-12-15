@@ -1726,10 +1726,40 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Rate or import queue capacity limit reached (`RATE_LIMITED`, `IMPORT_QUEUE_FULL`); observe Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The collection read did not finish in time (`COLLECTION_READ_TIMEOUT`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "security": [],
-        "description": "A reader-facing list of people with published work, not a member list.",
+        "description": "A reader-facing list of people with published work, not a member list. One address may read the directory 120 times a minute; the budget is shared by the four public directory reads (`users`, `authors`, `tags`, `categories`). Over the budget the answer is `429 RATE_LIMITED` with `Retry-After`, and a full read pool is `503 COLLECTION_BUSY` with `Retry-After`.",
         "parameters": [
           {
             "name": "locale",
@@ -2046,9 +2076,40 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Rate or import queue capacity limit reached (`RATE_LIMITED`, `IMPORT_QUEUE_FULL`); observe Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The collection read did not finish in time (`COLLECTION_READ_TIMEOUT`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "security": [],
+        "description": "One address may read the category directory 120 times a minute; the budget is shared by the four public directory reads (`users`, `authors`, `tags`, `categories`). Over the budget the answer is `429 RATE_LIMITED` with `Retry-After`, and a full read pool is `503 COLLECTION_BUSY` with `Retry-After`.",
         "parameters": [
           {
             "name": "query",
@@ -3702,7 +3763,7 @@
             }
           },
           "503": {
-            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`).",
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3900,7 +3961,7 @@
             }
           },
           "503": {
-            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`).",
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4015,7 +4076,7 @@
             }
           },
           "503": {
-            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`).",
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5398,7 +5459,7 @@
             }
           },
           "503": {
-            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`).",
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5483,7 +5544,7 @@
             }
           },
           "503": {
-            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`).",
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5580,7 +5641,7 @@
             }
           },
           "503": {
-            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`).",
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6583,7 +6644,7 @@
             }
           },
           "503": {
-            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`).",
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6756,9 +6817,40 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Rate or import queue capacity limit reached (`RATE_LIMITED`, `IMPORT_QUEUE_FULL`); observe Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The collection read did not finish in time (`COLLECTION_READ_TIMEOUT`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "security": [],
+        "description": "One address may read the tag directory 120 times a minute; the budget is shared by the four public directory reads (`users`, `authors`, `tags`, `categories`). Over the budget the answer is `429 RATE_LIMITED` with `Retry-After`, and a full read pool is `503 COLLECTION_BUSY` with `Retry-After`.",
         "parameters": [
           {
             "name": "query",
@@ -7293,6 +7385,36 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Rate or import queue capacity limit reached (`RATE_LIMITED`, `IMPORT_QUEUE_FULL`); observe Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The collection read did not finish in time (`COLLECTION_READ_TIMEOUT`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -7301,6 +7423,7 @@
             "bearerAuth": []
           }
         ],
+        "description": "One address may read the member directory 120 times a minute; the budget is shared by the four public directory reads (`users`, `authors`, `tags`, `categories`). Over the budget the answer is `429 RATE_LIMITED` with `Retry-After`, and a full read pool is `503 COLLECTION_BUSY` with `Retry-After`.",
         "parameters": [
           {
             "name": "query",

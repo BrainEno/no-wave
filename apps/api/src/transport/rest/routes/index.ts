@@ -14,6 +14,7 @@ import { handleImportRoutes } from "./imports.ts";
 import { handleNotionJobRoutes } from "./notion-jobs.ts";
 import { handleModerationRoutes } from "./moderation.ts";
 import { enforceWriteRateLimit } from "./write-rate-limit.ts";
+import { enforceReadRateLimit } from "./read-rate-limit.ts";
 
 /**
  * Dispatch order for the REST transport.
@@ -28,6 +29,7 @@ import { enforceWriteRateLimit } from "./write-rate-limit.ts";
 export const REST_ROUTE_GROUPS: readonly RestRouteGroup[] = Object.freeze([
   handleAuthRoutes,
   enforceWriteRateLimit,
+  enforceReadRateLimit,
   handleMediaRoutes,
   handleHealthRoute,
   handleOpenApiRoute,

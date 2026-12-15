@@ -234,6 +234,8 @@ export type SetFeaturedArticlesInput = {
 };
 export type TaxonomyListInput = {
   kind: string; locale?: string; query?: string; limit?: number; offset?: number;
+  /** The collection read's cancellation, so a shed request stops its query. */
+  signal?: AbortSignal;
 };
 export type TaxonomyBySlugInput = { kind: string; slug: string; locale?: string };
 export type TaxonomyArticlesInput = TaxonomyBySlugInput & ArticleReadProjection & { limit?: number; offset?: number };
@@ -262,12 +264,20 @@ export type AuthorProfileInput = { userId: string; locale?: string; viewerId?: s
  */
 export type AuthorProfilesInput = { userIds: readonly string[]; locale?: string; viewerId?: string | null };
 export type UserRoleInput = { actorId: string; userId: string; role: string };
-export type SearchAuthorsInput = { query?: string; locale?: string; limit?: number; offset?: number };
+export type SearchAuthorsInput = {
+  query?: string; locale?: string; limit?: number; offset?: number;
+  /** The collection read's cancellation, so a shed request stops its query. */
+  signal?: AbortSignal;
+};
 export type SearchUsersInput = {
   query: string; locale?: string; viewerId?: string | null; limit?: number;
+  /** The collection read's cancellation, so a shed request stops its query. */
+  signal?: AbortSignal;
 };
 export type RelatedUsersInput = {
   userId: string; locale?: string; viewerId?: string | null; limit?: number;
+  /** The collection read's cancellation, so a shed request stops its query. */
+  signal?: AbortSignal;
 };
 export type FollowUserInput = { actorId: string; targetUserId: string };
 export type UpsertAuthorProfileInput = {

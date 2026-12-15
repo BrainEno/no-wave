@@ -2,6 +2,7 @@ import type { RestRouteContext, RestRouteHandler } from "./context.ts";
 import { MAX_TAXONOMY_OFFSET, authenticatedActorId, authenticatedWriteActor, decodeSlug, decodeUserId, optionalViewerId, parseLocale, parsePagination, parseQuery, readJsonObject, sendBadInput, sendJson, sendJsonBodyError, sendServiceError, sendUnauthenticated, sendUnavailable } from "../http.ts";
 import { normalizeCreateTagBody, normalizeCreateTaxonomyBody } from "../bodies.ts";
 import { articleReadOptions, parseArticleListView, sendRestArticleCollection } from "../article-collection.ts";
+import { directoryReadOptions } from "../directory-read.ts";
 
 /** Tags, categories and taxonomy administration. */
 const TAXONOMY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object.freeze({
@@ -33,7 +34,9 @@ const TAXONOMY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
       return;
     }
     try {
-      const tags = await services.listTaxonomies({ kind: "tag", locale, query, ...pagination });
+      const read = directoryReadOptions(response);
+      const tags = await services.listTaxonomies({ kind: "tag", locale, query, ...pagination, signal: read.signal });
+      read.checkpoint();
       sendJson(response, 200, { data: tags });
     } catch (error: unknown) {
       sendServiceError(response, error);
@@ -86,7 +89,9 @@ const TAXONOMY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
       return;
     }
     try {
-      const categories = await services.listTaxonomies({ kind: "category", locale, query, ...pagination });
+      const read = directoryReadOptions(response);
+      const categories = await services.listTaxonomies({ kind: "category", locale, query, ...pagination, signal: read.signal });
+      read.checkpoint();
       sendJson(response, 200, { data: categories });
     } catch (error: unknown) {
       sendServiceError(response, error);

@@ -8,6 +8,7 @@ import {
 import { validateArticleLocale } from "../domain/article.ts";
 import { requiredText } from "../domain/validation.ts";
 import { AUTHOR_OFFSET_MAX, AUTHOR_QUERY_MAX_LENGTH, normalizeStoredRole, validateProfileUrl, validateUserRole } from "../domain/profile.ts";
+import { foldSearchTerm } from "../domain/search-term.ts";
 import type { TypedPersistenceAdapterContract } from "../application/persistence-ports.ts";
 import { isoDate } from "./sqlite.ts";
 import type { SqliteRow, SqliteRunner } from "./sqlite.ts";
@@ -122,13 +123,15 @@ export function createSqliteProfileStore(db: SqliteRunner) {
     followerCount: Number(row.follower_count ?? 0),
     workCount: Number(row.work_count ?? 0),
   });
-  function listRelatedProfiles({ relationship, userId, locale = "zh-CN", viewerId = null, limit = 50 }: {
+  function listRelatedProfiles({ relationship, userId, locale = "zh-CN", viewerId = null, limit = 50, signal }: {
     relationship: "following" | "followers";
     userId: string;
     locale?: string;
     viewerId?: string | null;
     limit?: number;
+    signal?: AbortSignal;
   }) {
+    signal?.throwIfAborted();
     requiredText("userId", userId, 300);
     validateArticleLocale(locale);
     validateViewer(viewerId);
@@ -144,8 +147,9 @@ export function createSqliteProfileStore(db: SqliteRunner) {
        ORDER BY relation.created_at DESC, p.user_id
        LIMIT ?`,
       viewerId, viewerId, locale, userId, limit,
-    );
-    return rows.map(mapProfile);
+    ).map(mapProfile);
+    signal?.throwIfAborted();
+    return rows;
   }
 
   return Object.freeze({
@@ -227,7 +231,11 @@ export function createSqliteProfileStore(db: SqliteRunner) {
      * go and read, and the accounts that have not published are none of the
      * site's business — including to whoever would rather enumerate them.
      */
-    searchAuthors({ query = "", locale = "zh-CN", limit = 20, offset = 0 }) {
+    searchAuthors({ query = "", locale = "zh-CN", limit = 20, offset = 0, signal }) {
+      // A request that nobody is waiting for must not start a scan: the
+      // collection read's budget ends the query before it begins, and a
+      // cancelled read never touches the database at all.
+      signal?.throwIfAborted();
       validateArticleLocale(locale);
       if (typeof query !== "string" || query.length > AUTHOR_QUERY_MAX_LENGTH) {
         throw new ProfileInputError(`query must be a string no longer than ${AUTHOR_QUERY_MAX_LENGTH} characters.`);
@@ -238,26 +246,34 @@ export function createSqliteProfileStore(db: SqliteRunner) {
       if (!Number.isInteger(offset) || offset < 0 || offset > AUTHOR_OFFSET_MAX) {
         throw new ProfileInputError(`offset must be an integer between 0 and ${AUTHOR_OFFSET_MAX}.`);
       }
-      const term = query.trim().toLocaleLowerCase(locale);
+      const term = foldSearchTerm(query.trim());
       // Relevance, then reach: an exact name is the answer, a name that starts
       // with the term is probably the answer, and after that the author more
       // readers already follow is the better guess. With no term at all the
       // directory is pure reach — the point of it is discovery.
+      //
+      // The name is folded with `nw_fold` (Unicode's default case conversion)
+      // rather than SQLite's `lower`, which stops at ASCII — the same fold the
+      // PostgreSQL provider uses, so the two directories answer a search the
+      // same way and read in the same order.
       const params: (string | number)[] = [locale, locale, locale];
       let sql = authorSearchSelect;
       if (term) {
-        sql += " AND (instr(lower(translated.display_name), ?) > 0 OR instr(lower(p.user_id), ?) > 0)";
+        sql += ` AND (instr(nw_fold(translated.display_name), ?) > 0 OR instr(nw_fold(p.user_id), ?) > 0)`;
         params.push(term, term);
       }
       const order = term
-        ? "ORDER BY (lower(translated.display_name) = ?) DESC, (instr(lower(translated.display_name), ?) = 1) DESC, follower_count DESC, lower(translated.display_name), p.user_id"
-        : "ORDER BY follower_count DESC, lower(translated.display_name), p.user_id";
+        ? "ORDER BY (nw_fold(translated.display_name) = ?) DESC, (instr(nw_fold(translated.display_name), ?) = 1) DESC, follower_count DESC, nw_fold(translated.display_name), p.user_id"
+        : "ORDER BY follower_count DESC, nw_fold(translated.display_name), p.user_id";
       if (term) params.push(term, term);
       sql += ` ${order} LIMIT ? OFFSET ?`;
       params.push(limit, offset);
-      return all(sql, ...params).map(mapAuthorSearch);
+      const rows = all(sql, ...params).map(mapAuthorSearch);
+      signal?.throwIfAborted();
+      return rows;
     },
-    searchUsers({ query, locale = "zh-CN", viewerId = null, limit = 20 }) {
+    searchUsers({ query, locale = "zh-CN", viewerId = null, limit = 20, signal }) {
+      signal?.throwIfAborted();
       validateArticleLocale(locale);
       if (typeof query !== "string" || query.trim().length === 0 || query.length > 100) {
         throw new ProfileInputError("query must be non-empty and no longer than 100 characters.");
@@ -266,21 +282,22 @@ export function createSqliteProfileStore(db: SqliteRunner) {
         throw new ProfileInputError("limit must be an integer between 1 and 100.");
       }
       validateViewer(viewerId);
-      const term = query.trim().toLocaleLowerCase(locale);
+      const term = foldSearchTerm(query.trim());
       const rows = all(
         `${profileSelect}
-         WHERE instr(lower(translated.display_name), ?) > 0 OR instr(lower(p.user_id), ?) > 0
-         ORDER BY lower(translated.display_name), p.user_id
+         WHERE instr(nw_fold(translated.display_name), ?) > 0 OR instr(nw_fold(p.user_id), ?) > 0
+         ORDER BY nw_fold(translated.display_name), p.user_id
          LIMIT ?`,
         viewerId, viewerId, locale, term, term, limit,
-      );
-      return rows.map(mapProfile);
+      ).map(mapProfile);
+      signal?.throwIfAborted();
+      return rows;
     },
-    listFollowing({ userId, locale = "zh-CN", viewerId = null, limit = 50 }) {
-      return listRelatedProfiles({ relationship: "following", userId, locale, viewerId, limit });
+    listFollowing({ userId, locale = "zh-CN", viewerId = null, limit = 50, signal }) {
+      return listRelatedProfiles({ relationship: "following", userId, locale, viewerId, limit, signal });
     },
-    listFollowers({ userId, locale = "zh-CN", viewerId = null, limit = 50 }) {
-      return listRelatedProfiles({ relationship: "followers", userId, locale, viewerId, limit });
+    listFollowers({ userId, locale = "zh-CN", viewerId = null, limit = 50, signal }) {
+      return listRelatedProfiles({ relationship: "followers", userId, locale, viewerId, limit, signal });
     },
     followUser({ actorId, targetUserId }) {
       requiredText("actorId", actorId, 300);

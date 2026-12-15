@@ -678,8 +678,15 @@ jobs:
   # Issue #64: the capacity baseline. Behavior tests say the right rows come back;
   # they cannot say whether a page still costs two queries or has grown into one
   # per article. This runs the same portable stack the portable-stack job probes,
-  # seeds 200 works, and measures the three paths documented in
+  # seeds 200 works, and measures the five paths documented in
   # docs/testing/strategy.md, failing only on an order-of-magnitude regression.
+  #
+  # Issue #438 adds the two public directory reads to the same baseline: the
+  # author directory and the member search, measured over the real HTTP stack
+  # against a directory of 200 authors with a follow graph. Their cost grows with
+  # the size of the directory, so a directory of five authors measures nothing —
+  # and the regression they guard against (one correlated subquery per profile)
+  # only shows up at scale.
   #
   # Deliberately NOT in `required-checks`: a shared runner is noisy enough that a
   # hard latency gate would fail for reasons unrelated to the change, and a gate

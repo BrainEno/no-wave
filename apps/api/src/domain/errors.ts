@@ -52,6 +52,19 @@ export class WriteRateLimitError extends RateLimitError {
   }
 }
 /**
+ * A public read was refused because the caller's address spent its budget.
+ *
+ * The same code and status as the write limiter (`RATE_LIMITED`, 429 with
+ * `Retry-After`), because the advice is the same one: come back later. The
+ * distinct class is what lets the transport and the tests tell a throttled
+ * directory read from a throttled write without parsing a message.
+ */
+export class ReadRateLimitError extends RateLimitError {
+  constructor(retryAfterSeconds: number) {
+    super("ReadRateLimitError", "Too many requests. Try again later.", retryAfterSeconds);
+  }
+}
+/**
  * A session that is not one of the account's live devices.
  *
  * Deliberately the same answer for "never existed", "already ended" and

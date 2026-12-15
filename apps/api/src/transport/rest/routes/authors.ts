@@ -3,6 +3,7 @@ import { decodeUserId, optionalViewerId, parseLocale, parseArticlePagination, pa
 import { describeArticlePageRefusal, maxArticleOffset } from "../../../domain/article.ts";
 import { AUTHOR_OFFSET_MAX } from "../../../domain/profile.ts";
 import { articleReadOptions, parseArticleListView, sendRestArticleCollection } from "../article-collection.ts";
+import { directoryReadOptions } from "../directory-read.ts";
 import { heldTargetIds, maskHeldProfile } from "../moderation-holds.ts";
 
 /**
@@ -35,7 +36,11 @@ const AUTHOR_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object
       return;
     }
     try {
-      const authors = await services.searchAuthors({ query, locale, ...pagination });
+      const read = directoryReadOptions(response);
+      const authors = await services.searchAuthors({ query, locale, ...pagination, signal: read.signal });
+      // The budget may have ended the read while it waited; a 200 after a 504
+      // would be a second answer to one request.
+      read.checkpoint();
       // The directory is a profile projection, so a held profile is masked here
       // too (ADR 0026 §4, Profile row).
       const held = await heldTargetIds(services, "profile");

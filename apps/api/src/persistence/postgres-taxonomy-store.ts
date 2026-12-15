@@ -19,8 +19,8 @@ import type { TypedPersistenceAdapterContract } from "../application/persistence
 export function createPostgresTaxonomyStore(ctx: PostgresStoreContext) {
   const { sql, captureChanges } = ctx;
   return Object.freeze({
-    async listTaxonomies({ kind, locale = "zh-CN", query = "", limit = 100, offset = 0 }) {
-      return listTaxonomiesFrom(sql, { kind, locale, query, limit, offset });
+    async listTaxonomies({ kind, locale = "zh-CN", query = "", limit = 100, offset = 0, signal }) {
+      return listTaxonomiesFrom(sql, { kind, locale, query, limit, offset, signal });
     },
 
     async getTaxonomyBySlug({ kind, slug, locale = "zh-CN" }) {
