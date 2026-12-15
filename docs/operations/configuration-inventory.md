@@ -78,7 +78,7 @@ process reads has to be in it, commented or not.
 | Variable | Scope | Default | Required | Read by | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `TRUSTED_PROXY_HOPS` | runtime | `0` | no | `apps/api/src/transport/rest/client-address.ts` | How many proxy hops the API trusts when it derives a client address from `X-Forwarded-For`. Must be `0` when the signed BFF bridge is on. |
-| `BFF_CLIENT_ADDRESS_SECRET` | runtime | unset | no | `apps/api/src/transport/rest/bff-client-address.ts`, `apps/web-rr/refresh/metrics-handler.ts`, `apps/web-rr/upstream/metrics-handler.ts`, `packages/web-http/src/client-address.node.ts` | The shared secret of the signed client-address bridge between the Web server and the API. 32 to 512 non-whitespace ASCII characters. |
+| `BFF_CLIENT_ADDRESS_SECRET` | runtime | unset | no | `apps/api/src/transport/rest/bff-client-address.ts`, `apps/web-rr/refresh/metrics-handler.ts`, `apps/web-rr/upstream/metrics-handler.ts`, `packages/web-http/src/client-address.node.ts` | The shared secret of the signed client-address bridge between the Web server and the API. 32 to 512 non-whitespace ASCII characters. Unset leaves every visitor sharing the Web's own socket address; `pnpm setup:local` generates one for local development, and every other deployment must set it explicitly on both processes. |
 | `WEB_TRUSTED_PROXY_HOPS` | runtime | `0` | no | `packages/web-http/src/client-address.node.ts` | How many proxy hops the Web server trusts for the browser-facing scheme and address. |
 | `WEB_TRUSTED_PROXY_PEERS` | runtime | unset | conditional | `packages/web-http/src/client-address.node.ts` | The ingress addresses the Web server accepts forwarded headers from. Required whenever `WEB_TRUSTED_PROXY_HOPS` is above zero. |
 
