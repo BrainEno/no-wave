@@ -31,6 +31,12 @@ on:
 
 permissions:
   contents: read
+  # The finding is published as a check run so it is readable through the API
+  # and outlives the job log, which retention policy takes away first. The
+  # permission is `checks: write` rather than `contents: write` on purpose:
+  # this workflow posts a measurement, and it must not be able to change the
+  # repository it measures.
+  checks: write
 
 jobs:
   smtp:
@@ -48,21 +54,53 @@ jobs:
         # SMTP is a *finding* about the environment, and the finding is the
         # output of this workflow — so the step is allowed to fail without
         # making the finding disappear.
+        #
+        # `PIPESTATUS` is the exit code of the probe itself. `$?` after a
+        # pipeline is the exit code of `tee`, which is always zero, so
+        # reading `$?` here would report success for a probe that failed.
         continue-on-error: true
         run: |
           set +e
-          node scripts/host-network-probe.ts | tee smtp-probe.jsonl
-          echo "exit_code=$?" | tee -a smtp-probe.jsonl
+          node scripts/host-network-probe.ts > smtp-probe.jsonl
+          echo "${PIPESTATUS[0]}" > smtp-probe-exit-code
+          cat smtp-probe.jsonl
           exit 0
       - name: Publish the result
-        # An artifact rather than only a log line: the job log is the first
-        # thing a retention policy takes away, and this measurement is
-        # supposed to survive long enough to be compared against a later run.
-        uses: actions/upload-artifact@v4
-        with:
-          name: smtp-probe-${{ github.run_id }}
-          path: smtp-probe.jsonl
-          if-no-files-found: error
+        # A check run, not only a log line: the job log is the first thing a
+        # retention policy takes away, and this measurement is supposed to
+        # survive long enough to be compared against a later run.
+        run: |
+          set -euo pipefail
+          total=$(jq -s 'length' smtp-probe.jsonl)
+          complete=$(jq -s '[.[] | select(.outcome == "smtp_conversation_completed")] | length' smtp-probe.jsonl)
+          exit_code=$(cat smtp-probe-exit-code)
+          if [ "$total" -gt 0 ] && [ "$complete" -eq "$total" ] && [ "$exit_code" -eq 0 ]; then
+            conclusion=success
+          else
+            conclusion=failure
+          fi
+          payload=$(jq -n \
+            --arg sha "$GITHUB_SHA" \
+            --arg conclusion "$conclusion" \
+            --argjson results "$(jq -s '.' smtp-probe.jsonl)" \
+            --arg title "SMTP reachability from a GitHub-hosted runner" \
+            '{
+              name: "smtp-reachability",
+              head_sha: $sha,
+              status: "completed",
+              conclusion: $conclusion,
+              output: {
+                title: $title,
+                summary: ("```json\n" + ($results | tojson) + "\n```\n\nprobe exit code: " + ($conclusion))
+              }
+            }')
+          check_id=$(curl -sS -X POST \
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${{ github.repository }}/check-runs" \
+            -d "$payload" | jq -r '.id')
+          echo "check_run_id=$check_id conclusion=$conclusion total=$total complete=$complete"
       - name: Record the outcome
         run: |
           {
