@@ -6,21 +6,25 @@
  * the workspace's own `@no-wave/glob-match` engine, so the tooling behaves
  * the same way as the application does.
  *
- * pnpm applies them. **Bun does not** — `bun install` consumes the lockfile
- * but has no equivalent of pnpm's `patchedDependencies`, so an install
- * performed with Bun leaves the *unpatched* packages in place. Nothing
- * fails; the tooling simply behaves differently from what the lockfile
- * describes, which is exactly the kind of difference that is discovered
- * much later than it is caused.
+ * **Both** supported installers apply them. pnpm has always read
+ * `patchedDependencies` from `pnpm-workspace.yaml`; Bun learned to read the
+ * same file — workspaces, overrides, patched dependencies and trusted
+ * dependencies — in 1.4.5, which is the version this repository pins. An
+ * earlier Bun left the *unpatched* packages in place: nothing failed, and
+ * the tooling simply behaved differently from what the lockfile described,
+ * which is exactly the kind of difference that is discovered much later than
+ * it is caused.
  *
  * So this check asks a simple question of the tree that is actually
  * installed: does each patched file contain what the patch adds? A missing
- * patch is reported with the reason and the remedy — install with pnpm, not
- * with Bun.
+ * patch is reported with the reason and the remedy — install from the
+ * committed manifests, with either package manager.
  *
  * The check reads the **installed** tree rather than the lockfile on
  * purpose: the lockfile records what was requested, the tree records what
- * was used.
+ * was used. It looks in both stores (`node_modules/.pnpm` for pnpm,
+ * `node_modules/.bun` for Bun), so a tree installed with either manager is
+ * verified by the same command.
  *
  * The expectations are **derived from the patch files**, not written down
  * here: a patch that is added, removed or changed is picked up without
@@ -181,6 +185,29 @@ export function storeNameOf(specifier: string): string {
 }
 
 /**
+ * The store directories an installer may have used.
+ *
+ * Two installers are supported and they put their store in different places:
+ *
+ * - **pnpm** keeps its store in `node_modules/.pnpm/`.
+ * - **Bun** keeps its store in `node_modules/.bun/`.
+ *
+ * Both name a directory the same way — a scoped package is flattened to
+ * `<scope>+<name>@<version>` — so one prefix search finds a package in
+ * either store.
+ *
+ * The check asks the **installed tree** what happened, so it has to look in
+ * both places: a tree installed with Bun must be verifiable by the same
+ * command, or the gate would only ever speak about one of them.
+ */
+export function installedStores(root: string = repositoryRoot): string[] {
+  return [
+    join(root, "node_modules", ".pnpm"),
+    join(root, "node_modules", ".bun"),
+  ];
+}
+
+/**
  * Find the installed directory of a package.
  *
  * pnpm's store keeps patched packages under a directory whose name carries
@@ -198,15 +225,16 @@ export function findInstalledPackage(
   specifier: string,
   root: string = repositoryRoot,
 ): string | null {
-  const store = join(root, "node_modules", ".pnpm");
-  if (!existsSync(store)) return null;
   const packageName = packageNameOf(specifier);
   const prefix = `${storeNameOf(specifier)}@`;
   const candidates: string[] = [];
-  for (const entry of readdirSync(store)) {
-    if (!entry.startsWith(prefix)) continue;
-    const candidate = join(store, entry, "node_modules", packageName);
-    if (existsSync(candidate)) candidates.push(candidate);
+  for (const store of installedStores(root)) {
+    if (!existsSync(store)) continue;
+    for (const entry of readdirSync(store)) {
+      if (!entry.startsWith(prefix)) continue;
+      const candidate = join(store, entry, "node_modules", packageName);
+      if (existsSync(candidate)) candidates.push(candidate);
+    }
   }
   // The patched directory is the one whose store name carries the patch
   // hash; the plain one is what `pnpm patch-commit` leaves behind.
@@ -261,12 +289,12 @@ export function checkPatches({
 /**
  * The sentence an unpatched install gets.
  *
- * It names the cause, because the cause is not obvious: an install with Bun
- * succeeds and the tree looks complete. The remedy is a reinstall with the
- * package manager the repository locks with.
+ * It names the cause, because the cause is not obvious: the install
+ * succeeded and the tree looks complete. The remedy is a reinstall with the
+ * package manager whose lockfile the tree was meant to come from.
  */
 export function unpatchedRemedy(packageName: string): string {
-  return `${packageName} is installed without the repository's patch. Bun's installer does not apply pnpm's patchedDependencies, so an install performed with Bun leaves the bundled glob implementation in place. Run "pnpm install --frozen-lockfile" to get the patched tree.`;
+  return `${packageName} is installed without the repository's patch. Both supported installers apply it (Bun since 1.4.5, which reads pnpm-workspace.yaml), so an unpatched tree means the install did not come from the committed manifests. Run "pnpm install --frozen-lockfile" (or "bun install --frozen-lockfile") to get the patched tree.`;
 }
 
 /**

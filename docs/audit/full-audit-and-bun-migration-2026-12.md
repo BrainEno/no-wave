@@ -2300,6 +2300,109 @@ watcher 的进程模型差别对测试套件不可见。它曾经不可见了很
 - **没有**改变 Bun 的 reload 行为本身：Bun 的 watcher 仍然替换进程、仍然截断 reload
   的异步关闭。仓库做的是**如实测量并建模**它，并让角色的行为在两个运行时下一致。
 
+### J.4m 第十二轮：包管理器的**双轨**（pnpm 保留，Bun 并列）与实测收益（T15，2026-12-04 实现）
+
+#### 1. 这一轮要解决的问题
+
+前面的十一轮把 **Bun 作为运行时**推到了门禁里，但**包管理器**这一层始终是 pnpm 独占：
+CI 里那句注释写着「Bun 无法独立解析本仓库的依赖，因为 `overrides` 里的
+`picomatch: workspace:@no-wave/glob-match@*` 没有 pnpm 之外的等价物」。
+
+这句话**在 Bun 1.4.5 上是错的**，而且是本轮要纠正的第一件事。
+
+#### 2. Bun 1.4.5 能读 `pnpm-workspace.yaml`——实测
+
+| 能力 | Bun 1.4.5 实测 |
+| --- | --- |
+| 读 `pnpm-workspace.yaml` 的 workspace / overrides / patchedDependencies / onlyBuiltDependencies | **是**；Bun 把它们投影进 `package.json` 的 `workspaces` / `overrides` / `patchedDependencies` / `packageExtensions` / `trustedDependencies` |
+| `overrides` 里的 `workspace:@no-wave/glob-match@*` | **是**：`node_modules/.bun/fdir@6.5.0/node_modules/picomatch -> ../../../../packages/glob-match`，与 pnpm 的解析结果一致 |
+| `patchedDependencies` | **是**：Bun 写出的 patched Prettier 里含 `@no-wave/glob-match`；旧结论「Bun 不应用补丁」来自检查器只搜 `.pnpm`，而 Bun 的 store 在 `.bun` |
+| 幂等 | **是**：第二次 `bun install --lockfile-only` 不改 `package.json`，也不改 `bun.lock` |
+| `packageExtensions` 的写法 | **只接受 specifier map**：`workspace:*` 或数组会被警告并忽略；workspace 包写 `"*"` 有效 |
+
+因此包管理器这一层**可以是双轨的**：pnpm 仍然是仓库的包管理器（`pnpm-lock.yaml` 是构建
+与发布用的锁文件，CI 仍然 `pnpm install --frozen-lockfile`），**同时** `bun.lock` 与
+`package.json` 里的镜像字段让同一棵树也能用 Bun 装出来。两者都提交，都被检查。
+
+#### 3. 落地的命令与门禁
+
+| 命令 | 作用 |
+| --- | --- |
+| `pnpm install:bun` | 用 `bun.lock` 装树（`--frozen-lockfile`） |
+| `pnpm bun:lock` | 重新解析并写出 `bun.lock` 与镜像字段 |
+| `pnpm bun:check` | 重新解析并与已提交文件比对；**不改工作树**，且证明 `pnpm-lock.yaml` 逐字未变 |
+
+`pnpm patches:check` 扩展为同时搜索 `node_modules/.pnpm` 与 `node_modules/.bun`，所以
+同一条命令对 pnpm 树和 Bun 树都成立。CI 新增 `bun-install` 作业（进入 required checks）：
+Bun 装树 → `pnpm bun:check` → `pnpm patches:check` → 两个 Bun 测试组。
+
+`scripts/portable-stack.ts` 原本把每个子进程硬编码为 `process.execPath`；现在整个栈
+（Web 构建、数据库迁移、API、Web、worker、outbox drain）可以用 `--runtime bun` 跑在
+Bun 上，默认行为不变（仍是启动它的那个运行时）。
+
+#### 4. 实测收益（同机、同树、同负载、可复现）
+
+Node.js 24.19.0 / Bun 1.4.5 / Linux x64 / **2 核**。根组每档跑**三轮、交替进行**、
+同一棵 pnpm 树、机器上没有别的负载：Node.js **655.9 / 633.2 / 637.5 s**（中位数 637.5），
+Bun **422.8 / 418.9 / 443.7 s**（中位数 422.8）。最后一对是最终代码；前两对取自实现仍在
+收尾的阶段，三对互相吻合。
+
+| 工作负载 | Node.js | Bun | 差异 |
+| --- | ---: | ---: | ---: |
+| **根测试组**（4315 用例 / 463 文件） | **637.5 s** | **422.8 s** | **−33.7 %（1.51×）** |
+| `api-unit`（969） | 99.0 s | 47.8 s | −51.7 % |
+| `web-http`（623） | 55.8 s | 22.2 s | −60.2 % |
+| `web`（335） | 121.9 s | 82.5 s | −32.3 % |
+| **冷装**（空 store） | **8.0 s** | **2.4 s** | **−70 %（3.3×）** |
+| Web 构建 | 15.3 s | 13.6 s | −11 % |
+| **API 冷启动**（到 `/health`） | **1180 ms** | **561 ms** | **−52 %** |
+| Web 冷启动 | 1387 ms | 774 ms | −44 % |
+
+两轮结果**完全一致**：4315 用例、**3833 通过 / 0 失败 / 482 跳过**、463 文件，两个运行时
+都一样。
+
+**稳态吞吐要连着客户端一起看。** API 的 `/health` 只有几百微秒的工作量，所以在 2 核机器上
+客户端与服务端共用瓶颈：
+
+| 服务端 | Node.js 客户端（c=8） | Bun 客户端（c=8） |
+| --- | ---: | ---: |
+| **Node.js** | 2653–2822 rps，p50 2.07–2.13 ms | 10 780–11 306 rps，p50 0.64–0.66 ms |
+| **Bun** | 3603–3904 rps，p50 1.58–1.65 ms | 17 073–17 678 rps，p50 0.43 ms |
+
+**读列，不读格**：Bun 服务端对 Node 客户端多答 **+36 %**，对 Bun 客户端多答 **+58 %**；
+而**客户端**对数字的影响远大于服务端——所以一个不注明客户端的吞吐数字不是测量。
+
+**结论**：**存在明显性能提升，但只在特定维度上。**
+
+- **有**：测试套件快约 **1/3**（开发者日常的主负载）、冷启动快约 **2 倍**（平台休眠后唤醒
+  的体感差异）、冷装快 **3.3 倍**、稳态吞吐快 **36 %–58 %**（视客户端而定）。
+- **无**：Web 构建只快约 **10 %**（Vite 构建的主体是运行时改变不了的工作）。
+
+这一节的数据**全部来自本轮的新实现**。§F.3 的表格是早期 pilot 的数据，两者不可混用：
+本轮修掉了当时 46 个 Bun 测试失败中的全部，所以 Bun 那一侧的**样本不同**——早期是在
+「Bun 跑不了这套测试」的状态下测的。
+
+#### 5. 这一轮量到的一个**运行时差异**
+
+Bun 下，一个**取消了 HTTP 请求并立刻退出**的进程，它的 socket 关闭**晚于**它的退出被
+报告：Node 的 teardown 在退出被报告时已经到达对端，Bun 的还没有。
+
+- **产品不受影响**：socket 确实被取消，也确实到达对端。
+- **测试受影响**：`apps/api/src/infrastructure/monitor-process.test.ts` 原本断言「子进程
+  退出后对端的连接计数已经是 0」。在 Bun 下这依赖两个**互相独立**的事件的先后顺序，
+  实测 5 次里失败 3 次。修法是**等**那个事件（同一个 2 秒预算内），而不是假定它已经
+  发生——断言语义不变，只是观测点变成显式的。
+
+这条差异**没有**进能力表：能力表记的是**产品依赖**的能力，而产品并不依赖「对端先看到
+关闭还是先看到退出」这个顺序。差异写在这里、写进测试的注释、写进 README，而不是被藏起来。
+
+#### 6. 这一轮**没有**证明的事
+
+- **没有**证明 Windows 上的 Bun 安装路径：沙箱没有 Windows；`windows-capabilities` 作业
+  仍只验证 Windows 独有的能力。
+- **没有**改变 Bun 的 watcher 进程模型（J.4l 的结论不变）。
+- **没有**让 Node 门禁变得宽松：Node 仍是 required check，Bun 的两个作业也进了门禁。
+
 ### J.5 代码证据索引
 
 | 结论 | 位置 |

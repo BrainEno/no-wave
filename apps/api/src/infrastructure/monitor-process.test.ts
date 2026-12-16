@@ -48,7 +48,19 @@ test("two actual monitor processes serialize the whole scrape and SIGTERM cancel
   assert.equal(JSON.parse(blocked.stderr).code, "state_locked"); assert.equal(hits, 1);
   const at = performance.now(); first.process.kill("SIGTERM");
   assert.deepEqual(await first.done, [3, null]); assert.ok(performance.now() - at < 2000);
-  assert.equal(JSON.parse(first.stderr).code, "cancelled"); assert.equal(active, 0);
+  assert.equal(JSON.parse(first.stderr).code, "cancelled");
+  // The cancelled socket must reach the peer. The peer observes that close
+  // as its **own** event, and the two runtimes order it differently against
+  // the child's exit: Node's teardown has already reached the peer by the
+  // time the exit is reported, Bun's has not. The claim under test is that
+  // the socket was cancelled rather than leaked, so the observation waits
+  // for the close — within the budget the child's exit already had — instead
+  // of depending on which of two independent events arrives first.
+  const closeDeadline = Date.now() + 2000;
+  while (active !== 0 && Date.now() < closeDeadline) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(active, 0, "the cancelled socket must reach the peer");
   assert.equal(existsSync(state), false); assert.equal(existsSync(state + ".lock"), false);
   stalled = false;
   const resumed = child(["check", ...options]); assert.deepEqual(await resumed.done, [1, null]);

@@ -204,6 +204,29 @@ test("the Bun gate runs the Web group, so a Web-only incompatibility cannot hide
   assert.match(job, /runtime:web-parity/);
 });
 
+test("the Bun install path is a gate of its own", () => {
+  // Bun is a **second package manager** here, not only a second runtime. The
+  // claim is only worth something if something checks it, and the three
+  // failure modes are all silent: a tree without the patches looks complete,
+  // a stale `bun.lock` installs a different tree, and a resolution that
+  // moved pnpm's lockfile would mean the two managers no longer describe
+  // the same thing.
+  const job = workflow.slice(
+    workflow.indexOf("  bun-install:"),
+    workflow.indexOf("^  [a-z-]+:$", workflow.indexOf("  bun-install:") + 20),
+  );
+  assert.ok(job.length > 0, "the bun-install job must exist");
+  assert.match(job, /oven-sh\/setup-bun/);
+  // The install from the committed lockfile.
+  assert.match(job, /bun install --frozen-lockfile/);
+  // The lockfile is in step with the manifests.
+  assert.match(job, /pnpm bun:check/);
+  // And the patches are really in the tree Bun installed.
+  assert.match(job, /pnpm patches:check/);
+  // The gate is a merge blocker, not a report.
+  assert.match(workflow, /- bun-install/);
+});
+
 test("the local development chain under Bun is a gate of its own", () => {
   // The tests under Bun are not the same thing as the chain under Bun: the
   // tests start a role directly, and the chain starts it through a
@@ -242,6 +265,11 @@ test("the Bun gates are merge blockers, and so is the Node gate", () => {
     gate,
     /^      - bun-dev-chain$/m,
     "the development chain under Bun has to be part of the gate",
+  );
+  assert.match(
+    gate,
+    /^      - bun-install$/m,
+    "the Bun install path has to be part of the gate",
   );
   assert.match(gate, /^      - verify$/m);
 });
