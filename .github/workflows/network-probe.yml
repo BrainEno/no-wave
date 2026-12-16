@@ -18,6 +18,11 @@ name: Network probe
 # greeting, sends EHLO, and quits — see `scripts/host-network-probe.ts`.
 on:
   workflow_dispatch:
+  push:
+    # A push is how the answer is obtained the first time: the evidence has to
+    # come from a real hosted runner, and a push is the only trigger that runs
+    # a workflow file that has not reached the default branch yet.
+    branches: ["main", "arena/**"]
   schedule:
     # Weekly, at an off-peak minute. A weekly cadence is enough to notice a
     # change in the runner network, and it keeps the workflow's own cost at
