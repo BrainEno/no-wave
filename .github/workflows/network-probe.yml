@@ -1,0 +1,57 @@
+name: Network probe
+
+# A deployment qualification probe, not a build gate.
+#
+# The question it answers is factual and it cannot be answered from a
+# document: *can a GitHub-hosted runner open an SMTP conversation with a
+# relay?* The zero-cost deployment path uses a scheduled workflow to run the
+# outbox drain, and the drain delivers account mail over SMTP. If a hosted
+# runner cannot reach a relay, that path has no mail and the deployment
+# design has to change.
+#
+# It is deliberately separate from `ci.yml`: this workflow touches the
+# network in a way a correctness gate must not, it runs on a schedule rather
+# than on a push, and its result is evidence to be recorded, not a red cross
+# on a pull request.
+#
+# The probe sends no mail and offers no credentials. It connects, reads the
+# greeting, sends EHLO, and quits — see `scripts/host-network-probe.ts`.
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly, at an off-peak minute. A weekly cadence is enough to notice a
+    # change in the runner network, and it keeps the workflow's own cost at
+    # zero on a public repository.
+    - cron: "23 4 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  smtp:
+    name: Can a hosted runner reach an SMTP relay?
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Probe the relay
+        # The exit code is recorded rather than allowed to fail the job: a
+        # host that cannot reach SMTP is a *finding* about the environment,
+        # and the finding is the output of this workflow. A non-zero exit
+        # here would only say that the finding is the finding.
+        continue-on-error: true
+        run: node scripts/host-network-probe.ts
+      - name: Record the outcome
+        run: |
+          {
+            echo "### SMTP reachability from a GitHub-hosted runner"
+            echo
+            echo "Probe date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo
+            echo '```json'
+            node scripts/host-network-probe.ts
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
