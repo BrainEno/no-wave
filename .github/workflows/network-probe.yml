@@ -43,12 +43,26 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Probe the relay
-        # The exit code is recorded rather than allowed to fail the job: a
-        # host that cannot reach SMTP is a *finding* about the environment,
-        # and the finding is the output of this workflow. A non-zero exit
-        # here would only say that the finding is the finding.
+        # The result is written to a file first, so the evidence survives
+        # whether or not the step itself succeeded. A host that cannot reach
+        # SMTP is a *finding* about the environment, and the finding is the
+        # output of this workflow — so the step is allowed to fail without
+        # making the finding disappear.
         continue-on-error: true
-        run: node scripts/host-network-probe.ts
+        run: |
+          set +e
+          node scripts/host-network-probe.ts | tee smtp-probe.jsonl
+          echo "exit_code=$?" | tee -a smtp-probe.jsonl
+          exit 0
+      - name: Publish the result
+        # An artifact rather than only a log line: the job log is the first
+        # thing a retention policy takes away, and this measurement is
+        # supposed to survive long enough to be compared against a later run.
+        uses: actions/upload-artifact@v4
+        with:
+          name: smtp-probe-${{ github.run_id }}
+          path: smtp-probe.jsonl
+          if-no-files-found: error
       - name: Record the outcome
         run: |
           {
@@ -57,6 +71,6 @@ jobs:
             echo "Probe date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo
             echo '```json'
-            node scripts/host-network-probe.ts
+            cat smtp-probe.jsonl
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
