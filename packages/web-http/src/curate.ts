@@ -2,7 +2,7 @@ import type { ApiProxyConfig } from "./api.ts";
 import { readLimitedJson } from "./body.ts";
 import { forwardAuthoringRequest } from "./forward.ts";
 import { errorResponse } from "./http.ts";
-import { isSameOriginMutation } from "./policy.ts";
+import { isSameOriginRequest } from "./policy.ts";
 
 /**
  * The editorial shelf (`/api/authoring/featured*`) (ADR 0016).
@@ -21,7 +21,7 @@ function methodOf(request: Request, allowed: readonly string[]): string | null {
 }
 
 function rejectCrossOrigin(request: Request): boolean {
-  return isSameOriginMutation(request.url, request.headers.get("origin"), request.headers.get("host")) === false;
+  return isSameOriginRequest(request) === false;
 }
 
 /** How many works a search for something to put on the shelf returns. */

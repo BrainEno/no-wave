@@ -7,7 +7,7 @@ import {
 } from "./api.ts";
 import { readLimitedBytes } from "./body.ts";
 import { errorResponse } from "./http.ts";
-import { isSameOriginMutation } from "./policy.ts";
+import { isSameOriginRequest } from "./policy.ts";
 import { forwardAuthoringRequest } from "./forward.ts";
 import { upstreamTransportFor } from "./upstream.ts";
 import { bufferedResponse } from "./upstream-response.ts";
@@ -19,7 +19,7 @@ function methodOf(request: Request, allowed: readonly string[]): string | null {
 }
 
 function rejectCrossOrigin(request: Request): boolean {
-  return isSameOriginMutation(request.url, request.headers.get("origin"), request.headers.get("host")) === false;
+  return isSameOriginRequest(request) === false;
 }
 
 /**
@@ -169,7 +169,7 @@ export async function handlePublicMediaRequest(
  * *before* the body is read.
  */
 export async function handleMediaUploadRequest(request: Request, config: ApiProxyConfig = {}): Promise<Response> {
-  if (!isSameOriginMutation(request.url, request.headers.get("origin"), request.headers.get("host"))) {
+  if (!isSameOriginRequest(request)) {
     return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
   }
 

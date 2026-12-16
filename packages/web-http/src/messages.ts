@@ -2,7 +2,7 @@ import type { ApiProxyConfig } from "./api.ts";
 import { readLimitedJson } from "./body.ts";
 import { errorResponse } from "./http.ts";
 import { forwardAuthoringRequest } from "./forward.ts";
-import { isSameOriginMutation } from "./policy.ts";
+import { isSameOriginRequest } from "./policy.ts";
 
 /** Browser-facing conversation reads and writes. The API remains responsible
  * for authorization; this proxy validates inputs and preserves upstream errors. */
@@ -208,12 +208,7 @@ export async function handleConversationReadRequest(
   if (request.method !== "PUT") {
     return errorResponse("METHOD_NOT_ALLOWED", "Only PUT is supported for marking a conversation read.", 405);
   }
-  if (!isSameOriginMutation(
-    request.url,
-    request.headers.get("origin"),
-    request.headers.get("host"),
-    request.headers.get("x-forwarded-proto"),
-  )) {
+  if (!isSameOriginRequest(request)) {
     return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
   }
   if (!isConversationId(params.conversationId)) {
@@ -380,12 +375,7 @@ function preflight(request: Request): Response | null {
   const wrongMethod = requirePost(request);
   if (wrongMethod) return wrongMethod;
 
-  const sameOrigin = isSameOriginMutation(
-    request.url,
-    request.headers.get("origin"),
-    request.headers.get("host"),
-    request.headers.get("x-forwarded-proto"),
-  );
+  const sameOrigin = isSameOriginRequest(request);
   if (!sameOrigin) {
     return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
   }

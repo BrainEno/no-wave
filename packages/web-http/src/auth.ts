@@ -8,7 +8,7 @@ import {
 import { readLimitedJson } from "./body.ts";
 import { clearedTokenCookieHeaders, refreshTokenFrom, tokenCookieHeaders } from "./cookies.ts";
 import { errorResponse, isRecord, jsonResponse, safeApiError } from "./http.ts";
-import { isSameOriginMutation, isTokenEnvelope } from "./policy.ts";
+import { isSameOriginRequest, isTokenEnvelope } from "./policy.ts";
 import { parseRetryAfterSeconds } from "./retry-after.ts";
 import { isRefreshFailure, refreshFailureResponse, resolveSessionRefresh } from "./session-refresh.ts";
 import { upstreamTransportFor } from "./upstream.ts";
@@ -77,7 +77,7 @@ export async function handleAuthRequest(
   if (!isAuthAction(action) && !isIdentityAction(action)) {
     return errorResponse("NOT_FOUND", "The authentication route was not found.", 404);
   }
-  if (!isSameOriginMutation(request.url, request.headers.get("origin"), request.headers.get("host"), request.headers.get("x-forwarded-proto"))) {
+  if (!isSameOriginRequest(request)) {
     return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
   }
 

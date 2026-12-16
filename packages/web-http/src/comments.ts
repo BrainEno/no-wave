@@ -2,7 +2,7 @@ import type { ApiProxyConfig } from "./api.ts";
 import { readLimitedJson } from "./body.ts";
 import { errorResponse } from "./http.ts";
 import { forwardAuthoringRequest } from "./forward.ts";
-import { isSameOriginMutation } from "./policy.ts";
+import { isSameOriginRequest } from "./policy.ts";
 
 /**
  * Article comments — the browser-facing proxy for a migrated public page's only
@@ -97,11 +97,7 @@ export async function handleArticleCommentsRequest(
   }
 
   if (method === "POST") {
-    const sameOrigin = isSameOriginMutation(
-      request.url,
-      request.headers.get("origin"),
-      request.headers.get("host"),
-    );
+    const sameOrigin = isSameOriginRequest(request);
     if (!sameOrigin) {
       return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
     }
@@ -162,11 +158,7 @@ export async function handleCommentUpdateRequest(
   if (request.method !== "PATCH") {
     return errorResponse("METHOD_NOT_ALLOWED", "Only PATCH is supported for a comment.", 405);
   }
-  const sameOrigin = isSameOriginMutation(
-    request.url,
-    request.headers.get("origin"),
-    request.headers.get("host"),
-  );
+  const sameOrigin = isSameOriginRequest(request);
   if (!sameOrigin) {
     return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
   }

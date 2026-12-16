@@ -2,7 +2,7 @@ import type { ApiProxyConfig } from "./api.ts";
 import { AUTHORING_ARTICLE_ID_PATTERN, AUTHORING_EXPECTED_ACTOR_HEADER, authoringRestoreArticlePath, isAuthoringLocale } from "./authoring.ts";
 import { forwardAuthoringRequest as forwardPrivateRequest } from "./forward.ts";
 import { errorResponse as privateError } from "./http.ts";
-import { isSameOriginMutation } from "./policy.ts";
+import { isSameOriginRequest } from "./policy.ts";
 
 function catalogueResponse(response: Response): Response {
   response.headers.set("x-robots-tag", "noindex, nofollow");
@@ -62,7 +62,7 @@ export async function handleCatalogueArticleRequest(request: Request, params: { 
 /** Restrict a restore to the account that actually reviewed the directory entry. */
 export async function handleCatalogueRestoreRequest(request: Request, params: { id: string }, config: ApiProxyConfig = {}): Promise<Response> {
   if (request.method !== "POST") return errorResponse("METHOD_NOT_ALLOWED", "Only POST is supported for restoring a catalogue work.", 405);
-  if (!isSameOriginMutation(request.url, request.headers.get("origin"), request.headers.get("host"))) return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
+  if (!isSameOriginRequest(request)) return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
   const actor = catalogueActor(request), locale = catalogueEdition(request, params.id);
   if (!actor || !locale) return errorResponse("BAD_USER_INPUT", "A valid expected account, article ID and locale are required.", 400);
   return forwardAuthoringRequest(request, authoringRestoreArticlePath(params.id, locale), "POST", config, undefined, undefined, actor);

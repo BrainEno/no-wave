@@ -212,6 +212,7 @@ export {
   REFRESH_TOKEN_COOKIE,
   SESSION_MARKER_COOKIE,
   isSameOriginMutation,
+  isSameOriginRequest,
   isTokenEnvelope,
   safeRedirectPath,
   setIdempotencyKeyHeader,
