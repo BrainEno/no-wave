@@ -15,6 +15,7 @@ This repository is the independent implementation of no-wave's Web and API produ
 - [Current implementation status](#current-implementation-status)
 - [Prerequisites](#prerequisites)
 - [Node.js or Bun: choosing the runtime](#nodejs-or-bun-choosing-the-runtime)
+- [Running the whole chain under Bun](#running-the-whole-chain-under-bun)
 - [Persistence runtime and deployment guidance](#persistence-runtime-and-deployment-guidance)
 - [Observability](#observability)
 - [Local development](#local-development)
@@ -98,7 +99,23 @@ The structured engineering review, architectural decisions, and roadmap live in 
 - **Node.js 24.x**, pinned by `package.json#engines` and CI. Node.js **24.15.0 or newer is recommended** for the SQLite provider because `node:sqlite` is a release-candidate API before that minor.
 - **pnpm 10**, pinned by `packageManager`. Run `corepack enable` once if `pnpm` is not on your `PATH`.
 - **Docker Desktop / Docker Engine**, only for the optional local PostgreSQL profile and container-image checks. The default SQLite path does not need Docker.
-- **Bun 1.4.x**, **only** if you intend to run a role under Bun. Every role runs under Node.js 24.x by default, so Bun is an alternative, not a requirement. Install it with `npm install --global bun@1.4.5` or `curl -fsSL https://bun.sh/install | bash`, then confirm it with `bun --version`.
+- **Bun 1.4.5 or newer in the 1.4 line**, **only** if you intend to run the chain under Bun. Every role runs under Node.js 24.x by default, so Bun is an alternative, not a requirement — but it is a **supported** alternative, and the [whole chain](#running-the-whole-chain-under-bun) runs on it. Install it with `npm install --global bun@1.4.5` or `curl -fsSL https://bun.sh/install | bash`, then confirm it with `bun --version`. Bun **1.4.5** is the minimum because that is the version that learned to read `pnpm-workspace.yaml` and apply the repository's four local patches.
+
+### Two package managers: pnpm and Bun
+
+This repository installs with **pnpm**, and that has not changed. `pnpm-lock.yaml` is the lockfile the repository is built and released with, and CI installs with `pnpm install --frozen-lockfile`.
+
+Bun is a **second, equally supported** way to install the same tree. `bun.lock` is committed beside `pnpm-lock.yaml`, and `package.json` carries the fields Bun projects out of `pnpm-workspace.yaml` (`workspaces`, `overrides`, `patchedDependencies`, `packageExtensions`, `trustedDependencies`) so a checkout is installable with Bun without migrating it first.
+
+|                        | pnpm                             | Bun                                 |
+| ---------------------- | -------------------------------- | ----------------------------------- |
+| Lockfile               | `pnpm-lock.yaml`                 | `bun.lock`                          |
+| Install                | `pnpm install --frozen-lockfile` | `bun install --frozen-lockfile`     |
+| Store on disk          | `node_modules/.pnpm`             | `node_modules/.bun`                 |
+| Workspace file read    | `pnpm-workspace.yaml`            | `pnpm-workspace.yaml` (since 1.4.5) |
+| The four local patches | applied                          | applied (since 1.4.5)               |
+
+Neither lockfile is derived from the other by this repository: both are produced from the same `pnpm-workspace.yaml` and the same `package.json`, and `pnpm bun:check` proves that resolving with Bun leaves `pnpm-lock.yaml` byte-for-byte unchanged.
 
 ## Node.js or Bun: choosing the runtime
 
@@ -112,9 +129,9 @@ pnpm dev --runtime bun      # Bun
 NW_RUNTIME=bun pnpm dev     # the same choice, stated in the environment
 ```
 
-`--runtime` names the runtime on the command line and `NW_RUNTIME` names it in the environment; the command line wins. `pnpm dev --runtime bun` moves the **API** and the **notification worker** onto Bun. The Web tier's *development* server stays on Node.js on purpose: it is a Vite process, and Vite's plugin host is a Node.js API. `pnpm runtime:inventory` prints which roles are switchable and which are fixed.
+`--runtime` names the runtime on the command line and `NW_RUNTIME` names it in the environment; the command line wins. `pnpm dev --runtime bun` moves the **API** and the **notification worker** onto Bun. The Web tier's _development_ server stays on Node.js on purpose: it is a Vite process, and Vite's plugin host is a Node.js API. `pnpm runtime:inventory` prints which roles are switchable and which are fixed.
 
-The two runtimes' **watchers** differ in a way that reaches the roles' shutdown, so the roles answer it the same way under both: a role that has released everything it held ends its own process. Node's watcher runs the program in a process of its own, so a finished program ends there; Bun's watcher runs the program **in the watcher's own process** on POSIX, so the watcher's file handle would otherwise keep it alive — and it keeps it alive on Windows too. Bun also replaces that process as soon as a reload's signal arrives, so a reload cuts an asynchronous shutdown short — the report of a *supervisor's* shutdown is complete under both runtimes, and the report of a *reload* is not. On Windows **neither** runtime waits for a shutdown: a signal cannot be delivered to another process there, so `SIGTERM` terminates the program outright. `pnpm runtime:doctor` prints the differences as they are measured on your machine; [ADR 0060](docs/architecture/decisions/0060-runtime-neutral-launcher-and-staged-bun-migration.md) records them.
+The two runtimes' **watchers** differ in a way that reaches the roles' shutdown, so the roles answer it the same way under both: a role that has released everything it held ends its own process. Node's watcher runs the program in a process of its own, so a finished program ends there; Bun's watcher runs the program **in the watcher's own process** on POSIX, so the watcher's file handle would otherwise keep it alive — and it keeps it alive on Windows too. Bun also replaces that process as soon as a reload's signal arrives, so a reload cuts an asynchronous shutdown short — the report of a _supervisor's_ shutdown is complete under both runtimes, and the report of a _reload_ is not. On Windows **neither** runtime waits for a shutdown: a signal cannot be delivered to another process there, so `SIGTERM` terminates the program outright. `pnpm runtime:doctor` prints the differences as they are measured on your machine; [ADR 0060](docs/architecture/decisions/0060-runtime-neutral-launcher-and-staged-bun-migration.md) records them.
 
 ### Start the Web server under Bun
 
@@ -158,12 +175,12 @@ pnpm runtime:capabilities # prove the capability table is still true
 
 The gate reports **four** states, and the distinction between them is the point:
 
-| State | What it means |
-| --- | --- |
-| **PASS** | Measured under both runtimes; everything matched. |
-| **FAIL** | Measured; something did not match. The report names the value, the expectation and the difference. |
-| **SKIP** | **This platform cannot measure it**, so the question was never asked. The report lists every skipped capability by name and says so at the end — a skipped check never reads like a passed one. |
-| **ERROR** | The measurement could **not** be made: the probe threw, the runtime hung, or the runtime never started. |
+| State     | What it means                                                                                                                                                                                   |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **PASS**  | Measured under both runtimes; everything matched.                                                                                                                                               |
+| **FAIL**  | Measured; something did not match. The report names the value, the expectation and the difference.                                                                                              |
+| **SKIP**  | **This platform cannot measure it**, so the question was never asked. The report lists every skipped capability by name and says so at the end — a skipped check never reads like a passed one. |
+| **ERROR** | The measurement could **not** be made: the probe threw, the runtime hung, or the runtime never started.                                                                                         |
 
 A value that was **never measured**, a value measured with the **wrong type**, a probe that produced **no result** and a probe that **failed to run** are four different things, and none of them is allowed to pass. The SQLite release probe reports what happened to the database's **file** — `released`, `busy` (the reported Bun-on-Windows defect: the file stays locked), `failed` or `unknown` — because the exit code is 0 whether the file was released or not. It is measured on Windows only: on POSIX an open file can still be removed, so the question has no answer there. The gate also compares the two runtimes **against each other**, so a difference nobody wrote down is reported even where the table already describes a known difference.
 
@@ -173,7 +190,180 @@ The measurement also showed that **the platform is part of the answer**: Bun's `
 
 The platform also **changes the shape of a difference**: the `watch-exit` capability exists on POSIX and on Windows alike — Bun's watcher keeps the program alive on both — and Windows **adds** one of its own: a signal cannot be delivered to another process there, so neither runtime waits for a finished shutdown.
 
-`pnpm runtime:parity` compares what the two runtimes *answer*; `pnpm runtime:api-wire-parity` and `pnpm runtime:web-wire-parity` compare the bytes on the wire for the requests that never reach the application.
+`pnpm runtime:parity` compares what the two runtimes _answer_; `pnpm runtime:api-wire-parity` and `pnpm runtime:web-wire-parity` compare the bytes on the wire for the requests that never reach the application.
+
+## Running the whole chain under Bun
+
+This is the **standard, complete flow** for running no-wave on [Bun](https://bun.sh): the install, the configuration, the database, the API, the Web tier, the tests, and what to do when one of them fails.
+
+**pnpm stays.** pnpm is still this repository's package manager — `pnpm-lock.yaml` is the lockfile the repository is built and released with, and CI installs with `pnpm install --frozen-lockfile`. Bun is a **second, equally supported** way to install and to run, not a replacement: `bun.lock` is committed beside `pnpm-lock.yaml`, and the two describe the same manifests. Nothing here removes or weakens the pnpm path.
+
+### 1. Prerequisites
+
+| What        | Version                               | Why                                                                                                              |
+| ----------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| **Node.js** | **24.x** (`package.json#engines`, CI) | Still required: `node scripts/preflight.cjs`, the build tooling and the tests' reference runner are Node's.      |
+| **pnpm**    | **10** (`packageManager`)             | The package manager the repository installs with. `corepack enable` once if it is not on your `PATH`.            |
+| **Bun**     | **1.4.5 or newer in the 1.4 line**    | The runtime for the Bun chain. `npm install --global bun@1.4.5`, or `curl -fsSL https://bun.sh/install \| bash`. |
+| **Docker**  | optional                              | Only for the PostgreSQL profile. The default SQLite path needs none.                                             |
+
+```sh
+node --version      # v24.x
+pnpm --version      # 10.x
+bun --version       # 1.4.5 or newer
+```
+
+> **Bun 1.4.5 is the minimum, and the reason is specific.** Bun learned to read `pnpm-workspace.yaml` — the workspace globs, the `overrides`, the `patchedDependencies` and the trusted dependencies — in **1.4.5**. An earlier Bun consumed `pnpm-lock.yaml` but left the repository's **four local patches** unapplied, so the tooling silently ran with a different glob engine than the application. Bun 1.4.5 applies them, and `pnpm patches:check` verifies it in whichever tree is installed.
+
+### 2. Install with Bun
+
+```sh
+bun install --frozen-lockfile
+```
+
+That installs from the committed `bun.lock`. The same tree can be produced by pnpm:
+
+```sh
+pnpm install --frozen-lockfile
+```
+
+**The two trees are different on disk and equivalent in content.** pnpm keeps its store in `node_modules/.pnpm`, Bun in `node_modules/.bun`; both flatten a scoped name the same way. Every tool in this repository works with either — the patch check in particular looks in **both** stores, so `pnpm patches:check` is the same command whichever one installed the tree.
+
+Verify the install immediately:
+
+```sh
+pnpm patches:check     # "All 4 repository patches are applied to the installed tree."
+```
+
+### 3. Keep the two lockfiles in step
+
+Bun's lockfile and the manifest mirror are **generated artifacts**, and the repository checks that they still match the manifests:
+
+```sh
+pnpm bun:check         # resolves with Bun and compares; exits non-zero on drift
+pnpm bun:lock          # regenerates bun.lock and the mirror in package.json
+```
+
+`pnpm bun:check` never leaves the working tree modified: it resolves, compares, and puts the committed files back. It is also the check that proves **pnpm's lockfile is unaffected** by Bun's resolution — if Bun's resolution changed `pnpm-lock.yaml`, the check fails.
+
+### 4. Configure
+
+The configuration is the **same** for both runtimes, and it is generated by the same command:
+
+```sh
+pnpm setup:local
+```
+
+This writes `.env.local` with the SQLite provider, a generated `AUTH_JWT_SECRET`, and an **independent** `BFF_CLIENT_ADDRESS_SECRET` — the address key is never the JWT key. See [Local development](#local-development) for what it writes and how to reset it.
+
+### 5. Database
+
+```sh
+pnpm db:migrate        # creates apps/api/data/no-wave.sqlite
+```
+
+The migration runs under whichever runtime starts it, and the schema it produces is the same one.
+
+### 6. The whole product, on Bun
+
+```sh
+pnpm stack:check:bun    # start, probe everything, stop; exit code 0 means every check passed
+pnpm stack:start:bun    # the same, kept running until Ctrl+C
+```
+
+That one command is the **entire chain on Bun**: it builds the Web client, migrates the database, and starts the API, the Web server and (with PostgreSQL) the notification worker — every child process on Bun. It then walks the product the way a visitor does: register, sign in through the Web tier's cookie boundary, write and publish, read the published page as server-rendered HTML, comment as a second reader, and drain the notification outbox. The runtime it used is printed before the report and is part of the `--json` payload.
+
+The equivalent spellings, if you prefer to be explicit:
+
+```sh
+pnpm stack:check --runtime bun     # the command line names the runtime
+NW_RUNTIME=bun pnpm stack:check    # the environment names the runtime
+```
+
+`--runtime` wins over `NW_RUNTIME`. The default is unchanged: `pnpm stack:check` runs on Node.js, exactly as before.
+
+### 7. Development, with the API and the worker on Bun
+
+```sh
+pnpm dev --runtime bun      # the API and the notification worker on Bun
+```
+
+The Web tier's _development_ server stays on Node.js on purpose — it is a Vite process, and Vite's plugin host is a Node.js API. The **production** Web server runs on Bun; see [Start the Web server under Bun](#start-the-web-server-under-bun).
+
+### 8. Tests on Bun
+
+The test suite is written in `node:test`. Bun runs those files through its own runner, with the file list coming from **the same discovery** the Node runner uses, so both runners execute exactly the same files.
+
+```sh
+bun scripts/test-bun.ts root        # the whole root group
+bun scripts/test-bun.ts api-unit
+bun scripts/test-bun.ts api-integration
+bun scripts/test-bun.ts web-http
+bun scripts/test-bun.ts web
+```
+
+or, through the package scripts:
+
+```sh
+pnpm test:bun:full        # bun scripts/test-bun.ts root
+pnpm test:bun             # bun scripts/test-bun.ts web-http
+```
+
+**Node remains the gate.** `pnpm test` is unchanged and is what CI enforces. The Bun run is a _second_ opinion: it must be green before it can be trusted, and it currently is — see [Bun on this repository](#bun-on-this-repository) for the measured results.
+
+### 9. When something fails
+
+| Symptom                                                                             | What it means                                                                                                | What to do                                                                                                                                                                                                     |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Bun is not available. Put bun on PATH, or point NW_BUN_BINARY at the binary.`      | The requested runtime is not installed, or `NW_BUN_BINARY` points at something that is not executable.       | Install Bun 1.4.5, or fix the path. The error is raised **before** anything is spawned, so no half-started stack is left behind.                                                                               |
+| `bun.lock does not match the manifests.`                                            | The manifests changed without `bun.lock` being regenerated.                                                  | `pnpm bun:lock`, then commit the result.                                                                                                                                                                       |
+| `<package> is installed without the repository's patch.`                            | The tree did not come from the committed manifests — usually a partial install, or Bun older than 1.4.5.     | `pnpm install --frozen-lockfile` (or `bun install --frozen-lockfile`) and re-run `pnpm patches:check`.                                                                                                         |
+| `pnpm-lock.yaml changed while Bun resolved the manifests.`                          | The two managers disagree about the tree. That is never expected.                                            | Run `pnpm install --frozen-lockfile`, then `pnpm bun:lock`, and open an issue with the output.                                                                                                                 |
+| The API starts without its local configuration under Bun.                           | Bun accepts `--env-file-if-exists` and **ignores it silently** — the flag loads nothing and raises nothing.  | Start the role through `scripts/run.ts` (`NW_RUNTIME=bun pnpm --filter @no-wave/api start`), which loads `.env` and `.env.local` identically under both runtimes.                                              |
+| A watcher does not exit on Ctrl+C.                                                  | Bun's watcher runs the program **in the watcher's own process** on POSIX, so it keeps the file handle alive. | The role answers it: a role that has released everything it held ends its own process. `pnpm runtime:doctor` prints this and the other differences as they are measured on your machine.                       |
+| `bun install` warns `expected a version, a tag, a git repository or a tarball URL`. | The `packageExtensions` mirror in `package.json` holds a specifier Bun cannot use.                           | The committed mirror uses the form Bun accepts (`"@no-wave/glob-match": "*"`). `workspace:*` and arrays are not accepted there — pnpm needs them, but pnpm reads `pnpm-workspace.yaml` and ignores the mirror. |
+
+### Bun on this repository
+
+These are the measurements of **this** implementation, taken on one machine with one tree, one workload and one command per row. Node.js is **24.19.0**, Bun is **1.4.5** (`1.4.5+a7733435c`), Linux x64, **2 cores**.
+
+The root group was run **three times per runtime, alternating**, on the same pnpm-installed tree, with nothing else running: Node.js **655.9 / 633.2 / 637.5 s** (median 637.5), Bun **422.8 / 418.9 / 443.7 s** (median 422.8). The last pair is the final code; the first two pairs were taken while the implementation was still settling, and all three agree.
+
+| Workload                                        |     Node.js |         Bun |          Difference |
+| ----------------------------------------------- | ----------: | ----------: | ------------------: |
+| **The root test group** — 4315 tests, 463 files | **637.5 s** | **422.8 s** | **−33.7 % (1.51×)** |
+| The `api-unit` group — 969 tests                |      99.0 s |      47.8 s |             −51.7 % |
+| The `web-http` group — 623 tests                |      55.8 s |      22.2 s |             −60.2 % |
+| The `web` group — 335 tests                     |     121.9 s |      82.5 s |             −32.3 % |
+| **Cold install** — empty store, full tree       |   **8.0 s** |   **2.4 s** |    **−70 % (3.3×)** |
+| Web build                                       |      15.3 s |      13.6 s |               −11 % |
+| **API cold start** to `/health`                 | **1180 ms** |  **561 ms** |           **−52 %** |
+| Web cold start to `/`                           |     1387 ms |      774 ms |               −44 % |
+
+**The answer to "is there a clear improvement?" is yes — for the workloads that dominate a developer's day, and no for the ones that do not.**
+
+- **The test suite is about a third faster**, and the runs are **identical**: 4315 tests, **3833 passed, 0 failed, 482 skipped**, 463 files, under both runtimes.
+- **Cold start is about twice as fast**, which is the difference a user feels on a platform that sleeps.
+- The **Web build is only about 10 % faster**, because Vite's build is dominated by work the runtime does not change.
+- **Steady-state throughput is the one row where the answer depends on who is asking.** The API's `/health` handler is a few hundred microseconds of work, so the client and the server share the bottleneck on a 2-core machine:
+
+  | Server      |            Node.js client (c=8) |                    Bun client (c=8) |
+  | ----------- | ------------------------------: | ----------------------------------: |
+  | **Node.js** | 2653–2822 rps, p50 2.07–2.13 ms | 10 780–11 306 rps, p50 0.64–0.66 ms |
+  | **Bun**     | 3603–3904 rps, p50 1.58–1.65 ms |      17 073–17 678 rps, p50 0.43 ms |
+
+  Read the columns, not the cells: a Bun server answers **+36 %** more requests than a Node server to a Node client, and **+58 %** more to a Bun client. The **client** changes the number far more than the server does, which is why a throughput figure without its client is not a measurement.
+
+**How to reproduce it.** The root group is one command per runtime, on the same tree:
+
+```sh
+time node scripts/test.ts root        # Node.js
+time bun scripts/test-bun.ts root     # Bun, the same files from the same discovery
+```
+
+The install numbers need an empty store — `rm -rf node_modules ~/.local/share/pnpm/store ~/.bun/install/cache` first — because a warm store measures the cache, not the installer. The cold-start numbers come from `pnpm stack:check` and `pnpm stack:check:bun`, which print the time each role took to answer.
+
+**One difference worth knowing about.** Under Bun, a process that cancels an HTTP request and exits immediately does not reach the peer before its exit is reported: the peer's "the connection closed" event arrives a moment later. Node's teardown has already reached the peer by then. The product is unaffected — the socket _is_ cancelled, and it does reach the peer — but a test that asserts on the peer's view has to wait for that event rather than assume it has already happened. `apps/api/src/infrastructure/monitor-process.test.ts` says so where it waits.
 
 ## Persistence runtime and deployment guidance
 
@@ -293,15 +483,15 @@ pnpm dev
 
 ### Verify and troubleshoot
 
-| Symptom | Likely cause | Fix |
-| --- | --- | --- |
-| `SQLite schema is not current` | Migrations were never applied. | `pnpm db:migrate`. |
-| `AUTH_JWT_SECRET is N bytes` | Empty or short secret. | `pnpm setup:local --force`. |
-| API startup reports `AUTH_JWT_*` or `/ready` reports auth unavailable | Missing or invalid authentication configuration. | Set a secret of at least 32 bytes, issuer and audience (and a valid TTL if configured), then restart. |
-| Port `4000` or `3000` is in use | Another dev process is running. | Stop it, or set `PORT` / `WEB_PORT`. |
-| Web page is empty while API steps pass | Web app is serving fixtures or cannot reach the API. | Check `API_BASE_URL=http://127.0.0.1:4000`, then run `pnpm check:local`. |
-| `pnpm dev` warns about an external database | A Neon/shared URL is exported or stored in `.env.local`. | Unset `DATABASE_URL` / `DATABASE_URL_UNPOOLED` and run `pnpm setup:local --force`. |
-| `fetch failed` against `localhost` | `localhost` resolved to `::1` while the API listens on IPv4. | Use `127.0.0.1` in `API_BASE_URL`. |
+| Symptom                                                               | Likely cause                                                 | Fix                                                                                                   |
+| --------------------------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| `SQLite schema is not current`                                        | Migrations were never applied.                               | `pnpm db:migrate`.                                                                                    |
+| `AUTH_JWT_SECRET is N bytes`                                          | Empty or short secret.                                       | `pnpm setup:local --force`.                                                                           |
+| API startup reports `AUTH_JWT_*` or `/ready` reports auth unavailable | Missing or invalid authentication configuration.             | Set a secret of at least 32 bytes, issuer and audience (and a valid TTL if configured), then restart. |
+| Port `4000` or `3000` is in use                                       | Another dev process is running.                              | Stop it, or set `PORT` / `WEB_PORT`.                                                                  |
+| Web page is empty while API steps pass                                | Web app is serving fixtures or cannot reach the API.         | Check `API_BASE_URL=http://127.0.0.1:4000`, then run `pnpm check:local`.                              |
+| `pnpm dev` warns about an external database                           | A Neon/shared URL is exported or stored in `.env.local`.     | Unset `DATABASE_URL` / `DATABASE_URL_UNPOOLED` and run `pnpm setup:local --force`.                    |
+| `fetch failed` against `localhost`                                    | `localhost` resolved to `::1` while the API listens on IPv4. | Use `127.0.0.1` in `API_BASE_URL`.                                                                    |
 
 ### One portable command
 
@@ -315,26 +505,26 @@ This repository ships one deployment path, not a platform manifest: the two cont
 
 ## Other checks and commands
 
-| Command | Effect |
-| --- | --- |
-| `pnpm typecheck` | Typecheck every workspace. |
-| `pnpm test` | Run the root unit and API contract test list. |
-| `pnpm test:routes` | Route-level Web smoke checks. |
-| `pnpm build` | Build the React Router Web app. |
-| `pnpm dev --api-only` / `--web-only` | `--api-only` starts API + worker; `--web-only` starts Web against an externally managed API/worker. |
-| `pnpm dev --runtime node\|bun` | Choose the runtime the API and the worker run under; `NW_RUNTIME` does the same from the environment. |
-| `pnpm dev --check --exit` | Probe, then stop every supervised process; used by CI. |
-| `pnpm runtime:doctor` | List the differences between Node.js and Bun, measured on this machine. |
-| `pnpm runtime:capabilities` | Measure every runtime capability under both runtimes and fail if the table is out of date. Reports PASS / FAIL / SKIP / ERROR; a skipped capability is never reported as a pass. `--json` for the machine-readable form, `--only <capability>` for one. |
-| `pnpm runtime:inventory` | List the runtime-bearing roles and say which ones are switchable. |
-| `pnpm runtime:parity` | Compare what the two runtimes answer, request by request. |
-| `pnpm runtime:api-wire-parity` | Compare the API's bytes on the wire under the two runtimes. |
-| `pnpm runtime:web-wire-parity` | Compare the Web tier's bytes on the wire under the two runtimes. |
-| `pnpm check:local --read-only` | Verify the chain without write probes. |
-| `pnpm verify:publish` | Verify writing-desk publish visibility without mail; prints article links. |
-| `pnpm openapi:check` | Prove the checked-in OpenAPI contract (`docs/api/openapi.json`) matches the API's route table. |
-| `pnpm openapi:write` | Regenerate that file after an intentional contract change. |
-| `pnpm contract:check` | Prove every path and method the Web builds is a route the API serves. |
+| Command                              | Effect                                                                                                                                                                                                                                                  |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm typecheck`                     | Typecheck every workspace.                                                                                                                                                                                                                              |
+| `pnpm test`                          | Run the root unit and API contract test list.                                                                                                                                                                                                           |
+| `pnpm test:routes`                   | Route-level Web smoke checks.                                                                                                                                                                                                                           |
+| `pnpm build`                         | Build the React Router Web app.                                                                                                                                                                                                                         |
+| `pnpm dev --api-only` / `--web-only` | `--api-only` starts API + worker; `--web-only` starts Web against an externally managed API/worker.                                                                                                                                                     |
+| `pnpm dev --runtime node\|bun`       | Choose the runtime the API and the worker run under; `NW_RUNTIME` does the same from the environment.                                                                                                                                                   |
+| `pnpm dev --check --exit`            | Probe, then stop every supervised process; used by CI.                                                                                                                                                                                                  |
+| `pnpm runtime:doctor`                | List the differences between Node.js and Bun, measured on this machine.                                                                                                                                                                                 |
+| `pnpm runtime:capabilities`          | Measure every runtime capability under both runtimes and fail if the table is out of date. Reports PASS / FAIL / SKIP / ERROR; a skipped capability is never reported as a pass. `--json` for the machine-readable form, `--only <capability>` for one. |
+| `pnpm runtime:inventory`             | List the runtime-bearing roles and say which ones are switchable.                                                                                                                                                                                       |
+| `pnpm runtime:parity`                | Compare what the two runtimes answer, request by request.                                                                                                                                                                                               |
+| `pnpm runtime:api-wire-parity`       | Compare the API's bytes on the wire under the two runtimes.                                                                                                                                                                                             |
+| `pnpm runtime:web-wire-parity`       | Compare the Web tier's bytes on the wire under the two runtimes.                                                                                                                                                                                        |
+| `pnpm check:local --read-only`       | Verify the chain without write probes.                                                                                                                                                                                                                  |
+| `pnpm verify:publish`                | Verify writing-desk publish visibility without mail; prints article links.                                                                                                                                                                              |
+| `pnpm openapi:check`                 | Prove the checked-in OpenAPI contract (`docs/api/openapi.json`) matches the API's route table.                                                                                                                                                          |
+| `pnpm openapi:write`                 | Regenerate that file after an intentional contract change.                                                                                                                                                                                              |
+| `pnpm contract:check`                | Prove every path and method the Web builds is a route the API serves.                                                                                                                                                                                   |
 
 ## Full local test suite
 

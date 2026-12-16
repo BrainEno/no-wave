@@ -23,6 +23,15 @@
  *   - **The React Router app, not the App Router.** The migration's target
  *     implementation is the one this starts.
  *
+ * **The runtime is selectable.** Every child used to be started with
+ * `process.execPath`, so the stack always ran on the runtime that started it —
+ * Node.js, because that is what the package scripts ran. The runtime is now a
+ * choice like any other: `--runtime node|bun` (or `NW_RUNTIME`) names it, and
+ * `scripts/lib/runtime-target.ts` resolves the binary. The default is still
+ * "the runtime that runs this script", so `pnpm stack:start` behaves exactly as
+ * it did before; `pnpm stack:start --runtime bun` runs the whole chain —
+ * Web build, database migration, API, Web and worker — on Bun.
+ *
  * The probe walks the product the way a visitor does: register, sign in through
  * the Web tier's cookie boundary, write and publish, read the published page as
  * server-rendered HTML, comment as a second reader, and — when PostgreSQL is
@@ -37,6 +46,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseJson, readJson } from "./lib/http-json.ts";
 import { resolveWebBuildCli } from "./lib/web-build-cli.ts";
+import {
+  describeRuntime,
+  parseRuntimeRequest,
+  runtimeRequestFrom,
+  resolveRuntime,
+  type RuntimeRequest,
+  type RuntimeResolution,
+} from "./lib/runtime-target.ts";
 
 export type CheckStatus = "pass" | "fail" | "skip";
 
@@ -132,6 +149,16 @@ export type StackOptions = {
   repositoryRoot: string;
   /** Start the long-lived notification worker (PostgreSQL only). */
   worker?: boolean;
+  /**
+   * The binary that runs every child process.
+   *
+   * It is resolved once, before anything starts, from the runtime the user
+   * asked for. The default is the runtime that runs this script, which is
+   * what every command did before the runtime became selectable.
+   */
+  runtimeBinary?: string;
+  /** The runtime the children run under, for the report. */
+  runtimeId?: RuntimeResolution["id"];
 };
 
 /**
@@ -325,9 +352,13 @@ export async function startPortableStack(
   options: StackOptions,
 ): Promise<PortableStack> {
   const root = options.repositoryRoot;
+  // Every child runs on the same binary. It is resolved here rather than in
+  // each spawn, so the whole chain runs on one runtime or the report is a
+  // lie.
+  const runtime = options.runtimeBinary ?? process.execPath;
   const build = await runOnce(
     "migrate",
-    [process.execPath, resolveWebBuildCli(root), "build"],
+    [runtime, resolveWebBuildCli(root), "build"],
     join(root, "apps/web-rr"),
     childEnvironment(portableStackEnvironment(options, "web")),
     300_000,
@@ -337,7 +368,7 @@ export async function startPortableStack(
 
   const migrate = await runOnce(
     "migrate",
-    [process.execPath, "src/persistence/migrate.ts"],
+    [runtime, "src/persistence/migrate.ts"],
     join(root, "apps/api"),
     childEnvironment(portableStackEnvironment(options, "api")),
     120_000,
@@ -351,7 +382,7 @@ export async function startPortableStack(
   const processes: ManagedProcess[] = [
     spawnManaged(
       "api",
-      [process.execPath, "src/server.ts"],
+      [runtime, "src/server.ts"],
       join(root, "apps/api"),
       childEnvironment(portableStackEnvironment(options, "api")),
     ),
@@ -360,7 +391,7 @@ export async function startPortableStack(
   processes.push(
     spawnManaged(
       "web",
-      [process.execPath, "server.ts"],
+      [runtime, "server.ts"],
       join(root, "apps/web-rr"),
       childEnvironment(portableStackEnvironment(options, "web")),
     ),
@@ -372,7 +403,7 @@ export async function startPortableStack(
     processes.push(
       spawnManaged(
         "worker",
-        [process.execPath, "src/persistence/notification-worker.ts"],
+        [runtime, "src/persistence/notification-worker.ts"],
         join(root, "apps/api"),
         childEnvironment(portableStackEnvironment(options, "worker")),
       ),
@@ -872,7 +903,10 @@ export async function probePortableStack(
       const inboxBefore = await inboxCount();
       const drain = await runOnce(
         "drain",
-        [process.execPath, "src/persistence/notification-drain.ts"],
+        [
+          stack.options.runtimeBinary ?? process.execPath,
+          "src/persistence/notification-drain.ts",
+        ],
         join(stack.options.repositoryRoot, "apps/api"),
         childEnvironment(portableStackEnvironment(stack.options, "worker")),
         60_000,
@@ -975,7 +1009,20 @@ export type StackArguments = {
   worker: boolean;
   databaseUrl: string | null;
   databasePath: string | null;
+  /** The runtime the children run under, when the command line named one. */
+  runtime: RuntimeRequest;
+  /** The runtime option's own spelling, when the command line used it. */
+  runtimeOption: string | undefined;
 };
+
+/**
+ * The runtime option, in the spelling the rest of the repository uses.
+ *
+ * `--runtime` is what `pnpm dev` uses, and `--nw-runtime` is the launcher's
+ * own spelling. Both are accepted here so that a developer who has learned
+ * one of them does not have to learn another.
+ */
+export const STACK_RUNTIME_OPTIONS = ["--runtime", "--nw-runtime"] as const;
 
 export function parseArguments(
   argv: readonly string[],
@@ -985,7 +1032,10 @@ export function parseArguments(
   let worker = false;
   let databaseUrl: string | null = null;
   let databasePath: string | null = null;
-  for (const argument of argv) {
+  let runtime: RuntimeRequest = "auto";
+  let runtimeOption: string | undefined;
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = argv[index]!;
     if (argument === "--keep") keep = true;
     else if (argument === "--json") json = true;
     else if (argument === "--worker") worker = true;
@@ -993,12 +1043,50 @@ export function parseArguments(
       databaseUrl = argument.slice("--database-url=".length);
     else if (argument.startsWith("--database-path="))
       databasePath = argument.slice("--database-path=".length);
-    else
+    else if (STACK_RUNTIME_OPTIONS.some((option) => argument === option)) {
+      const value = argv[index + 1];
+      if (value === undefined)
+        return {
+          error: `Missing value for ${argument}.\nUsage: pnpm stack:check [--keep] [--json] [--worker] [--runtime node|bun] [--database-url=DSN] [--database-path=FILE]`,
+        };
+      runtimeOption = value;
+      try {
+        runtime = parseRuntimeRequest(value);
+      } catch (cause) {
+        return {
+          error: `${cause instanceof Error ? cause.message : String(cause)}\nUsage: pnpm stack:check [--keep] [--json] [--worker] [--runtime node|bun] [--database-url=DSN] [--database-path=FILE]`,
+        };
+      }
+      index += 1;
+    } else if (
+      STACK_RUNTIME_OPTIONS.some((option) => argument.startsWith(`${option}=`))
+    ) {
+      const option = argument.slice(0, argument.indexOf("="));
+      const value = argument.slice(argument.indexOf("=") + 1);
+      runtimeOption = value;
+      try {
+        runtime = parseRuntimeRequest(value);
+      } catch (cause) {
+        return {
+          error: `${cause instanceof Error ? cause.message : String(cause)}\nUsage: pnpm stack:check [--keep] [--json] [--worker] [--runtime node|bun] [--database-url=DSN] [--database-path=FILE]`,
+        };
+      }
+    } else
       return {
-        error: `Unknown argument: ${argument}\nUsage: pnpm stack:check [--keep] [--json] [--worker] [--database-url=DSN] [--database-path=FILE]`,
+        error: `Unknown argument: ${argument}\nUsage: pnpm stack:check [--keep] [--json] [--worker] [--runtime node|bun] [--database-url=DSN] [--database-path=FILE]`,
       };
   }
-  return { args: { keep, json, worker, databaseUrl, databasePath } };
+  return {
+    args: {
+      keep,
+      json,
+      worker,
+      databaseUrl,
+      databasePath,
+      runtime,
+      runtimeOption,
+    },
+  };
 }
 
 /**
@@ -1024,10 +1112,12 @@ export function resolveJwtSecret(
 
 export async function defaultOptions(
   overrides: Partial<StackOptions> = {},
+  request: RuntimeRequest = "auto",
+  warn: (message: string) => void = (message): void => {
+    process.stderr.write(`${message}\n`);
+  },
 ): Promise<StackOptions> {
-  const secret = resolveJwtSecret(process.env, (message) =>
-    process.stdout.write(`${message}\n`),
-  );
+  const secret = resolveJwtSecret(process.env, warn);
   // A documented `DATABASE_PATH` is honoured; otherwise every run gets a
   // throwaway file so two stacks — or one developer and one CI job — never
   // share state by accident.
@@ -1041,6 +1131,10 @@ export async function defaultOptions(
     (configuredPath.length > 0
       ? configuredPath
       : `${await mkdtemp(join(tmpdir(), "no-wave-portable-"))}/stack.sqlite`);
+  // The runtime is resolved before anything starts, so a missing runtime is
+  // a message from this script rather than a failed spawn of a child that
+  // would have failed for a different reason.
+  const resolution: RuntimeResolution = resolveRuntime({ request });
   return {
     apiPort: overrides.apiPort ?? (await freePort()),
     webPort: overrides.webPort ?? (await freePort()),
@@ -1060,6 +1154,8 @@ export async function defaultOptions(
       randomBytes(32).toString("hex"),
     repositoryRoot: overrides.repositoryRoot ?? repositoryRoot(),
     ...(overrides.worker !== undefined ? { worker: overrides.worker } : {}),
+    runtimeBinary: overrides.runtimeBinary ?? resolution.binary,
+    runtimeId: overrides.runtimeId ?? resolution.id,
   };
 }
 
@@ -1121,15 +1217,44 @@ async function main(): Promise<void> {
     return;
   }
   const { args } = parsed;
-  const options = await defaultOptions({
-    ...(args.databaseUrl !== null ? { databaseUrl: args.databaseUrl } : {}),
-    ...(args.databasePath !== null ? { databasePath: args.databasePath } : {}),
-    // The cardless path is a scheduler-invoked one-shot drain, so that — not a
-    // long-lived worker — is what the default run proves. `--worker` starts the
-    // worker a self-hosted deployment would run.
-    worker: args.worker,
+  // The command line wins over the environment, exactly as it does for
+  // `pnpm dev`: a deployment states the runtime once, and a developer can
+  // override it for one run.
+  const request = runtimeRequestFrom({
+    ...(args.runtimeOption !== undefined
+      ? { optionValue: args.runtimeOption }
+      : {}),
   });
+  let options: StackOptions;
+  try {
+    options = await defaultOptions(
+      {
+        ...(args.databaseUrl !== null ? { databaseUrl: args.databaseUrl } : {}),
+        ...(args.databasePath !== null
+          ? { databasePath: args.databasePath }
+          : {}),
+        // The cardless path is a scheduler-invoked one-shot drain, so that — not a
+        // long-lived worker — is what the default run proves. `--worker` starts the
+        // worker a self-hosted deployment would run.
+        worker: args.worker,
+      },
+      request,
+    );
+  } catch (cause) {
+    process.stderr.write(
+      `${cause instanceof Error ? cause.message : String(cause)}\n`,
+    );
+    process.exitCode = 2;
+    return;
+  }
   options.siteUrl = `http://127.0.0.1:${options.webPort}`;
+  // The runtime is part of the report: "the stack started" is a different
+  // claim from "the stack started on Bun". In JSON mode it travels inside
+  // the payload, so the output stays machine-readable.
+  const runtimeLabel = `${
+    options.runtimeId === "bun" ? "Bun" : "Node.js"
+  } (${options.runtimeBinary})`;
+  if (!args.json) process.stdout.write(`runtime  ${runtimeLabel}\n`);
 
   let stack: PortableStack | undefined;
   try {
@@ -1150,7 +1275,7 @@ async function main(): Promise<void> {
     annotateResults(results);
     if (args.json) {
       process.stdout.write(
-        `${JSON.stringify({ apiBaseUrl: stack.apiBaseUrl, webBaseUrl: stack.webBaseUrl, results }, null, 2)}\n`,
+        `${JSON.stringify({ apiBaseUrl: stack.apiBaseUrl, webBaseUrl: stack.webBaseUrl, runtime: runtimeLabel, results }, null, 2)}\n`,
       );
     } else {
       process.stdout.write(`${formatReport(results, stack)}\n`);

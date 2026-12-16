@@ -9,6 +9,9 @@
   "scripts": {
     "setup": "node scripts/setup-local.ts --all",
     "setup:local": "node scripts/setup-local.ts",
+    "install:bun": "node scripts/bun-install.ts install",
+    "bun:lock": "node scripts/bun-install.ts lock",
+    "bun:check": "node scripts/bun-install.ts check",
     "test:all": "node scripts/test-all.ts",
     "db:up": "docker compose up -d --wait postgres",
     "db:down": "docker compose down",
@@ -31,6 +34,8 @@
     "rr:start": "pnpm --filter @no-wave/web-rr start",
     "stack:start": "node scripts/portable-stack.ts --keep",
     "stack:check": "node scripts/portable-stack.ts",
+    "stack:start:bun": "node scripts/portable-stack.ts --keep --runtime bun",
+    "stack:check:bun": "node scripts/portable-stack.ts --runtime bun",
     "test:web": "pnpm --filter @no-wave/web-rr build && pnpm --filter @no-wave/web-rr test",
     "build": "pnpm --filter @no-wave/web-rr build",
     "typecheck": "pnpm --filter @no-wave/glob-match typecheck && pnpm --filter @no-wave/web-http typecheck && pnpm --filter @no-wave/web-ui typecheck && pnpm --filter @no-wave/web-rr typecheck && pnpm --filter @no-wave/api typecheck && tsc --noEmit -p tsconfig.scripts.json && tsc --noEmit -p tsconfig.e2e.json",
@@ -90,5 +95,34 @@
     "stylelint": "18.2.0",
     "subset-font": "2.10.0",
     "typescript": "7.0.2"
-  }
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "picomatch": "workspace:@no-wave/glob-match@*"
+  },
+  "patchedDependencies": {
+    "globster@1.0.1": "patches/globster@1.0.1.patch",
+    "playwright@1.65.0": "patches/playwright@1.65.0.patch",
+    "prettier@3.10.0": "patches/prettier@3.10.0.patch",
+    "vite@8.3.6": "patches/vite@8.3.6.patch"
+  },
+  "packageExtensions": {
+    "playwright@1.65.0": {
+      "dependencies": {
+        "@no-wave/glob-match": "*"
+      }
+    },
+    "prettier@3.10.0": {
+      "dependencies": {
+        "@no-wave/glob-match": "*"
+      }
+    }
+  },
+  "trustedDependencies": [
+    "esbuild"
+  ]
 }

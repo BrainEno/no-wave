@@ -200,6 +200,8 @@ test("the command line is parsed strictly", () => {
     worker: false,
     databaseUrl: null,
     databasePath: null,
+    runtime: "auto",
+    runtimeOption: undefined,
   });
   assert.deepEqual(parsed(["--keep", "--json", "--worker"]), {
     keep: true,
@@ -207,6 +209,8 @@ test("the command line is parsed strictly", () => {
     worker: true,
     databaseUrl: null,
     databasePath: null,
+    runtime: "auto",
+    runtimeOption: undefined,
   });
   assert.equal(
     parsed(["--database-url=postgres://x"]).databaseUrl,
@@ -217,6 +221,42 @@ test("the command line is parsed strictly", () => {
     "/tmp/x.sqlite",
   );
   assert.match(parseError(["--nope"]), /Unknown argument/);
+});
+
+test("the runtime is named on the command line, in either spelling", () => {
+  // The stack is the whole product, so the runtime that runs it is a
+  // deployment decision. Both spellings the repository uses are accepted:
+  // `--runtime` is what `pnpm dev` takes, `--nw-runtime` is the launcher's.
+  assert.equal(parsed(["--runtime", "bun"]).runtime, "bun");
+  assert.equal(parsed(["--runtime=bun"]).runtime, "bun");
+  assert.equal(parsed(["--nw-runtime", "bun"]).runtime, "bun");
+  assert.equal(parsed(["--nw-runtime=bun"]).runtime, "bun");
+  assert.equal(parsed(["--runtime", "node"]).runtime, "node");
+  assert.equal(
+    parsed(["--runtime", "bun"]).runtimeOption,
+    "bun",
+    "the value is carried so the environment cannot override the command line",
+  );
+  assert.equal(parsed([]).runtime, "auto");
+});
+
+test("a runtime that does not exist is refused with the reason", () => {
+  assert.match(parseError(["--runtime", "deno"]), /Unknown runtime/);
+  assert.match(parseError(["--runtime", "deno"]), /auto, node or bun/);
+  assert.match(parseError(["--runtime"]), /Missing value/);
+});
+
+test("the stack's runtime is the runtime that runs it, unless one is named", async () => {
+  // The default is unchanged: `pnpm stack:start` runs on the runtime that
+  // started it, exactly as it did before the runtime became selectable. The
+  // assertion is about the *relationship*, not about Node.js: this test runs
+  // under both runtimes, and under Bun the answer is Bun.
+  const options = await defaultOptions();
+  assert.equal(options.runtimeBinary, process.execPath);
+  assert.equal(
+    options.runtimeId,
+    typeof process.versions.bun === "string" ? "bun" : "node",
+  );
 });
 
 test("a missing AUTH_JWT_SECRET is replaced, not fatal, and the stack still starts", () => {

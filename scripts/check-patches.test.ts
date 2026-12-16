@@ -102,6 +102,72 @@ test("a scoped package is found under the name pnpm gives it in the store", () =
   );
 });
 
+test("a package installed by Bun is found in Bun's store", () => {
+  // Bun keeps its store in `node_modules/.bun` rather than
+  // `node_modules/.pnpm`, so a tree installed with Bun has to be verifiable
+  // by the same command.
+  const root = mkdtempSync(join(tmpdir(), "nw-bun-store-"));
+  const packageDirectory = join(
+    root,
+    "node_modules",
+    ".bun",
+    "vite@1.0.0",
+    "node_modules",
+    "vite",
+  );
+  mkdirSync(packageDirectory, { recursive: true });
+  writeFileSync(join(packageDirectory, "index.js"), "// patched\n");
+  assert.equal(findInstalledPackage("vite@1.0.0", root), packageDirectory);
+});
+
+test("a scoped package installed by Bun is found in Bun's store", () => {
+  const root = mkdtempSync(join(tmpdir(), "nw-bun-store-"));
+  const packageDirectory = join(
+    root,
+    "node_modules",
+    ".bun",
+    "@scope+name@1.0.0",
+    "node_modules",
+    "@scope",
+    "name",
+  );
+  mkdirSync(packageDirectory, { recursive: true });
+  writeFileSync(join(packageDirectory, "index.js"), "// patched\n");
+  assert.equal(
+    findInstalledPackage("@scope/name@1.0.0", root),
+    packageDirectory,
+  );
+});
+
+test("a Bun-installed tree is reported as patched when it carries the patch", () => {
+  const root = mkdtempSync(join(tmpdir(), "nw-bun-tree-"));
+  const packageDirectory = join(
+    root,
+    "node_modules",
+    ".bun",
+    "vite@1.0.0",
+    "node_modules",
+    "vite",
+  );
+  mkdirSync(packageDirectory, { recursive: true });
+  writeFileSync(
+    join(packageDirectory, "dist.js"),
+    "// The workspace glob engine is used here.\n",
+  );
+  const reports = checkPatches({
+    expectations: [
+      {
+        package: "vite@1.0.0",
+        file: "dist.js",
+        marker: "// The workspace glob engine is used here.",
+      },
+    ],
+    root,
+  });
+  assert.equal(reports[0]!.applied, true);
+  assert.ok(reports[0]!.location?.includes(".bun"));
+});
+
 test("a patch that changes more than one file is checked on its first file", () => {
   // The repository's patches each touch one file. The check reads the first
   // `+++ b/` header, so a multi-file patch would be checked on its first
@@ -140,7 +206,7 @@ test("an installed package is found by prefix, patch hash and all", () => {
 
 test("an unpatched tree is detected, and the remedy names the cause", () => {
   // A tree that holds the package but not the patch: this is what an
-  // install performed with Bun leaves behind.
+  // install that did not come from the committed manifests leaves behind.
   const root = mkdtempSync(join(tmpdir(), "nw-patch-tree-"));
   const store = join(root, "node_modules", ".pnpm");
   const packageDirectory = join(
@@ -168,8 +234,9 @@ test("an unpatched tree is detected, and the remedy names the cause", () => {
   assert.equal(reports[0]!.applied, false);
   assert.ok(reports[0]!.location);
   const remedy = unpatchedRemedy(reports[0]!.package);
-  assert.match(remedy, /Bun's installer does not apply/);
+  assert.match(remedy, /Bun since 1\.4\.5/);
   assert.match(remedy, /pnpm install --frozen-lockfile/);
+  assert.match(remedy, /bun install --frozen-lockfile/);
 });
 
 test("a patched tree is recognised", () => {

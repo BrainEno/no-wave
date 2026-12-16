@@ -409,12 +409,14 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      # pnpm still installs. Bun *can* consume the pnpm lockfile — it migrates
-      # it and applies the repository's three patches — but it cannot resolve
-      # this repository's dependencies on its own: the `overrides` entry
-      # `picomatch: workspace:@no-wave/glob-match@*` has no pnpm-free
-      # equivalent. So pnpm keeps publishing the lockfile, and Bun is only the
-      # runtime here (ADR 0060).
+      # pnpm still installs the tree that this job's tests run against.
+      #
+      # The `bun-install` job below is the gate for the *other* package
+      # manager: it installs the same tree with Bun, proves the repository's
+      # four local patches are in it, and proves Bun's resolution leaves
+      # `pnpm-lock.yaml` byte-for-byte unchanged. This job keeps the pnpm
+      # tree, so the Bun runtime is measured against the tree the Node gate
+      # uses.
       - run: pnpm install --frozen-lockfile
       - uses: oven-sh/setup-bun@v2
         with:
@@ -512,6 +514,65 @@ jobs:
   # exercises: that a runtime is recognised by its **path** on Windows
   # (`bun.exe`, `bun.cmd`, backslashes, a drive letter), and that the
   # right runner is chosen for the right runtime.
+  # The second package manager, and the gate for it.
+  #
+  # pnpm is this repository's package manager and always was: `pnpm-lock.yaml`
+  # is the lockfile the repository is built and released with. Bun is a
+  # **second, equally supported** way to install the same tree, and this job
+  # is what keeps that claim honest.
+  #
+  # It proves three things, each of which was a real failure mode:
+  #
+  #   1. `bun install --frozen-lockfile` produces a tree from the committed
+  #      `bun.lock`.
+  #   2. The repository's four local patches are **in that tree**. An earlier
+  #      Bun consumed the pnpm lockfile and left the patched files unapplied,
+  #      so the tooling silently ran with a different glob engine than the
+  #      application; Bun 1.4.5 applies them, and the check proves it.
+  #   3. Resolving with Bun does **not** change `pnpm-lock.yaml`. The two
+  #      managers describe the same tree; a resolution that moved pnpm's
+  #      lockfile would mean they no longer do.
+  #
+  # The `overrides` entry `picomatch: workspace:@no-wave/glob-match@*` used to
+  # be the reason this job could not exist — it had no pnpm-free equivalent.
+  # Bun 1.4.5 reads `pnpm-workspace.yaml` itself, so the `workspace:`
+  # specifier resolves against the workspace package, exactly as pnpm
+  # resolves it.
+  bun-install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: "10.20.0"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      # pnpm installs first, so the Bun resolution has a pnpm lockfile to
+      # prove it does not disturb.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      # The lockfile must be in step with the manifests, and Bun's own
+      # resolution must leave pnpm's lockfile alone.
+      - name: Check that bun.lock matches the manifests
+        run: pnpm bun:check
+      # The install itself, from the committed lockfile.
+      - name: Install the tree with Bun
+        run: bun install --frozen-lockfile
+      # The four patches, in Bun's tree. The check looks in both stores, so
+      # the same command answers for a pnpm tree and a Bun tree.
+      - name: Check that the repository's patches are applied in Bun's tree
+        run: pnpm patches:check
+      # And the tree Bun installed really runs: the same four groups the Node
+      # gate runs, under Bun's test runner.
+      - name: Run the packages/web-http suite with Bun's test runner
+        run: pnpm test:bun
+      - name: Run the API unit suite with Bun's test runner
+        run: bun scripts/test-bun.ts api-unit
+
   windows-capabilities:
     runs-on: windows-latest
     permissions:
@@ -902,6 +963,7 @@ jobs:
       - local-dev-chain
       - bun-dev-chain
       - bun-pilot
+      - bun-install
       - react-router-prototype
       - portable-stack
       - container-image
@@ -917,6 +979,7 @@ jobs:
           LOCAL_CHAIN_RESULT: ${{ needs.local-dev-chain.result }}
           BUN_CHAIN_RESULT: ${{ needs.bun-dev-chain.result }}
           BUN_PILOT_RESULT: ${{ needs.bun-pilot.result }}
+          BUN_INSTALL_RESULT: ${{ needs.bun-install.result }}
           PROTOTYPE_RESULT: ${{ needs.react-router-prototype.result }}
           PORTABLE_STACK_RESULT: ${{ needs.portable-stack.result }}
           CONTAINER_RESULT: ${{ needs.container-image.result }}
@@ -924,11 +987,11 @@ jobs:
           FULL_LOCAL_RESULT: ${{ needs.full-local-suite.result }}
           WINDOWS_CAPABILITIES_RESULT: ${{ needs.windows-capabilities.result }}
         run: |
-          printf 'verify: %s\npostgres-integration: %s\nlocal-dev-chain: %s\nbun-dev-chain: %s\nbun-pilot: %s\nreact-router-prototype: %s\nportable-stack: %s\ncontainer-image: %s\ne2e: %s\nfull-local-suite: %s\nwindows-capabilities: %s\n' \
-            "$VERIFY_RESULT" "$POSTGRES_RESULT" "$LOCAL_CHAIN_RESULT" "$BUN_CHAIN_RESULT" "$BUN_PILOT_RESULT" "$PROTOTYPE_RESULT" "$PORTABLE_STACK_RESULT" "$CONTAINER_RESULT" "$E2E_RESULT" "$FULL_LOCAL_RESULT" "$WINDOWS_CAPABILITIES_RESULT"
-          for result in "$VERIFY_RESULT" "$POSTGRES_RESULT" "$LOCAL_CHAIN_RESULT" "$BUN_CHAIN_RESULT" "$BUN_PILOT_RESULT" "$PROTOTYPE_RESULT" "$PORTABLE_STACK_RESULT" "$CONTAINER_RESULT" "$E2E_RESULT" "$FULL_LOCAL_RESULT" "$WINDOWS_CAPABILITIES_RESULT"; do
+          printf 'verify: %s\npostgres-integration: %s\nlocal-dev-chain: %s\nbun-dev-chain: %s\nbun-pilot: %s\nbun-install: %s\nreact-router-prototype: %s\nportable-stack: %s\ncontainer-image: %s\ne2e: %s\nfull-local-suite: %s\nwindows-capabilities: %s\n' \
+            "$VERIFY_RESULT" "$POSTGRES_RESULT" "$LOCAL_CHAIN_RESULT" "$BUN_CHAIN_RESULT" "$BUN_PILOT_RESULT" "$BUN_INSTALL_RESULT" "$PROTOTYPE_RESULT" "$PORTABLE_STACK_RESULT" "$CONTAINER_RESULT" "$E2E_RESULT" "$FULL_LOCAL_RESULT" "$WINDOWS_CAPABILITIES_RESULT"
+          for result in "$VERIFY_RESULT" "$POSTGRES_RESULT" "$LOCAL_CHAIN_RESULT" "$BUN_CHAIN_RESULT" "$BUN_PILOT_RESULT" "$BUN_INSTALL_RESULT" "$PROTOTYPE_RESULT" "$PORTABLE_STACK_RESULT" "$CONTAINER_RESULT" "$E2E_RESULT" "$FULL_LOCAL_RESULT" "$WINDOWS_CAPABILITIES_RESULT"; do
             if [ "$result" != "success" ]; then
-              echo "::error::verify, postgres-integration, local-dev-chain, bun-dev-chain, bun-pilot, react-router-prototype, portable-stack, container-image, e2e, full-local-suite and windows-capabilities must all succeed."
+              echo "::error::verify, postgres-integration, local-dev-chain, bun-dev-chain, bun-pilot, bun-install, react-router-prototype, portable-stack, container-image, e2e, full-local-suite and windows-capabilities must all succeed."
               exit 1
             fi
           done
