@@ -1,7 +1,7 @@
 import type { ApiProxyConfig } from "./api.ts";
 import { forwardAuthoringRequest } from "./forward.ts";
 import { errorResponse } from "./http.ts";
-import { isSameOriginMutation } from "./policy.ts";
+import { isSameOriginRequest } from "./policy.ts";
 
 /**
  * The view beacon's browser-facing proxy (ADR 0035).
@@ -45,7 +45,7 @@ export async function handleArticleViewRequest(
   if (request.method !== "POST") {
     return errorResponse("METHOD_NOT_ALLOWED", "Only POST is supported for a view.", 405);
   }
-  if (!isSameOriginMutation(request.url, request.headers.get("origin"), request.headers.get("host"))) {
+  if (!isSameOriginRequest(request)) {
     return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
   }
   const locale = params.locale?.trim() || VIEW_DEFAULT_LOCALE;

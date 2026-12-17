@@ -76,6 +76,8 @@ which of two `0011`s meant what.
 | [0066](0066-one-production-image-contract-for-both-runtimes.md) | 生产镜像只有一份容器契约，两个运行时共用 | Accepted | Done | 2026-12-11 |
 | [0067](0067-cloudflare-containers-shape-prepared-not-enabled.md) | Cloudflare 容器形态先备好、不启用 | Proposed | Partial | 2026-12-11 |
 | [0068](0068-public-directory-read-governance.md) | 公共目录读由准入池、按地址预算与索引共同治理 | Accepted | Done | 2026-12-14 |
+| [0069](0069-notification-delivery-topology.md) | 通知投递拓扑、失败语义与部署门槛 | Accepted | Partial | 2026-12-16 |
+| [0070](0070-production-messaging-semantics.md) | 生产级消息语义（参与者级删除、屏蔽、接收偏好、投递与已读、回复引用、撤回、账号停用） | Accepted | Done | 2026-12-16 |
 
 The status column carries the leading word of each file's `- Status:` line —
 read the file for the qualifier ("Superseded by ADR 0012", "Accepted as the

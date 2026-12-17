@@ -82,6 +82,19 @@ const POLICIES: Readonly<Record<string, WriteRateLimitPolicy>> = Object.freeze({
   "DELETE imports.notion.jobs.item": { endpoint: "import.notion.cancel", windowSeconds: 60, ipLimit: 120, userLimit: 30 },
   "POST conversations": { endpoint: "conversation.create", windowSeconds: 60, ipLimit: 120, userLimit: 60 },
   "POST conversations.messages": { endpoint: "message.send", windowSeconds: 60, ipLimit: 120, userLimit: 30 },
+  // ADR 0070 §6: withdrawing a message is rarer than sending one and no
+  // heavier, so it gets its own budget rather than a share of the send one.
+  "POST conversations.messages.revoke": { endpoint: "message.revoke", windowSeconds: 60, ipLimit: 120, userLimit: 30 },
+  // ADR 0070 §2: blocking somebody is a decision, not a click — a handful a
+  // day is plenty, and the per-account budget is what stops one account from
+  // blocking a list of people one after another.
+  "POST blocks": { endpoint: "message.block", windowSeconds: 3600, ipLimit: 30, userLimit: 10 },
+  "DELETE blocks.item": { endpoint: "message.unblock", windowSeconds: 60, ipLimit: 120, userLimit: 30 },
+  // ADR 0070 §3: a receiving preference is a setting, not an event.
+  "PUT message-preferences": { endpoint: "message.preference.set", windowSeconds: 3600, ipLimit: 60, userLimit: 20 },
+  // ADR 0070 §7: switching the account off ends every session, so it is
+  // deliberately hard to do by accident.
+  "POST me.deactivation": { endpoint: "account.deactivate", windowSeconds: 3600, ipLimit: 10, userLimit: 5 },
   "PATCH conversations.participants": { endpoint: "conversation.participants.update", windowSeconds: 60, ipLimit: 120, userLimit: 60 },
   "PUT conversations.read": { endpoint: "conversation.read", windowSeconds: 60, ipLimit: 120, userLimit: 60 },
   "DELETE conversations.item": { endpoint: "conversation.delete", windowSeconds: 60, ipLimit: 120, userLimit: 60 },

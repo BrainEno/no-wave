@@ -11,9 +11,18 @@ test("REST conversation and message routes preserve full fields, cursor order co
     id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", createdBy: "writer-user", participantIds: ["reader-user", "writer-user"],
     createdAt: "2026-01-01T00:00:00.000Z", lastActivityAt: "2026-01-02T00:00:00.000Z",
     unreadCount: 2,
-    lastMessage: { id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", conversationId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", senderId: "reader-user", body: "收到", createdAt: "2026-01-02T00:00:00.000Z" },
+    // The nested `lastMessage` goes through the same serializer as a message
+    // of its own, so it carries the same three ADR 0070 fields.
+    lastMessage: { id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", conversationId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", senderId: "reader-user", body: "收到", createdAt: "2026-01-02T00:00:00.000Z", replyToMessageId: null, quotedMessageId: null, revokedAt: null },
   };
-  const message = { id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", conversationId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", senderId: "writer-user", body: "你好", createdAt: "2026-01-03T00:00:00.000Z" };
+  // ADR 0070 §5, §6: a message always says which message it answers, which
+  // it quotes, and whether it was withdrawn. Three explicit nulls beat three
+  // different shapes for "this message has no such thing".
+  const message = {
+    id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", conversationId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    senderId: "writer-user", body: "你好", createdAt: "2026-01-03T00:00:00.000Z",
+    replyToMessageId: null, quotedMessageId: null, revokedAt: null,
+  };
   await withServer(async (baseUrl) => {
     const authorization = "Bearer " + signedToken("writer-user");
     const jsonHeaders = { authorization, "content-type": "application/json" };
@@ -96,7 +105,10 @@ test("REST conversation and message routes preserve full fields, cursor order co
   });
   assert.deepEqual(calls.find((call) => call.method === "persistMessage"), {
     method: "persistMessage",
-    args: { conversationId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", senderId: "writer-user", body: "你好", idempotencyKey: "send-once-1" },
+    args: {
+      conversationId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", senderId: "writer-user", body: "你好",
+      idempotencyKey: "send-once-1", replyToMessageId: null, quotedMessageId: null,
+    },
   });
   assert.deepEqual(calls.find((call) => call.method === "updateConversationParticipants"), {
     method: "updateConversationParticipants",

@@ -15,6 +15,10 @@ const AUTH_ACTIONS: Readonly<Record<string, (identity: NonNullable<RestRouteCont
   "forgot-password": (identity, body, ip) => identity.requestPasswordReset(body, ip),
   "reset-password": (identity, body, ip) => identity.resetPassword(body, ip),
   "verify-email": (identity, body, ip) => identity.verifyEmail(body, ip),
+  // ADR 0070 §7: a deactivated account signs in again by proving its
+  // password once more. Deactivation ended every session, so this is the only
+  // proof that is left.
+  "reactivate": (identity, body, ip) => identity.reactivate(body, ip),
 });
 
 const AUTH_ACTION_STATUS: Readonly<Record<string, number>> = Object.freeze({

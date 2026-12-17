@@ -37,9 +37,17 @@ export function parseJsonValue(value: unknown): unknown {
 }
 export function mapMessage(row: PgRow, duplicate = false): {
   id: string; conversationId: string; senderId: string; body: string; createdAt: string; duplicate: boolean;
+  replyToMessageId: string | null; quotedMessageId: string | null; revokedAt: string | null;
+  delivery: { delivered: number; read: number; suppressed: number } | null;
 } {
   const createdAt = isoDate(row.created_at);
-  return { id: row.id, conversationId: row.conversation_id, senderId: row.sender_id, body: row.body, createdAt, duplicate };
+  return {
+    id: row.id, conversationId: row.conversation_id, senderId: row.sender_id, body: row.body, createdAt, duplicate,
+    replyToMessageId: row.reply_to_message_id ?? null,
+    quotedMessageId: row.quoted_message_id ?? null,
+    revokedAt: row.revoked_at === null || row.revoked_at === undefined ? null : isoDate(row.revoked_at),
+    delivery: null,
+  };
 }
 /** A driver timestamp as ISO-8601; `DATE`/`TIMESTAMPTZ` arrive as `Date`. */
 export function isoDate(value: unknown): string {
@@ -66,6 +74,9 @@ export function mapConversation(row: PgRow) {
       sender_id: row.latest_message_sender_id,
       body: row.latest_message_body,
       created_at: row.latest_message_created_at,
+      reply_to_message_id: row.latest_message_reply_to_message_id,
+      quoted_message_id: row.latest_message_quoted_message_id,
+      revoked_at: row.latest_message_revoked_at,
     }) : null,
   };
 }
@@ -77,6 +88,25 @@ export function mapConversation(row: PgRow) {
  * read) and inside a `sql.begin` transaction (the replay path of
  * `createConversation`, which must see the row the competing writer committed).
  */
+/**
+ * Whether one message is visible to one reader (ADR 0070).
+ *
+ * Two reasons a message is not: a block stands between the reader and its
+ * author (§2), or the reader's own delivery of this message was suppressed by
+ * their receiving preference (§3). Both are decided by the database, not by the
+ * client, and both are expressed here once so every read path agrees.
+ *
+ * `messages.id` is a `uuid` and `message_deliveries.message_id` is `text`, so
+ * the delivery lookup casts the message id — the same text the delivery row
+ * was written with.
+ */
+export const VISIBLE_TO_READER_SQL = (readerParameter: string, alias: string): string =>
+  `NOT EXISTS (SELECT 1 FROM message_blocks AS b
+       WHERE (b.blocker_id = ${readerParameter} AND b.blocked_id = ${alias}.sender_id)
+          OR (b.blocker_id = ${alias}.sender_id AND b.blocked_id = ${readerParameter}))
+   AND NOT EXISTS (SELECT 1 FROM message_deliveries AS d
+       WHERE d.message_id = ${alias}.id::text AND d.user_id = ${readerParameter} AND d.state = 'suppressed')`;
+
 export const CONVERSATION_FOR_MEMBER_SQL = `SELECT c.id, c.created_by, c.created_at,
                 COALESCE(latest.created_at, c.created_at) AS last_activity_at,
                 participants.user_ids AS participant_ids,
@@ -85,16 +115,22 @@ export const CONVERSATION_FOR_MEMBER_SQL = `SELECT c.id, c.created_by, c.created
                 latest.sender_id AS latest_message_sender_id,
                 latest.body AS latest_message_body,
                 latest.created_at AS latest_message_created_at,
+                latest.reply_to_message_id AS latest_message_reply_to_message_id,
+                latest.quoted_message_id AS latest_message_quoted_message_id,
+                latest.revoked_at AS latest_message_revoked_at,
                 (SELECT count(*)::int FROM messages AS unread
                  WHERE unread.conversation_id = c.id
                    AND unread.sender_id <> $1
-                   AND unread.conversation_sequence > membership.last_read_sequence) AS unread_count
+                   AND unread.conversation_sequence > membership.last_read_sequence
+                   AND ${VISIBLE_TO_READER_SQL("$1", "unread")}) AS unread_count
          FROM conversation_participants AS membership
          JOIN conversations AS c ON c.id = membership.conversation_id
          LEFT JOIN LATERAL (
-           SELECT m.id, m.conversation_id, m.sender_id, m.body, m.created_at
+           SELECT m.id, m.conversation_id, m.sender_id, m.body, m.created_at,
+                  m.reply_to_message_id, m.quoted_message_id, m.revoked_at
            FROM messages AS m
            WHERE m.conversation_id = c.id
+             AND ${VISIBLE_TO_READER_SQL("$1", "m")}
            ORDER BY m.conversation_sequence DESC
            LIMIT 1
          ) AS latest ON true
@@ -103,7 +139,8 @@ export const CONVERSATION_FOR_MEMBER_SQL = `SELECT c.id, c.created_by, c.created
            FROM conversation_participants AS cp
            WHERE cp.conversation_id = c.id AND cp.left_at IS NULL
          ) AS participants ON true
-         WHERE membership.user_id = $1 AND membership.conversation_id = $2 AND membership.left_at IS NULL
+         WHERE membership.user_id = $1 AND membership.conversation_id = $2
+           AND membership.left_at IS NULL AND membership.deleted_at IS NULL
          LIMIT 1`;
 
 /**
@@ -457,7 +494,7 @@ export async function listRelatedProfiles(
 }
 export async function findMessage(tx: PgExecutor, senderId: string, idempotencyKey: string) {
   const rows = await tx.unsafe(
-    "SELECT id, conversation_id, sender_id, body, request_hash, created_at FROM messages WHERE sender_id = $1 AND idempotency_key = $2",
+    "SELECT id, conversation_id, sender_id, body, request_hash, created_at, reply_to_message_id, quoted_message_id, revoked_at FROM messages WHERE sender_id = $1 AND idempotency_key = $2",
     [senderId, idempotencyKey],
   );
   return rows[0] ?? null;

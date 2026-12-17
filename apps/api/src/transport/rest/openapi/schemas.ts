@@ -5,6 +5,7 @@ import {
   supportedArticleWorkTypes,
 } from "../../../domain/article.ts";
 import { USER_ROLES } from "../../../domain/profile.ts";
+import { MESSAGE_RECEIVING_MODES } from "../../../domain/message-semantics.ts";
 import { INTERCHANGE_ISSUE_CODES } from "../../../application/notion-interchange.ts";
 import { MAX_IMPORT_PAGES } from "../../../application/notion-import.ts";
 import {
@@ -371,8 +372,16 @@ export const SCHEMAS: Readonly<Record<string, JsonSchema>> = Object.freeze({
 
   CurrentUser: {
     type: "object",
-    required: ["id"],
-    properties: { id: { type: "string", description: "The authenticated account's stable user id." } },
+    required: ["id", "status"],
+    description:
+      "The signed-in account. `status` is `active` or `deactivated` (ADR 0070 §7): a deactivated account can still hold a session until it ends, and the holder is told why signing in no longer works.",
+    properties: {
+      id: { type: "string", description: "The authenticated account's stable user id." },
+      email: { type: "string", description: "The account's address, when it has one." },
+      emailVerifiedAt: NULLABLE_TIMESTAMP,
+      status: { type: "string", enum: ["active", "deactivated"] },
+      isEditor: { type: "boolean", description: "Whether the account may write to the editorial surface." },
+    },
   },
 
   AuthSession: {
@@ -628,13 +637,70 @@ export const SCHEMAS: Readonly<Record<string, JsonSchema>> = Object.freeze({
   Message: {
     type: "object",
     required: ["id", "conversationId", "senderId", "body", "createdAt"],
+    description:
+      "One message. A withdrawn message keeps its row and its place in the conversation: `body` is empty and `revokedAt` says when it was withdrawn (ADR 0070 §6).",
     properties: {
       id: TEXT,
       conversationId: TEXT,
       senderId: TEXT,
-      body: { type: "string", maxLength: 20000 },
+      body: { type: "string", maxLength: 20000, description: "The text. Empty for a withdrawn message." },
       createdAt: TIMESTAMP,
       duplicate: { type: "boolean", description: "True when an idempotent replay returned the stored message instead of sending another." },
+      replyToMessageId: nullable(TEXT),
+      quotedMessageId: nullable(TEXT),
+      revokedAt: NULLABLE_TIMESTAMP,
+      delivery: {
+        ...ref("MessageDelivery"),
+        description: "How the delivery went. Present for the author of the message only; a recipient learns nothing about who else read it.",
+      },
+    },
+  },
+
+  MessageDelivery: {
+    type: "object",
+    required: ["delivered", "read", "suppressed"],
+    description:
+      "How one message reached its recipients (ADR 0070 §4). `suppressed` counts the recipients it did not reach, because of a block or a receiving preference; the decision was made when the message was written.",
+    properties: {
+      delivered: { type: "integer", minimum: 0 },
+      read: { type: "integer", minimum: 0 },
+      suppressed: { type: "integer", minimum: 0 },
+    },
+  },
+
+  MessageBlock: {
+    type: "object",
+    required: ["blockerId", "blockedId", "createdAt"],
+    description:
+      "One block (ADR 0070 §2). A block is enforced symmetrically: the two people can no longer message each other, and neither sees the other's messages.",
+    properties: {
+      blockerId: TEXT,
+      blockedId: TEXT,
+      createdAt: TIMESTAMP,
+    },
+  },
+
+  MessageReceivingPreference: {
+    type: "object",
+    required: ["userId", "mode", "updatedAt"],
+    description:
+      "The effective receiving preference of one account (ADR 0070 §3). The per-conversation row wins over the global one; `conversationId` is `null` for the global preference.",
+    properties: {
+      userId: TEXT,
+      conversationId: nullable(TEXT),
+      mode: { type: "string", enum: [...MESSAGE_RECEIVING_MODES] },
+      updatedAt: TIMESTAMP,
+    },
+  },
+
+  AccountDeactivationReceipt: {
+    type: "object",
+    required: ["ok", "revokedSessions"],
+    description:
+      "The answer to a deactivation (ADR 0070 §7). Every session of the account was ended in the same operation; the records themselves stay where they are.",
+    properties: {
+      ok: { type: "boolean" },
+      revokedSessions: { type: "integer", minimum: 0 },
     },
   },
 
@@ -823,7 +889,30 @@ export const SCHEMAS: Readonly<Record<string, JsonSchema>> = Object.freeze({
   MessageWrite: {
     type: "object",
     required: ["body"],
-    properties: { body: { type: "string", minLength: 1, maxLength: 20000, description: "Non-empty, trimmed text." } },
+    description:
+      "Create: `body` plus optionally the message this one answers and the message this one quotes (ADR 0070 §5). Both references must name a message of the same conversation that has not been withdrawn.",
+    properties: {
+      body: { type: "string", minLength: 1, maxLength: 20000, description: "Non-empty, trimmed text." },
+      replyToMessageId: { type: "string", format: "uuid", description: "The message this one answers." },
+      quotedMessageId: { type: "string", format: "uuid", description: "The message this one quotes." },
+    },
+  },
+
+  MessageBlockWrite: {
+    type: "object",
+    required: ["userId"],
+    properties: { userId: TEXT },
+  },
+
+  MessagePreferenceWrite: {
+    type: "object",
+    required: ["mode"],
+    description:
+      "The receiving preference of one account (ADR 0070 §3). `conversationId` narrows it to one conversation; without it the preference is the global default.",
+    properties: {
+      mode: { type: "string", enum: [...MESSAGE_RECEIVING_MODES] },
+      conversationId: TEXT,
+    },
   },
 
   LikeWrite: {

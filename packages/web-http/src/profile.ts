@@ -2,7 +2,7 @@ import type { ApiProxyConfig } from "./api.ts";
 import { readLimitedJson } from "./body.ts";
 import { forwardAuthoringRequest } from "./forward.ts";
 import { errorResponse } from "./http.ts";
-import { isSameOriginMutation } from "./policy.ts";
+import { isSameOriginRequest } from "./policy.ts";
 
 /**
  * `GET`/`PUT /api/authoring/profile` — the writing desk's pen name.
@@ -32,7 +32,7 @@ export async function handleAuthoringProfileRequest(
   if (method === "GET") {
     return forwardAuthoringRequest(request, authoringProfilePath(), "GET", config);
   }
-  if (!isSameOriginMutation(request.url, request.headers.get("origin"), request.headers.get("host"))) {
+  if (!isSameOriginRequest(request)) {
     return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
   }
   const body = await readLimitedJson(request, AUTHORING_PROFILE_BODY_MAX_BYTES);

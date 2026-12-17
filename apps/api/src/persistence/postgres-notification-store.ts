@@ -215,9 +215,16 @@ export function createPostgresNotificationStore(ctx: PostgresStoreContext) {
           [messageId, conversationId, senderId],
         );
         if (!messages[0]) throw new Error("Message notification event does not match a persisted message.");
+        // A recipient whose delivery was suppressed — by a block or by their
+        // receiving preference — gets no inbox row (ADR 0070 §2, §3). The
+        // decision was made when the message was written; the delivery row is
+        // where it is written down.
         const participants = await tx.unsafe(
-          "SELECT user_id FROM conversation_participants WHERE conversation_id = $1 AND left_at IS NULL AND user_id <> $2 ORDER BY user_id",
-          [conversationId, senderId],
+          `SELECT user_id FROM conversation_participants
+           WHERE conversation_id = $1 AND left_at IS NULL AND deleted_at IS NULL AND user_id <> $2
+             AND NOT EXISTS (SELECT 1 FROM message_deliveries d WHERE d.message_id = $3 AND d.user_id = conversation_participants.user_id AND d.state = 'suppressed')
+           ORDER BY user_id`,
+          [conversationId, senderId, messageId],
         );
         for (const { user_id: userId } of participants) {
           const notificationId = randomUUID();

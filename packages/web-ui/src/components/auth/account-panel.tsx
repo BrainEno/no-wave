@@ -135,7 +135,10 @@ export function AccountPanel({ mailEnabled, locale }: { mailEnabled: boolean; lo
   const [account, setAccount] = useState<Account | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState<null | "verification" | "logout" | "password" | "email">(null);
+  const [busy, setBusy] = useState<null | "verification" | "logout" | "password" | "email" | "deactivate">(null);
+  /** Whether the deactivation has been confirmed a second time (ADR 0070 §7). */
+  const [confirmDeactivate, setConfirmDeactivate] = useState(false);
+  const [deactivated, setDeactivated] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [newEmail, setNewEmail] = useState("");
@@ -449,6 +452,43 @@ export function AccountPanel({ mailEnabled, locale }: { mailEnabled: boolean; lo
     }
   }
 
+  /**
+   * Switch this account off (ADR 0070 §7).
+   *
+   * The upstream ends every session of the account in the same operation, and
+   * the proxy clears the cookies on the way back, so the browser is signed out
+   * here too. Nothing is deleted: the messages, the conversations and the other
+   * people's records stay where they are.
+   *
+   * Two clicks, because the consequence is immediate and irreversible from
+   * here: recovering the account needs the password again, which is the only
+   * proof left once the sessions are gone.
+   */
+  async function deactivateAccount() {
+    setBusy("deactivate");
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/authoring/me/deactivation", {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: "{}",
+      });
+      if (!response.ok) {
+        setError(a.deactivate.failed);
+        return;
+      }
+      setDeactivated(true);
+      setNotice(a.deactivate.done);
+    } catch {
+      setError(a.deactivate.failed);
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function signOut() {
     let recoveryWarning: string | null = null;
     const finishSessionChange = notifications.beginSessionChange();
@@ -542,6 +582,7 @@ export function AccountPanel({ mailEnabled, locale }: { mailEnabled: boolean; lo
           <a href="#nw-account-devices-title"><span>02</span>{a.nav.devices}</a>
           <a href="#nw-account-email-title"><span>03</span>{a.nav.changeEmail}</a>
           <a href="#nw-account-password-title"><span>04</span>{a.nav.changePassword}</a>
+          <a href="#nw-account-deactivate-title"><span>05</span>{a.nav.deactivate}</a>
         </nav>
         <div className="nw-acct-body">
       <section className="nw-acct-card" aria-labelledby="nw-account-identity-title">
@@ -742,6 +783,44 @@ export function AccountPanel({ mailEnabled, locale }: { mailEnabled: boolean; lo
           {busy === "password" ? a.changePassword.busy : a.changePassword.action}
         </button>
       </form>
+      <section className="nw-acct-card" aria-labelledby="nw-account-deactivate-title" data-account-deactivate>
+        <h2 id="nw-account-deactivate-title"><span className="nw-zh">{a.deactivate.title}</span> <i>{a.deactivate.latin}</i></h2>
+        <p className="nw-ep">
+          {a.deactivate.intro}
+        </p>
+        <p className="nw-ep">
+          {a.deactivate.body}
+        </p>
+        {deactivated ? (
+          <p className="nw-auth-status" role="status">{a.deactivate.done}</p>
+        ) : confirmDeactivate ? (
+          <div>
+            <p className="nw-ep">{a.deactivate.confirmHint}</p>
+            <button
+              className="nw-btn"
+              type="button"
+              disabled={busy !== null}
+              data-account-deactivate-confirm
+              onClick={() => void deactivateAccount()}
+            >
+              {busy === "deactivate" ? a.deactivate.busy : a.deactivate.confirm}
+            </button>
+            <button className="nw-btn" type="button" disabled={busy !== null} onClick={() => setConfirmDeactivate(false)}>
+              {a.deactivate.cancel}
+            </button>
+          </div>
+        ) : (
+          <button
+            className="nw-btn"
+            type="button"
+            disabled={busy !== null}
+            data-account-deactivate-start
+            onClick={() => setConfirmDeactivate(true)}
+          >
+            {a.deactivate.action}
+          </button>
+        )}
+      </section>
       </div>
       {error ? <p className="nw-auth-error nw-acct-flash" role="alert">{error}</p> : null}
       {notice ? <p className="nw-auth-status nw-acct-flash" role="status">{notice}</p> : null}

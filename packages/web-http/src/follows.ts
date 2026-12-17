@@ -1,7 +1,7 @@
 import type { ApiProxyConfig } from "./api.ts";
 import { errorResponse } from "./http.ts";
 import { forwardAuthoringRequest, forwardViewerRead } from "./forward.ts";
-import { isSameOriginMutation } from "./policy.ts";
+import { isSameOriginRequest } from "./policy.ts";
 
 /**
  * 关注作者 — the browser-facing proxy for a reader's follow state (#198).
@@ -106,12 +106,7 @@ export async function handleUserFollowRequest(
     );
   }
 
-  const sameOrigin = isSameOriginMutation(
-    request.url,
-    request.headers.get("origin"),
-    request.headers.get("host"),
-    request.headers.get("x-forwarded-proto"),
-  );
+  const sameOrigin = isSameOriginRequest(request);
   if (!sameOrigin) {
     return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
   }

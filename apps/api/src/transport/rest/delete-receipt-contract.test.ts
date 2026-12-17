@@ -17,7 +17,9 @@
  *
  * The second is that "not there" and "not yours" answer the same thing — the
  * property `GET` has always had for conversations, where membership is the only
- * way to learn that one exists.
+ * way to learn that one exists. Since ADR 0070 §1 a participant may delete
+ * **their own side** of a conversation, so "not yours" now means "you are not
+ * a participant in it", and that is the case this test pins.
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -152,10 +154,11 @@ test("every DELETE that declares a deletion receipt answers that receipt", async
   });
 });
 
-test("a row that is not there answers 404, and so does a row the caller may not delete", async () => {
+test("a row that is not there answers 404, and so does a row the caller is not in", async () => {
   await withStore(async (origin, store) => {
     const owner = "delete-receipt-owner";
     const stranger = "delete-receipt-stranger";
+    const outsider = "delete-receipt-outsider";
     const conversation = await store.createConversation({ actorId: owner, participantIds: [stranger] });
     assert.ok(conversation, "the conversation must exist");
 
@@ -168,10 +171,12 @@ test("a row that is not there answers 404, and so does a row the caller may not 
     const absentBody: unknown = await absent.json();
     assert.equal((absentBody as { error: { code: string } }).error.code, "NOT_FOUND");
 
-    // There, but the caller is only a participant: the creator may delete it.
+    // There, but the caller is not a participant at all. Membership is the
+    // only way to learn that a conversation exists, so this answers exactly
+    // what an absent row answers (ADR 0070 §1).
     const notYours = await fetch(`${origin}/api/v1/conversations/${conversation.id}`, {
       method: "DELETE",
-      headers: { authorization: `Bearer ${signedToken(stranger)}` },
+      headers: { authorization: `Bearer ${signedToken(outsider)}` },
     });
     assert.equal(notYours.status, 404);
     const notYoursBody: unknown = await notYours.json();
@@ -180,6 +185,22 @@ test("a row that is not there answers 404, and so does a row the caller may not 
     // The two answers must be indistinguishable, or the endpoint is a probe
     // for the existence of somebody else's conversation.
     assert.deepEqual(notYoursBody, absentBody);
+
+    // A participant may delete **their own side** of the conversation, and
+    // the answer is the same receipt everybody gets. Deleting is a view
+    // state now, not a destruction of the other side's record (ADR 0070 §1).
+    const participantDelete = await fetch(`${origin}/api/v1/conversations/${conversation.id}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${signedToken(stranger)}` },
+    });
+    assert.equal(participantDelete.status, 200);
+    assert.deepEqual(await participantDelete.json(), { data: { deleted: true } });
+
+    // And the other side still has the conversation, with its history.
+    const otherSide = await fetch(`${origin}/api/v1/conversations/${conversation.id}`, {
+      headers: { authorization: `Bearer ${signedToken(owner)}` },
+    });
+    assert.equal(otherSide.status, 200, "deleting one side must not delete the other's conversation");
   });
 });
 
@@ -197,7 +218,7 @@ test("a conversation the caller may not delete is not answered 403", async () =>
     env: authEnv,
     store: {
       async isSessionRevoked() { return false; },
-      async deleteConversation() { throw new ConversationAccessError("Only the conversation creator can delete this conversation."); },
+      async deleteConversation() { throw new ConversationAccessError("Only a participant can delete their side of this conversation."); },
     },
   });
 });

@@ -24,12 +24,23 @@ type SignInFormProps = {
   locale?: Locale;
 };
 
+/**
+ * What the form is doing.
+ *
+ * `login` and `register` are the two ordinary ways in. `restore` is the third:
+ * an account that was deactivated cannot sign in, because deactivation ended
+ * every one of its sessions (ADR 0070 §7). Restoring it asks for the password
+ * again — that is the only proof left — and answers with a fresh session, so
+ * it behaves exactly like a sign-in from the reader's point of view.
+ */
+type Mode = "login" | "register" | "restore";
+
 export function SignInForm({ nextPath, mailEnabled, locale = "zh-CN" }: SignInFormProps) {
   const router = useRouter();
   const notifications = useNotificationActions();
   const ui = getUi(locale);
   const s = ui.account.signIn;
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<Mode>("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -59,11 +70,19 @@ export function SignInForm({ nextPath, mailEnabled, locale = "zh-CN" }: SignInFo
         // account exists, so hand the reader the form that opens it, with the
         // address and password they just typed still in the fields.
         if (apiErrorCode(payload) === "EMAIL_TAKEN") setMode("login");
+        // A deactivated account is the same kind of next step: the credentials
+        // were right, the account is switched off. Say so, and offer the form
+        // that brings it back rather than leaving the reader to guess (ADR
+        // 0070 §7).
+        if (apiErrorCode(payload) === "ACCOUNT_DEACTIVATED") {
+          setMode("restore");
+          throw new Error(s.restoreIntro);
+        }
         throw new Error(signInFailureMessage(payload, locale, response.headers.get("retry-after")));
       }
       finishSessionChange();
       void notifications.connect(true);
-      setStatus(signInSuccessMessage(nextPath, mode, locale));
+      setStatus(signInSuccessMessage(nextPath, mode === "register" ? "register" : "login", locale));
       if (warning) { setSignedIn(true); return; }
       router.replace(nextPath);
       router.refresh();
@@ -75,11 +94,16 @@ export function SignInForm({ nextPath, mailEnabled, locale = "zh-CN" }: SignInFo
     }
   }
 
+  const title = mode === "login" ? s.loginTitle : mode === "register" ? s.registerTitle : s.restoreTitle;
+  const latinTitle = mode === "login" ? "Sign in" : mode === "register" ? "Join" : "Restore";
+  const intro = mode === "login" ? s.loginIntro : mode === "register" ? s.registerIntro : s.restoreIntro;
+  const action = mode === "login" ? s.loginAction : mode === "register" ? s.registerAction : s.restoreAction;
+
   return (
     <section className="nw-auth-panel" aria-labelledby="nw-auth-title">
-      <h1 id="nw-auth-title"><span className="nw-zh">{mode === "login" ? s.loginTitle : s.registerTitle}</span> <i>{mode === "login" ? "Sign in" : "Join"}</i></h1>
+      <h1 id="nw-auth-title"><span className="nw-zh">{title}</span> <i>{latinTitle}</i></h1>
       <p className="nw-ep nw-mt-24">
-        {mode === "login" ? s.loginIntro : s.registerIntro}
+        {intro}
       </p>
       {recoveryWarning ? <p className="nw-auth-error" role="alert">{recoveryWarning}</p> : null}
       {signedIn ? <Link className="nw-btn" href={nextPath}>{s.continue}</Link> : null}
@@ -88,16 +112,27 @@ export function SignInForm({ nextPath, mailEnabled, locale = "zh-CN" }: SignInFo
           <input type="email" name="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required maxLength={254} />
         </label>
         <label>{s.passwordLabel}
-          <input type="password" name="password" autoComplete={mode === "login" ? "current-password" : "new-password"} value={password} onChange={(event) => setPassword(event.target.value)} required minLength={mode === "register" ? 12 : 1} maxLength={128} />
+          <input type="password" name="password" autoComplete={mode === "register" ? "new-password" : "current-password"} value={password} onChange={(event) => setPassword(event.target.value)} required minLength={mode === "register" ? 12 : 1} maxLength={128} />
         </label>
         {error ? <p className="nw-auth-error" role="alert">{error}</p> : null}
         {status ? <p className="nw-auth-status" role="status">{status}</p> : null}
-        <button className="nw-btn nw-pri" type="submit" disabled={busy}>{busy ? s.busy : mode === "login" ? s.loginAction : s.registerAction}</button>
+        <button className="nw-btn nw-pri" type="submit" disabled={busy}>{busy ? s.busy : action}</button>
       </form>
       <div className="nw-auth-switch">
-        <button className="nw-btn" type="button" disabled={busy} onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(""); setStatus(""); }}>
-          {mode === "login" ? s.switchToRegister : s.switchToLogin}
-        </button>
+        {mode === "restore" ? (
+          <button className="nw-btn" type="button" disabled={busy} onClick={() => { setMode("login"); setError(""); setStatus(""); }}>
+            {s.switchToLoginFromRestore}
+          </button>
+        ) : (
+          <>
+            <button className="nw-btn" type="button" disabled={busy} onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(""); setStatus(""); }}>
+              {mode === "login" ? s.switchToRegister : s.switchToLogin}
+            </button>
+            <button className="nw-btn" type="button" disabled={busy} onClick={() => { setMode("restore"); setError(""); setStatus(""); }} data-auth-restore>
+              {s.switchToRestore}
+            </button>
+          </>
+        )}
         {mailEnabled ? <Link className="nw-btn" href="/forgot-password">{s.forgotPassword}</Link> : null}
         <a className="nw-btn" href="/">{s.backHome}</a>
       </div>

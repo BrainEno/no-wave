@@ -1,0 +1,114 @@
+name: Network probe
+
+# A deployment qualification probe, not a build gate.
+#
+# The question it answers is factual and it cannot be answered from a
+# document: *can a GitHub-hosted runner open an SMTP conversation with a
+# relay?* The zero-cost deployment path uses a scheduled workflow to run the
+# outbox drain, and the drain delivers account mail over SMTP. If a hosted
+# runner cannot reach a relay, that path has no mail and the deployment
+# design has to change.
+#
+# It is deliberately separate from `ci.yml`: this workflow touches the
+# network in a way a correctness gate must not, it runs on a schedule rather
+# than on a push, and its result is evidence to be recorded, not a red cross
+# on a pull request.
+#
+# The probe sends no mail and offers no credentials. It connects, reads the
+# greeting, sends EHLO, and quits — see `scripts/host-network-probe.ts`.
+on:
+  workflow_dispatch:
+  push:
+    # A push is how the answer is obtained the first time: the evidence has to
+    # come from a real hosted runner, and a push is the only trigger that runs
+    # a workflow file that has not reached the default branch yet.
+    branches: ["main", "arena/**"]
+  schedule:
+    # Weekly, at an off-peak minute. A weekly cadence is enough to notice a
+    # change in the runner network, and it keeps the workflow's own cost at
+    # zero on a public repository.
+    - cron: "23 4 * * 1"
+
+permissions:
+  contents: read
+  # The finding is published as a check run so it is readable through the API
+  # and outlives the job log, which retention policy takes away first. The
+  # permission is `checks: write` rather than `contents: write` on purpose:
+  # this workflow posts a measurement, and it must not be able to change the
+  # repository it measures.
+  checks: write
+
+jobs:
+  smtp:
+    name: Can a hosted runner reach an SMTP relay?
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Probe the relay
+        # The result is written to a file first, so the evidence survives
+        # whether or not the step itself succeeded. A host that cannot reach
+        # SMTP is a *finding* about the environment, and the finding is the
+        # output of this workflow — so the step is allowed to fail without
+        # making the finding disappear.
+        #
+        # `PIPESTATUS` is the exit code of the probe itself. `$?` after a
+        # pipeline is the exit code of `tee`, which is always zero, so
+        # reading `$?` here would report success for a probe that failed.
+        continue-on-error: true
+        run: |
+          set +e
+          node scripts/host-network-probe.ts > smtp-probe.jsonl
+          echo "${PIPESTATUS[0]}" > smtp-probe-exit-code
+          cat smtp-probe.jsonl
+          exit 0
+      - name: Publish the result
+        # A check run, not only a log line: the job log is the first thing a
+        # retention policy takes away, and this measurement is supposed to
+        # survive long enough to be compared against a later run.
+        run: |
+          set -euo pipefail
+          total=$(jq -s 'length' smtp-probe.jsonl)
+          complete=$(jq -s '[.[] | select(.outcome == "smtp_conversation_completed")] | length' smtp-probe.jsonl)
+          exit_code=$(cat smtp-probe-exit-code)
+          if [ "$total" -gt 0 ] && [ "$complete" -eq "$total" ] && [ "$exit_code" -eq 0 ]; then
+            conclusion=success
+          else
+            conclusion=failure
+          fi
+          payload=$(jq -n \
+            --arg sha "$GITHUB_SHA" \
+            --arg conclusion "$conclusion" \
+            --argjson results "$(jq -s '.' smtp-probe.jsonl)" \
+            --arg title "SMTP reachability from a GitHub-hosted runner" \
+            '{
+              name: "smtp-reachability",
+              head_sha: $sha,
+              status: "completed",
+              conclusion: $conclusion,
+              output: {
+                title: $title,
+                summary: ("```json\n" + ($results | tojson) + "\n```\n\nprobe exit code: " + ($conclusion))
+              }
+            }')
+          check_id=$(curl -sS -X POST \
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${{ github.repository }}/check-runs" \
+            -d "$payload" | jq -r '.id')
+          echo "check_run_id=$check_id conclusion=$conclusion total=$total complete=$complete"
+      - name: Record the outcome
+        run: |
+          {
+            echo "### SMTP reachability from a GitHub-hosted runner"
+            echo
+            echo "Probe date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo
+            echo '```json'
+            cat smtp-probe.jsonl
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

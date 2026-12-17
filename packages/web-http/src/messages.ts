@@ -1,8 +1,9 @@
 import type { ApiProxyConfig } from "./api.ts";
 import { readLimitedJson } from "./body.ts";
 import { errorResponse } from "./http.ts";
+import { clearedTokenCookieHeaders } from "./cookies.ts";
 import { forwardAuthoringRequest } from "./forward.ts";
-import { isSameOriginMutation } from "./policy.ts";
+import { isSameOriginRequest } from "./policy.ts";
 
 /** Browser-facing conversation reads and writes. The API remains responsible
  * for authorization; this proxy validates inputs and preserves upstream errors. */
@@ -208,12 +209,7 @@ export async function handleConversationReadRequest(
   if (request.method !== "PUT") {
     return errorResponse("METHOD_NOT_ALLOWED", "Only PUT is supported for marking a conversation read.", 405);
   }
-  if (!isSameOriginMutation(
-    request.url,
-    request.headers.get("origin"),
-    request.headers.get("host"),
-    request.headers.get("x-forwarded-proto"),
-  )) {
+  if (!isSameOriginRequest(request)) {
     return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
   }
   if (!isConversationId(params.conversationId)) {
@@ -380,12 +376,7 @@ function preflight(request: Request): Response | null {
   const wrongMethod = requirePost(request);
   if (wrongMethod) return wrongMethod;
 
-  const sameOrigin = isSameOriginMutation(
-    request.url,
-    request.headers.get("origin"),
-    request.headers.get("host"),
-    request.headers.get("x-forwarded-proto"),
-  );
+  const sameOrigin = isSameOriginRequest(request);
   if (!sameOrigin) {
     return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
   }
@@ -486,4 +477,249 @@ export async function handleStartConversationRequest(
   if (!key.ok) return key.response;
 
   return forwardAuthoringRequest(request, "api/v1/conversations", "POST", config, parsed.json, undefined, expected.actorId);
+}
+
+/* -------------------------------------------------------------------------- */
+/* ADR 0070: the safety relations around a conversation                        */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Withdrawing one of your own messages.
+ *
+ * `POST /api/inbox/:id/messages/:messageId/revoke`
+ *
+ * The withdrawal is a fact about the message, so the path names it and the
+ * body is empty: there is nothing to get wrong, and a body would only be one
+ * more input for a caller to get wrong. The upstream answers `404` for a
+ * message that is not the caller's — the same answer as for one that does not
+ * exist — and that answer is passed through unchanged.
+ *
+ * The request needs no `Idempotency-Key`: withdrawing twice is idempotent at
+ * the API, which answers with the same withdrawn message both times.
+ */
+export async function handleRevokeMessageRequest(
+  request: Request,
+  params: { conversationId: string; messageId: string },
+  config: ApiProxyConfig = {},
+): Promise<Response> {
+  if (request.method !== "POST") {
+    return errorResponse("METHOD_NOT_ALLOWED", "Only POST is supported for withdrawing a message.", 405);
+  }
+  if (!isSameOriginRequest(request)) {
+    return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
+  }
+  if (!isConversationId(params.conversationId)) {
+    return errorResponse("BAD_USER_INPUT", "Invalid conversation ID.", 400);
+  }
+  if (!isConversationId(params.messageId)) {
+    return errorResponse("BAD_USER_INPUT", "Invalid message ID.", 400);
+  }
+  const expected = expectedMessagingActor(request);
+  if (expected.response) return expected.response;
+  return forwardAuthoringRequest(
+    request,
+    conversationPath(params.conversationId) + "/messages/" + encodeURIComponent(params.messageId) + "/revoke",
+    "POST",
+    config,
+    undefined,
+    undefined,
+    expected.actorId,
+  );
+}
+
+/**
+ * The people you have blocked, and blocking one of them.
+ *
+ * `GET /api/blocks` and `POST /api/blocks`
+ *
+ * A block is recorded from the caller's side, so the body names **one** id —
+ * the person to block — and never the blocker. The blocker is the account the
+ * cookie belongs to, and a body that tried to name it would be refused rather
+ * than believed.
+ */
+export async function handleBlocksRequest(
+  request: Request,
+  config: ApiProxyConfig = {},
+): Promise<Response> {
+  const method = request.method.toUpperCase();
+  if (method !== "GET" && method !== "POST") {
+    return errorResponse("METHOD_NOT_ALLOWED", "Only GET and POST are supported for blocks.", 405);
+  }
+  const expected = expectedMessagingActor(request);
+  if (expected.response) return expected.response;
+  if (method === "GET") {
+    return forwardAuthoringRequest(request, "api/v1/blocks", "GET", config, undefined, undefined, expected.actorId);
+  }
+  if (!isSameOriginRequest(request)) {
+    return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
+  }
+  const payload = await readLimitedJson(request, MESSAGE_WRITE_MAX_BYTES);
+  if (!payload.ok) return payload.response;
+  const parsed = parseBlockBody(payload.value);
+  if (!parsed.ok) return errorResponse("BAD_USER_INPUT", parsed.message, 400);
+  return forwardAuthoringRequest(request, "api/v1/blocks", "POST", config, parsed.json, undefined, expected.actorId);
+}
+
+/**
+ * Lifting a block.
+ *
+ * `DELETE /api/blocks/:userId`
+ *
+ * The blocked person is named by the path. The id is a user id rather than a
+ * UUID here — the API accepts whatever it stores — but it is still bounded and
+ * trimmed, because it becomes a path segment upstream.
+ */
+export async function handleBlockRequest(
+  request: Request,
+  params: { userId: string },
+  config: ApiProxyConfig = {},
+): Promise<Response> {
+  if (request.method !== "DELETE") {
+    return errorResponse("METHOD_NOT_ALLOWED", "Only DELETE is supported for lifting a block.", 405);
+  }
+  if (!isSameOriginRequest(request)) {
+    return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
+  }
+  const userId = params.userId ?? "";
+  if (userId.length === 0 || userId.length > 300 || userId.trim() !== userId) {
+    return errorResponse("BAD_USER_INPUT", "Invalid user ID.", 400);
+  }
+  const expected = expectedMessagingActor(request);
+  if (expected.response) return expected.response;
+  return forwardAuthoringRequest(request, "api/v1/blocks/" + encodeURIComponent(userId), "DELETE", config, undefined, undefined, expected.actorId);
+}
+
+/**
+ * The receiving preference: what may reach this account.
+ *
+ * `GET /api/message-preferences` and `PUT /api/message-preferences`
+ *
+ * The `conversationId` query parameter narrows the answer to one conversation;
+ * without it the answer is the global preference. The mode is checked here so
+ * an unsupported one is a `400` about the request rather than a constraint
+ * failure from the API.
+ */
+export async function handleMessagePreferencesRequest(
+  request: Request,
+  url: URL,
+  config: ApiProxyConfig = {},
+): Promise<Response> {
+  const method = request.method.toUpperCase();
+  if (method !== "GET" && method !== "PUT") {
+    return errorResponse("METHOD_NOT_ALLOWED", "Only GET and PUT are supported for message preferences.", 405);
+  }
+  const expected = expectedMessagingActor(request);
+  if (expected.response) return expected.response;
+  if (method === "GET") {
+    const conversationId = url.searchParams.get("conversationId");
+    if (conversationId !== null && (conversationId.length === 0 || conversationId.length > 300 || conversationId.trim() !== conversationId)) {
+      return errorResponse("BAD_USER_INPUT", "Invalid conversationId query parameter.", 400);
+    }
+    const path = conversationId === null
+      ? "api/v1/message-preferences"
+      : "api/v1/message-preferences?conversationId=" + encodeURIComponent(conversationId);
+    return forwardAuthoringRequest(request, path, "GET", config, undefined, undefined, expected.actorId);
+  }
+  if (!isSameOriginRequest(request)) {
+    return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
+  }
+  const payload = await readLimitedJson(request, MESSAGE_WRITE_MAX_BYTES);
+  if (!payload.ok) return payload.response;
+  const parsed = parsePreferenceBody(payload.value);
+  if (!parsed.ok) return errorResponse("BAD_USER_INPUT", parsed.message, 400);
+  return forwardAuthoringRequest(request, "api/v1/message-preferences", "PUT", config, parsed.json, undefined, expected.actorId);
+}
+
+/**
+ * Switching the signed-in account off.
+ *
+ * `POST /api/me/deactivation`
+ *
+ * The upstream ends every session of the account in the same operation, so the
+ * browser is signed out everywhere — including here, which is why the proxy
+ * clears the session cookies on the way back. The body is empty: there is
+ * nothing in it to get wrong.
+ */
+export async function handleDeactivationRequest(
+  request: Request,
+  config: ApiProxyConfig = {},
+): Promise<Response> {
+  if (request.method !== "POST") {
+    return errorResponse("METHOD_NOT_ALLOWED", "Only POST is supported for deactivating the account.", 405);
+  }
+  if (!isSameOriginRequest(request)) {
+    return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
+  }
+  const expected = expectedMessagingActor(request);
+  if (expected.response) return expected.response;
+  const response = await forwardAuthoringRequest(request, "api/v1/me/deactivation", "POST", config, undefined, undefined, expected.actorId);
+  // The account is off, so the cookies that signed it in are worthless. They
+  // are cleared whatever the upstream answered, because a session that is about
+  // to be revoked must not be kept around in the browser either.
+  if (response.status === 200) {
+    const headers = new Headers(response.headers);
+    for (const cookie of clearedTokenCookieHeaders(request)) headers.append("Set-Cookie", cookie);
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  }
+  return response;
+}
+
+/**
+ * A block body: exactly one field, the person to block.
+ *
+ * The blocker is never named by the client. A body that names it is refused
+ * rather than ignored, because a caller that thinks it can block *on behalf of*
+ * somebody else has a bug the proxy should not paper over.
+ */
+export function parseBlockBody(
+  value: unknown,
+): { ok: true; json: string } | { ok: false; message: string } {
+  const record = value as Record<string, unknown> | null;
+  if (typeof record !== "object" || record === null || Array.isArray(record)) {
+    return { ok: false, message: "A JSON object body is required." };
+  }
+  if (Object.keys(record).some((key) => key !== "userId")) {
+    return { ok: false, message: "The request contains unsupported fields." };
+  }
+  const userId = record.userId;
+  if (typeof userId !== "string" || userId.length === 0 || userId.length > 300 || userId.trim() !== userId) {
+    return { ok: false, message: "userId must be a non-empty, trimmed user ID." };
+  }
+  return { ok: true, json: JSON.stringify({ userId }) };
+}
+
+/**
+ * A receiving-preference body: the mode, and optionally one conversation.
+ *
+ * The mode list is the API's own, copied here because the proxy has to answer
+ * a bad mode before the request leaves the browser. A body that names an
+ * unsupported mode is refused here rather than sent and refused there.
+ */
+export const MESSAGE_RECEIVING_MODES = ["all", "following_only", "none"] as const;
+
+export function parsePreferenceBody(
+  value: unknown,
+): { ok: true; json: string } | { ok: false; message: string } {
+  const record = value as Record<string, unknown> | null;
+  if (typeof record !== "object" || record === null || Array.isArray(record)) {
+    return { ok: false, message: "A JSON object body is required." };
+  }
+  if (Object.keys(record).some((key) => key !== "mode" && key !== "conversationId")) {
+    return { ok: false, message: "The request contains unsupported fields." };
+  }
+  const mode = record.mode;
+  if (typeof mode !== "string" || !MESSAGE_RECEIVING_MODES.includes(mode as (typeof MESSAGE_RECEIVING_MODES)[number])) {
+    return { ok: false, message: `mode must be one of: ${MESSAGE_RECEIVING_MODES.join(", ")}.` };
+  }
+  const conversationId = record.conversationId;
+  if (conversationId !== undefined && conversationId !== null &&
+      (typeof conversationId !== "string" || conversationId.length === 0 || conversationId.length > 300 || conversationId.trim() !== conversationId)) {
+    return { ok: false, message: "conversationId must be a non-empty, trimmed conversation ID." };
+  }
+  return {
+    ok: true,
+    json: JSON.stringify(
+      conversationId === undefined || conversationId === null ? { mode } : { mode, conversationId },
+    ),
+  };
 }

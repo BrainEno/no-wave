@@ -142,6 +142,12 @@
     "listConversations",
     "persistMessage",
     "listConversationParticipantIds",
+    "listMessageBlocks",
+    "createMessageBlock",
+    "deleteMessageBlock",
+    "getMessageReceivingPreference",
+    "setMessageReceivingPreference",
+    "revokeMessage",
     "listNotifications",
     "getUnreadNotificationCount",
     "markAllNotificationsRead",
@@ -162,6 +168,7 @@
     "replaceIdentityPassword",
     "setIdentityEmail",
     "markIdentityEmailVerified",
+    "setIdentityAccountStatus",
     "listIdentitySessions",
     "revokeIdentitySession",
     "revokeIdentitySessions",
@@ -241,7 +248,13 @@
         "listConversationMessages",
         "listConversations",
         "persistMessage",
-        "listConversationParticipantIds"
+        "listConversationParticipantIds",
+        "listMessageBlocks",
+        "createMessageBlock",
+        "deleteMessageBlock",
+        "getMessageReceivingPreference",
+        "setMessageReceivingPreference",
+        "revokeMessage"
       ]
     },
     {
@@ -266,6 +279,7 @@
       "methods": [
         "createIdentityAccount",
         "findIdentityAccount",
+        "setIdentityAccountStatus",
         "createIdentitySession",
         "findIdentityRefreshSession",
         "rotateIdentityRefresh",
@@ -457,7 +471,13 @@
         "getConversation",
         "listConversations",
         "persistMessage",
-        "listConversationParticipantIds"
+        "listConversationParticipantIds",
+        "listMessageBlocks",
+        "createMessageBlock",
+        "deleteMessageBlock",
+        "getMessageReceivingPreference",
+        "setMessageReceivingPreference",
+        "revokeMessage"
       ]
     },
     {
@@ -482,6 +502,7 @@
       "methods": [
         "createIdentityAccount",
         "findIdentityAccount",
+        "setIdentityAccountStatus",
         "createIdentitySession",
         "findIdentityRefreshSession",
         "rotateIdentityRefresh",

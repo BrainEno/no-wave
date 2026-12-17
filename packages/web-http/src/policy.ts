@@ -99,6 +99,38 @@ export function isSameOriginMutation(
   }
 }
 
+/**
+ * The same-origin check for a browser-facing request, read from the request
+ * itself.
+ *
+ * Every mutation route calls this, and every one of them calls it the same
+ * way, because the four inputs are one decision: the browser-sent `Origin`, the
+ * authority the browser addressed, the scheme of that authority, and — when a
+ * trusted edge terminated TLS — the scheme the browser actually used.
+ *
+ * The last input is the one that used to be forgotten. A request that reached
+ * this process over plain HTTP behind a TLS-terminating edge has an
+ * `http:` request URL and an `https:` browser origin, so a check that compared
+ * only the first two refused **every** legitimate same-origin mutation with
+ * `403 ORIGIN_REJECTED` — on the hosted shape, where the edge always terminates
+ * TLS. Three routes consulted the forwarded scheme and the rest did not, which
+ * made the failure look like a property of the route rather than of the
+ * deployment.
+ *
+ * Consulting the forwarded scheme does not weaken the check. The browser's
+ * `Origin` is the one input an attacker cannot forge, and it still has to match
+ * the authority exactly; the forwarded scheme only decides which scheme that
+ * exact authority is compared under.
+ */
+export function isSameOriginRequest(request: Request): boolean {
+  return isSameOriginMutation(
+    request.url,
+    request.headers.get("origin"),
+    request.headers.get("host"),
+    request.headers.get("x-forwarded-proto"),
+  );
+}
+
 export function safeRedirectPath(value: unknown): string {
   if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//") ||
       value.includes("\\") || /[\u0000-\u001f\u007f]/.test(value)) return "/write";

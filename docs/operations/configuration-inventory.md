@@ -128,6 +128,12 @@ process reads has to be in it, commented or not.
 | `NOTION_IMPORT_DRAIN_MAX_JOBS` | runtime | `1` | no | `apps/api/src/infrastructure/notion-job-settings.ts` | How many jobs one drain run may take. |
 | `NOTION_IMPORT_DRAIN_DEADLINE_MS` | runtime | `300000` | no | `apps/api/src/infrastructure/notion-job-settings.ts` | The wall-clock budget of one drain run. |
 
+## Messaging
+
+| Variable | Scope | Default | Required | Read by | Purpose |
+| --- | --- | --- | --- | --- | --- |
+| `MESSAGE_REVOKE_WINDOW_SECONDS` | runtime | `900` | no | `apps/api/src/domain/message-semantics.ts` | How long after it was written an author may still withdraw one of their own messages (ADR 0070 §6). A withdrawal outside the window is refused with `409 MESSAGE_REVOKE_WINDOW_CLOSED`. Values outside 0–86400 fall back to the default rather than opening an unbounded window. |
+
 ## Notification outbox and worker
 
 | Variable | Scope | Default | Required | Read by | Purpose |

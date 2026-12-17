@@ -7,6 +7,7 @@ import { handleOpenApiRoute } from "./openapi.ts";
 import { handleIdentityRoutes } from "./identity.ts";
 import { handleNotificationRoutes } from "./notifications.ts";
 import { handleConversationRoutes } from "./conversations.ts";
+import { handleMessagingRoutes } from "./messaging.ts";
 import { handleArticleRoutes } from "./articles.ts";
 import { handleAuthorRoutes } from "./authors.ts";
 import { handleTaxonomyRoutes } from "./taxonomies.ts";
@@ -36,6 +37,7 @@ export const REST_ROUTE_GROUPS: readonly RestRouteGroup[] = Object.freeze([
   handleIdentityRoutes,
   handleNotificationRoutes,
   handleConversationRoutes,
+  handleMessagingRoutes,
   handleArticleRoutes,
   handleCatalogueRoutes,
   handleAuthorRoutes,

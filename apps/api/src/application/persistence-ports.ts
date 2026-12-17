@@ -18,6 +18,7 @@ import type { CommitNotionImportWorkInput, CommittedNotionImportEdition } from "
  */
 import type { IdentityStore } from "./identity.ts";
 import type { MediaAsset, MediaScanRow } from "./media-assets.ts";
+import type { MessageReceivingMode } from "../domain/message-semantics.ts";
 
 /**
  * The single source of truth for the persistence surface.
@@ -60,6 +61,8 @@ export const persistencePortMethods = Object.freeze({
     "createConversation", "getConversation", "updateConversationParticipants", "deleteConversation",
     "markConversationAsRead", "listConversationMessages", "listConversations",
     "persistMessage", "listConversationParticipantIds",
+    "listMessageBlocks", "createMessageBlock", "deleteMessageBlock",
+    "getMessageReceivingPreference", "setMessageReceivingPreference", "revokeMessage",
   ] as const),
   notifications: Object.freeze([
     "listNotifications", "getUnreadNotificationCount", "markAllNotificationsRead",
@@ -72,6 +75,7 @@ export const persistencePortMethods = Object.freeze({
     "createIdentitySession",
     "findIdentityRefreshSession", "rotateIdentityRefresh", "revokeIdentityRefresh",
     "replaceIdentityPassword", "setIdentityEmail", "markIdentityEmailVerified",
+    "setIdentityAccountStatus",
     "listIdentitySessions", "revokeIdentitySession", "revokeIdentitySessions",
     "issueIdentityToken", "findIdentityMailDelivery", "consumeIdentityToken",
     "pruneExpiredIdentityState",
@@ -155,6 +159,46 @@ export type StoredArticleComment = {
 export type StoredMessage = {
   id: string; conversationId: string; senderId: string; body: string;
   createdAt: string; duplicate: boolean;
+  /** The message this one answers, when it answers one (ADR 0070 §5). */
+  replyToMessageId: string | null;
+  /** The message this one quotes, when it quotes one (ADR 0070 §5). */
+  quotedMessageId: string | null;
+  /** When the author withdrew it, or `null` for a message as written (ADR 0070 §6). */
+  revokedAt: string | null;
+  /**
+   * How the delivery went — `null` for everybody but the author.
+   *
+   * A recipient learns nothing about who else read the message: the counts are
+   * the author's, not the participants' (ADR 0070 §4).
+   */
+  delivery: StoredMessageDelivery | null;
+};
+/**
+ * How many recipients a message reached (ADR 0070 §4).
+ *
+ * `delivered` and `read` count the recipients the message actually reached;
+ * `suppressed` counts the ones it did not, because of a block or a receiving
+ * preference. The third number is the point: a suppressed delivery is a
+ * recorded decision, not a missing row.
+ */
+export type StoredMessageDelivery = {
+  delivered: number;
+  read: number;
+  suppressed: number;
+};
+/** One block one user placed on another (ADR 0070 §2). */
+export type StoredMessageBlock = {
+  blockerId: string;
+  blockedId: string;
+  createdAt: string;
+};
+/** One receiving preference, global or for a single conversation (ADR 0070 §3). */
+export type StoredReceivingPreference = {
+  userId: string;
+  /** `null` for the global preference. */
+  conversationId: string | null;
+  mode: MessageReceivingMode;
+  updatedAt: string;
 };
 export type StoredConversation = {
   id: string; createdBy: string | null; participantIds: string[];
@@ -344,6 +388,30 @@ export type ListConversationMessagesInput = ConversationMemberInput & {
 export type ListConversationsInput = { actorId: string; limit?: number };
 export type PersistMessageInput = {
   conversationId: string; senderId: string; body: string; idempotencyKey: string;
+  /** The message this one answers (ADR 0070 §5). */
+  replyToMessageId?: string | null;
+  /** The message this one quotes (ADR 0070 §5). */
+  quotedMessageId?: string | null;
+};
+/** A block one user places on another (ADR 0070 §2). */
+export type MessageBlockInput = { actorId: string; blockedUserId: string };
+/** A receiving preference, global or for a single conversation (ADR 0070 §3). */
+export type MessageReceivingPreferenceInput = {
+  actorId: string;
+  /** `null` for the global preference. */
+  conversationId: string | null;
+  mode: MessageReceivingMode;
+};
+/** A withdrawal request (ADR 0070 §6). */
+export type RevokeMessageInput = {
+  messageId: string;
+  /** The conversation the message has to be in. */
+  conversationId: string;
+  actorId: string;
+  /** The moment the withdrawal is judged against, as an ISO timestamp. */
+  now: string;
+  /** How long after sending the message it may still be withdrawn. */
+  windowSeconds: number;
 };
 /**
  * One page of an inbox.
@@ -746,12 +814,44 @@ export type ConversationsPersistencePort = {
   createConversation(input: CreateConversationInput): PersistenceResult<StoredConversation | null>;
   getConversation(input: ConversationMemberInput): PersistenceResult<StoredConversation | null>;
   updateConversationParticipants(input: UpdateConversationParticipantsInput): PersistenceResult<string[]>;
+  /**
+   * Hide the conversation from the caller's own view (ADR 0070 §1).
+   *
+   * Participant-level, not physical: the messages, the membership and the
+   * other participants' views are untouched, and the caller's own row records
+   * that the conversation was deleted and how far it had got. `true` when the
+   * conversation is now hidden from the caller, `false` when there is no such
+   * conversation.
+   */
   deleteConversation(input: ConversationMemberInput): PersistenceResult<boolean>;
   markConversationAsRead(input: ConversationMemberInput): PersistenceResult<boolean>;
   listConversationMessages(input: ListConversationMessagesInput): PersistenceResult<StoredMessage[]>;
   listConversations(input: ListConversationsInput): PersistenceResult<StoredConversation[]>;
   persistMessage(input: PersistMessageInput): PersistenceResult<StoredMessage>;
   listConversationParticipantIds(input: { conversationId: string }): PersistenceResult<string[]>;
+  /** The people the caller has blocked, newest first (ADR 0070 §2). */
+  listMessageBlocks(input: { actorId: string }): PersistenceResult<StoredMessageBlock[]>;
+  /** Block one person. Blocking the same person twice is one block, not two. */
+  createMessageBlock(input: MessageBlockInput): PersistenceResult<StoredMessageBlock>;
+  /** Lift a block. `false` when there was no such block. */
+  deleteMessageBlock(input: MessageBlockInput): PersistenceResult<boolean>;
+  /**
+   * The effective receiving preference of one recipient (ADR 0070 §3).
+   *
+   * The per-conversation row wins over the global one; when neither exists
+   * the answer is the default mode.
+   */
+  getMessageReceivingPreference(input: { actorId: string; conversationId: string | null }): PersistenceResult<StoredReceivingPreference>;
+  /** Write a receiving preference, globally or for one conversation. */
+  setMessageReceivingPreference(input: MessageReceivingPreferenceInput): PersistenceResult<StoredReceivingPreference>;
+  /**
+   * Withdraw one of the caller's own messages (ADR 0070 §6).
+   *
+   * The row survives and the body becomes a tombstone. `null` when there is no
+   * such message for this caller — which is also the answer for a message
+   * somebody else wrote.
+   */
+  revokeMessage(input: RevokeMessageInput): PersistenceResult<StoredMessage | null>;
 };
 
 /** Recipient-scoped notification inbox and message delivery. */

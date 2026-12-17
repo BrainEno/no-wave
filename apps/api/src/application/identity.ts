@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import {
+  AccountDeactivatedError,
   IdentityAuthenticationError, IdentityConflictError, IdentityInputError,
   IdentityRateLimitError, IdentitySessionNotFoundError, IdentityUnavailableError,
   MailDisabledError,
@@ -97,9 +98,41 @@ type Rotation = { status: "invalid" | "reused" } | {
 };
 /** The account state a caller verified before asking for a write. */
 type IdentityAccountProof = { email: string; passwordHash: string };
+/**
+ * Whether an account may act (ADR 0070 §7).
+ *
+ * There was no reusable status column before, so the state is explicit and
+ * lives on `auth_accounts`. `active` is the default, which is why an existing
+ * account keeps working after the migration without a backfill.
+ */
+export type IdentityAccountStatus = "active" | "deactivated";
+
 export type IdentityStore = {
   createIdentityAccount(input: { userId: string; email: string; passwordHash: string; session: IdentitySession; displayName?: string }): Promise<boolean>;
-  findIdentityAccount(input: { email: string }): Promise<{ userId: string; passwordHash: string } | null>;
+  /**
+   * The account behind one address, and its status.
+   *
+   * The status is part of the answer because the login path needs it: a
+   * deactivated account has the right credentials and still may not sign in,
+   * and the caller has to be able to tell that apart from a wrong password.
+   */
+  findIdentityAccount(input: { email: string }): Promise<{ userId: string; passwordHash: string; status: IdentityAccountStatus } | null>;
+  /**
+   * Switch an account between active and deactivated, as one atomic operation
+   * (ADR 0070 §7).
+   *
+   * Deactivating ends **every** session of the account in the same
+   * transaction: a deactivated account that keeps a live session is not
+   * deactivated. The operation reuses the same account → session lock order
+   * the password replacement uses, so it cannot interleave with a session
+   * that is being created right now.
+   */
+  setIdentityAccountStatus(input: {
+    userId: string;
+    status: IdentityAccountStatus;
+    /** The moment of deactivation, as an ISO timestamp. `null` when reactivating. */
+    deactivatedAt: string | null;
+  }): Promise<{ updated: boolean; revokedSessions: number }>;
   /** Create a session only while the account still has the credentials just verified. */
   createIdentitySession(session: IdentitySession, proof: { email: string; passwordHash: string }): Promise<boolean>;
   /** Quota metadata only; rotation must still recheck/revoke atomically. Includes consumed hashes of live families. */
@@ -160,7 +193,7 @@ export type IdentityStore = {
   /** End every live session of one account except `exceptSessionId`; returns how many. */
   revokeIdentitySessions(input: { userId: string; exceptSessionId?: string | null }): Promise<number>;
   markIdentityEmailVerified(input: { userId: string; verifiedAt: string; consumedTokenHash?: string }): Promise<boolean>;
-  findIdentityAccountByUserId(input: { userId: string }): Promise<{ userId: string; email: string; emailVerifiedAt: string | null } | null>;
+  findIdentityAccountByUserId(input: { userId: string }): Promise<{ userId: string; email: string; emailVerifiedAt: string | null; status: IdentityAccountStatus } | null>;
   pruneExpiredIdentityState(): Promise<unknown>;
 };
 
@@ -285,6 +318,10 @@ export function createIdentityService({ store, env, onMailDelivery = null }: {
       const account = await store.findIdentityAccount({ email });
       const valid = await verifyPassword(password, account?.passwordHash ?? null);
       if (!account || !valid) throw new IdentityAuthenticationError();
+      // The credentials were right and the account is switched off. Those are
+      // different facts and a client has to be able to tell them apart, so
+      // this is its own answer and not the generic "credentials are invalid".
+      if (account.status === "deactivated") throw new AccountDeactivatedError();
       const prepared = prepareSession(account.userId, config);
       const response = tokens({ userId: account.userId, sessionId: prepared.session.sessionId, accessTokenId: prepared.session.accessTokenId, issuedAt: prepared.issuedAt,
         accessExpiresAt: prepared.session.accessExpiresAt, refreshExpiresAt: prepared.session.expiresAt, refreshToken: prepared.refreshToken });
@@ -588,8 +625,58 @@ export function createIdentityService({ store, env, onMailDelivery = null }: {
      */
     async describeAccount(userId: string) {
       const account = await store.findIdentityAccountByUserId({ userId });
-      if (!account) return { id: userId, email: null, emailVerifiedAt: null };
-      return { id: account.userId, email: account.email, emailVerifiedAt: account.emailVerifiedAt };
+      if (!account) return { id: userId, email: null, emailVerifiedAt: null, status: "active" as IdentityAccountStatus };
+      // Only two states exist, and anything else reads as `active` rather than
+      // travelling to a client as `undefined` (ADR 0070 §7).
+      const status: IdentityAccountStatus = account.status === "deactivated" ? "deactivated" : "active";
+      return { id: account.userId, email: account.email, emailVerifiedAt: account.emailVerifiedAt, status };
+    },
+    /**
+     * Switch the signed-in account off (ADR 0070 §7).
+     *
+     * The status change and the end of every session are one operation: an
+     * account that is deactivated but still holds a live session is not
+     * deactivated, and the two facts must never be observed apart. The
+     * messages and conversations of the account stay where they are — the
+     * other side of a conversation keeps its history, and so does this
+     * database.
+     */
+    async deactivate({ userId, ip }: { userId: string; ip: string }) {
+      const config = configuration(env);
+      await consume("deactivate:user", userId, 5, REGISTER_WINDOW_SECONDS, config.secret);
+      await consume("deactivate:ip", ip, 20, WINDOW_SECONDS, config.secret);
+      const result = await store.setIdentityAccountStatus({
+        userId, status: "deactivated", deactivatedAt: new Date().toISOString(),
+      });
+      if (!result.updated) throw new IdentityAuthenticationError();
+      return { ok: true, revokedSessions: result.revokedSessions };
+    },
+    /**
+     * Switch a deactivated account back on (ADR 0070 §7).
+     *
+     * The password is required again, because deactivation ended every
+     * session: without that proof, whoever happened to hold a session at the
+     * moment of deactivation could keep the account alive forever — and a
+     * deactivated account is exactly the one an attacker wants to keep.
+     */
+    async reactivate(body: Record<string, unknown>, ip: string) {
+      requireOnly(body, ["email", "password"]);
+      const email = normalizeEmail(body.email);
+      const password = passwordInput(body.password, false);
+      const config = configuration(env);
+      await limitPasswordRequest("login", email, ip, config.secret);
+      const account = await store.findIdentityAccount({ email });
+      const valid = await verifyPassword(password, account?.passwordHash ?? null);
+      if (!account || !valid) throw new IdentityAuthenticationError();
+      if (account.status !== "deactivated") throw new IdentityConflictError();
+      const restored = await store.setIdentityAccountStatus({ userId: account.userId, status: "active", deactivatedAt: null });
+      if (!restored.updated) throw new IdentityAuthenticationError();
+      const prepared = prepareSession(account.userId, config);
+      const response = tokens({ userId: account.userId, sessionId: prepared.session.sessionId, accessTokenId: prepared.session.accessTokenId,
+        issuedAt: prepared.issuedAt, accessExpiresAt: prepared.session.accessExpiresAt, refreshExpiresAt: prepared.session.expiresAt, refreshToken: prepared.refreshToken });
+      const created = await store.createIdentitySession(prepared.session, { email, passwordHash: account.passwordHash });
+      if (created !== true) throw new IdentityAuthenticationError();
+      return response;
     },
   });
 }

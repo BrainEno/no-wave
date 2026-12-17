@@ -12,6 +12,26 @@ function stallTimers() {
   while (performance.now() < until) { /* bounded CPU fixture */ }
 }
 
+/**
+ * A budget the machine cannot spend before the request is dispatched.
+ *
+ * The deadline is measured from the moment the call begins, so a request
+ * that is dispatched after the budget is gone never reaches the upstream at
+ * all — and a test that expects a late response would then be measuring the
+ * scheduler instead of the contract. The budget is therefore generous, and
+ * the fixture waits for the budget to be *gone* rather than for a fixed
+ * number of milliseconds: "late" means "after the deadline", however loaded
+ * the runner is.
+ */
+const BUDGET_MS = 250;
+const MARGIN_MS = 50;
+
+/** Burn the clock until the deadline the transport set is certainly past. */
+function stallPastDeadline(startedAt: number) {
+  const until = startedAt + BUDGET_MS + MARGIN_MS;
+  while (performance.now() < until) { /* bounded CPU fixture */ }
+}
+
 test("a resolved operation cannot turn an elapsed deadline into success while its timer is starved", async () => {
   await assert.rejects(withUpstreamDeadline(5, async () => { stallTimers(); return "late"; }), UpstreamTimeoutError);
 });
@@ -44,12 +64,19 @@ test("an elapsed absolute deadline forbids a queued mutation from reaching fetch
 
 test("late download headers cancel the source rather than expose an already-expired attachment", async () => {
   let cancelled = false;
+  let dispatched = false;
+  const startedAt = performance.now();
   const transport = new UpstreamTransport({ fetchImpl: async () => {
-    stallTimers();
+    dispatched = true;
+    stallPastDeadline(startedAt);
     return new Response(new ReadableStream({ cancel() { cancelled = true; } }, { highWaterMark: 0 }));
   } });
-  await assert.rejects(transport.openStream("https://api.test/export", {}, { timeoutMs: 5 }), UpstreamTimeoutError);
-  assert.equal(cancelled, true);
+  await assert.rejects(transport.openStream("https://api.test/export", {}, { timeoutMs: BUDGET_MS }), UpstreamTimeoutError);
+  // The request must have reached the upstream: a budget the machine spent
+  // before the dispatch would leave nothing to cancel, and the test would
+  // then prove nothing at all.
+  assert.equal(dispatched, true, "the request was dispatched before the deadline");
+  assert.equal(cancelled, true, "the expired source was cancelled, not left open");
   assert.equal(await transport.close(), true);
 });
 

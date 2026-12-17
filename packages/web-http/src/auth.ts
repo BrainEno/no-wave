@@ -8,7 +8,7 @@ import {
 import { readLimitedJson } from "./body.ts";
 import { clearedTokenCookieHeaders, refreshTokenFrom, tokenCookieHeaders } from "./cookies.ts";
 import { errorResponse, isRecord, jsonResponse, safeApiError } from "./http.ts";
-import { isSameOriginMutation, isTokenEnvelope } from "./policy.ts";
+import { isSameOriginRequest, isTokenEnvelope } from "./policy.ts";
 import { parseRetryAfterSeconds } from "./retry-after.ts";
 import { isRefreshFailure, refreshFailureResponse, resolveSessionRefresh } from "./session-refresh.ts";
 import { upstreamTransportFor } from "./upstream.ts";
@@ -28,8 +28,14 @@ import { upstreamFailureResponse } from "./upstream-errors.ts";
  *
  * The same route family also carries the account transitions that have no
  * session to speak of — see `IDENTITY_ACTIONS` below.
+ *
+ * `reactivate` belongs with the credential actions rather than with the
+ * identity ones: deactivation revoked every session of the account, so
+ * bringing it back proves the password again and answers with a **new token
+ * envelope** — exactly what login answers. That is why the browser's cookies
+ * are set from it (ADR 0070 §7).
  */
-export const AUTH_ACTIONS = ["login", "register", "refresh", "logout"] as const;
+export const AUTH_ACTIONS = ["login", "register", "refresh", "logout", "reactivate"] as const;
 export type AuthAction = (typeof AUTH_ACTIONS)[number];
 
 /**
@@ -77,7 +83,7 @@ export async function handleAuthRequest(
   if (!isAuthAction(action) && !isIdentityAction(action)) {
     return errorResponse("NOT_FOUND", "The authentication route was not found.", 404);
   }
-  if (!isSameOriginMutation(request.url, request.headers.get("origin"), request.headers.get("host"), request.headers.get("x-forwarded-proto"))) {
+  if (!isSameOriginRequest(request)) {
     return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
   }
 
@@ -110,7 +116,9 @@ export async function handleAuthRequest(
   if (isIdentityAction(action)) return handleIdentityAction(request, action, base, config, timeoutMs);
 
   let body: string;
-  if (action === "login" || action === "register") {
+  if (action === "login" || action === "register" || action === "reactivate") {
+    // `reactivate` proves the password again, so it carries the same
+    // credential body as a sign-in does (ADR 0070 §7).
     const parsed = await readLimitedJson(request, LOGIN_BODY_LIMIT_BYTES);
     if (!parsed.ok) return parsed.response;
     body = parsed.text;

@@ -121,6 +121,13 @@ export const PROVIDER_TRANSFER_ORDER: readonly string[] = Object.freeze([
   "conversations",
   "conversation_participants",
   "messages",
+  // ADR 0070: the messaging safety relations are data about a conversation,
+  // and they travel with it. A cutover that dropped a block would silently
+  // undo an isolation somebody asked for; a cutover that dropped the
+  // deliveries would lose the record of what each message reached.
+  "message_blocks",
+  "message_receiving_preferences",
+  "message_deliveries",
   "notifications",
   "outbox_events",
   // Provenance is data about where content came from, so a cutover that dropped

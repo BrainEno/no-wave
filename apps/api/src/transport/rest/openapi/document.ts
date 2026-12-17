@@ -249,6 +249,7 @@ export function buildOpenApiDocument(routes: readonly RestRoute[] = REST_ROUTES)
       { name: "media", description: "Image upload, the author's library and immutable image reads." },
       { name: "notifications", description: "The recipient's inbox." },
       { name: "conversations", description: "Direct conversations and messages." },
+      { name: "messaging", description: "Blocks and receiving preferences: the two answers to \"who may reach me?\"." },
       { name: "moderation", description: "Reports, the subject's own decisions and appeals, and the administrator's queue." },
     ],
     paths: pathItems,

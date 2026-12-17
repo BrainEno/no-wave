@@ -3,6 +3,7 @@ import { createPostgresProviderMigrationCapture, migrationEntityKey, type Captur
 import { DEFAULT_AUTHOR_DISPLAY_NAME } from "../domain/profile.ts";
 import { isUuid } from "../domain/validation.ts";
 import { IDENTITY_MAIL_EVENT_TYPE, identityMailEventKey } from "../application/identity-mail-contract.ts";
+import type { IdentityAccountStatus } from "../application/identity.ts";
 import type { TypedPersistenceAdapterContract } from "../application/persistence-ports.ts";
 import type { PgDatabase, PgExecutor } from "./postgres-driver.ts";
 
@@ -114,8 +115,50 @@ export function createPostgresIdentityStore(sql: PgDatabase) {
       });
     },
     async findIdentityAccount({ email }) {
-      const rows = await sql.unsafe("SELECT user_id, password_hash FROM auth_accounts WHERE email = $1", [email]);
-      return rows[0] ? { userId: rows[0].user_id, passwordHash: rows[0].password_hash } : null;
+      const rows = await sql.unsafe("SELECT user_id, password_hash, status FROM auth_accounts WHERE email = $1", [email]);
+      return rows[0]
+        ? { userId: rows[0].user_id, passwordHash: rows[0].password_hash, status: (rows[0].status === "deactivated" ? "deactivated" : "active") as IdentityAccountStatus }
+        : null;
+    },
+    /**
+     * Switch an account between active and deactivated, and end every session
+     * of a deactivated account in the same transaction (ADR 0070 §7).
+     *
+     * The account row is locked first and the sessions second — the same order
+     * the password replacement uses — so this cannot interleave with a session
+     * that is being created right now, and a session created afterwards is
+     * refused by `createIdentitySession`, which re-reads the account under its
+     * own lock.
+     */
+    async setIdentityAccountStatus({ userId, status, deactivatedAt }) {
+      return sql.begin(async (tx) => {
+        const transactionId = createMigrationTransactionId();
+        const accounts = await tx.unsafe("SELECT user_id FROM auth_accounts WHERE user_id = $1 FOR UPDATE", [userId]);
+        if (!accounts[0]) return { updated: false, revokedSessions: 0 };
+        const deactivated = status === "deactivated";
+        const rows = await tx.unsafe(
+          "UPDATE auth_accounts SET status = $1, deactivated_at = $2 WHERE user_id = $3 RETURNING *",
+          [deactivated ? "deactivated" : "active",
+            deactivated ? (deactivatedAt ?? new Date().toISOString()) : null,
+            userId],
+        );
+        let revokedSessions = 0;
+        if (deactivated) {
+          const sessions = await tx.unsafe(
+            "SELECT id FROM auth_sessions WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now() ORDER BY created_at FOR UPDATE",
+            [userId],
+          );
+          for (const session of sessions) {
+            await revokeLockedSession(tx, session.id);
+            await captureSessionSnapshot(tx, transactionId, session.id);
+          }
+          revokedSessions = sessions.length;
+        }
+        await captureChanges(tx, transactionId, [
+          { entityType: "auth_accounts", entityId: userId, operation: "upsert", payload: rows[0] },
+        ]);
+        return { updated: true, revokedSessions };
+      });
     },
     async createIdentitySession(session, proof) {
       if (!proof || typeof proof.email !== "string" || typeof proof.passwordHash !== "string") return false;
@@ -124,9 +167,13 @@ export function createPostgresIdentityStore(sql: PgDatabase) {
         // Match password replacement's account → session lock order. The row
         // lock protects the check until both the session and its capture commit.
         // Compare in memory so the verified hash is never a SQL parameter.
-        const accounts = await tx.unsafe("SELECT email, password_hash FROM auth_accounts WHERE user_id = $1 FOR UPDATE", [session.userId]);
+        const accounts = await tx.unsafe("SELECT email, password_hash, status FROM auth_accounts WHERE user_id = $1 FOR UPDATE", [session.userId]);
         const account = accounts[0];
         if (!account || account.email !== proof.email || account.password_hash !== proof.passwordHash) return false;
+        // A deactivated account does not get new sessions (ADR 0070 §7). The
+        // check is here, under the same lock as the insert, so a session cannot
+        // be created for an account that is being deactivated right now.
+        if (account.status === "deactivated") return false;
         await insertSession(tx, session);
         await captureSessionSnapshot(tx, transactionId, session.sessionId);
         return true;
@@ -427,9 +474,14 @@ export function createPostgresIdentityStore(sql: PgDatabase) {
       });
     },
     async findIdentityAccountByUserId({ userId }) {
-      const rows = await sql.unsafe("SELECT user_id, email, email_verified_at FROM auth_accounts WHERE user_id = $1", [userId]);
+      const rows = await sql.unsafe("SELECT user_id, email, email_verified_at, status FROM auth_accounts WHERE user_id = $1", [userId]);
       return rows[0]
-        ? { userId: rows[0].user_id, email: rows[0].email, emailVerifiedAt: rows[0].email_verified_at ? new Date(rows[0].email_verified_at).toISOString() : null }
+        ? {
+          userId: rows[0].user_id,
+          email: rows[0].email,
+          emailVerifiedAt: rows[0].email_verified_at ? new Date(rows[0].email_verified_at).toISOString() : null,
+          status: (rows[0].status === "deactivated" ? "deactivated" : "active") as IdentityAccountStatus,
+        }
         : null;
     },
     /**
@@ -551,5 +603,5 @@ export function createPostgresIdentityStore(sql: PgDatabase) {
         return { allowed: Number(rows[0].attempts) <= limit, resetAt: new Date(rows[0].reset_at).toISOString() };
       });
     },
-  }) satisfies Pick<TypedPersistenceAdapterContract, "createIdentityAccount" | "findIdentityAccount" | "createIdentitySession" | "findIdentityRefreshSession" | "rotateIdentityRefresh" | "revokeIdentityRefresh" | "revokeSession" | "issueIdentityToken" | "findIdentityMailDelivery" | "consumeIdentityToken" | "replaceIdentityPassword" | "listIdentitySessions" | "revokeIdentitySession" | "revokeIdentitySessions" | "markIdentityEmailVerified" | "findIdentityAccountByUserId" | "setIdentityEmail" | "findIdentityCredentials" | "pruneExpiredIdentityState" | "consumeRateLimit">;
+  }) satisfies Pick<TypedPersistenceAdapterContract, "createIdentityAccount" | "findIdentityAccount" | "setIdentityAccountStatus" | "createIdentitySession" | "findIdentityRefreshSession" | "rotateIdentityRefresh" | "revokeIdentityRefresh" | "revokeSession" | "issueIdentityToken" | "findIdentityMailDelivery" | "consumeIdentityToken" | "replaceIdentityPassword" | "listIdentitySessions" | "revokeIdentitySession" | "revokeIdentitySessions" | "markIdentityEmailVerified" | "findIdentityAccountByUserId" | "setIdentityEmail" | "findIdentityCredentials" | "pruneExpiredIdentityState" | "consumeRateLimit">;
 }

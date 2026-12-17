@@ -5,7 +5,9 @@ import { createMessagingTransport, isMessagingActor, MESSAGING_RESPONSE_MAX_BYTE
 const ACTOR = "46d3e369-309c-47ba-9bba-33abde56ce19";
 const RECIPIENT = "83203dcf-de13-41f3-900c-c8502018640f";
 const CONVERSATION = "99f56d2b-4be5-455e-97ca-8fe97f0aee8d";
-const MESSAGE = { id: "20f703d8-cc67-46de-a81c-437f3b26b112", conversationId: CONVERSATION, senderId: ACTOR, body: "A private message.", createdAt: "2026-11-01T00:00:00.000Z" };
+// ADR 0070 §6: a message always carries whether it was withdrawn, so the
+// client never has to recognise a magic string in the body.
+const MESSAGE = { id: "20f703d8-cc67-46de-a81c-437f3b26b112", conversationId: CONVERSATION, senderId: ACTOR, body: "A private message.", createdAt: "2026-11-01T00:00:00.000Z", revokedAt: null };
 const reply: MessagingIntent = { target: { kind: "reply", conversationId: CONVERSATION }, actorId: ACTOR, key: "same-intent-key", value: MESSAGE.body, payload: JSON.stringify({ body: MESSAGE.body }) };
 const start: MessagingIntent = { target: { kind: "start" }, actorId: ACTOR, key: "same-start-key", value: RECIPIENT, payload: JSON.stringify({ participantIds: [RECIPIENT] }) };
 const read: MessagingIntent = { target: { kind: "read", conversationId: CONVERSATION }, actorId: ACTOR, key: null, value: "", payload: undefined };

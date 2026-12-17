@@ -5,8 +5,9 @@ Status: active
 - Date: 2026-10-29
 - Amended: 2026-11-12 — [ADR 0038](../architecture/decisions/0038-notification-integrity.md), bounded retry and durable quarantine
 - Amended: 2026-11-12 — [ADR 0040](../architecture/decisions/0040-notification-service-operations.md), supervised dev roles and bounded lifecycle
+- Amended: 2026-12-16 — [ADR 0069](../architecture/decisions/0069-notification-delivery-topology.md), the resident worker and the scheduled drain are **not** interchangeable, and the topology decides the health check
 - Code: `apps/api/src/service.ts` (image role dispatch), `apps/api/src/persistence/notification-worker.ts` (entry point), `outbox-worker.ts` (batch dispatch), `message-notification-delivery.ts` and `identity-mail-delivery.ts` (delivery), `outbox-metrics.ts` (metrics)
-- Related: [frontend portability migration §Phase 2](../archive/frontend-portability-migration.md), [hosting qualification §5](../roadmap/hosting-qualification.md), ADR 0012 decisions 7–8
+- Related: [frontend portability migration §Phase 2](../archive/frontend-portability-migration.md), [hosting qualification §5](../roadmap/hosting-qualification.md), [hosting provisioning](hosting-provisioning.md), ADR 0012 decisions 7–8
 
 This document is the contract the Web migration depends on. It is a description of the worker that already exists; the process contracts below are exercised locally against disposable databases; no production deployment is implied.
 
@@ -110,6 +111,21 @@ Operational rule: send `SIGTERM`, wait for exit, and only then start the replace
 ## 6. What the hosting gate implies
 
 The qualified zero-cost host (Render free web service, see [hosting qualification](../roadmap/hosting-qualification.md)) does **not** include a free background-worker or cron instance: those start on paid instances. The cardless option on that platform is a scheduler-invoked drain — a short-lived run that dispatches due outbox events once per interval against the same database.
+
+**That option is a different topology, not a cheaper version of this one.**
+[ADR 0069](../architecture/decisions/0069-notification-delivery-topology.md) fixes the
+consequences: a deployment that runs the scheduled drain **must** point its platform
+health check at the API's `/health` (liveness) rather than `/ready`, because the
+readiness contract fails once the oldest pending event is older than
+`API_OUTBOX_MAX_PENDING_AGE_MS` (120 s by default) and a five-minute schedule cannot
+hold that. With `/ready` as the health check, the platform sees an unhealthy instance
+and restarts it. On that topology the backlog is an **alerting** condition
+(`notification_backlog`), not a routing condition — and the alert has to be live, or a
+failed drain is silence.
+
+The two topologies are interchangeable in no deployment. Pick one per
+[hosting provisioning step 0](hosting-provisioning.md), and keep the resident worker
+wherever the host can keep a process alive.
 
 ## 6a. Scheduled drain (implemented 2026-10-29)
 

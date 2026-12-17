@@ -168,6 +168,38 @@ const IDENTITY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
       sendServiceError(response, error);
     }
   },
+  /**
+   * `POST /api/v1/me/deactivation` — switch the signed-in account off
+   * (ADR 0070 §7).
+   *
+   * Switching off ends **every** session of the account in the same
+   * operation, so the visitor is signed out everywhere; the response says how
+   * many sessions that was. Nothing is deleted: the messages, the
+   * conversations and the other people's records stay exactly where they are.
+   *
+   * There is no "undo" on this endpoint, and that is deliberate: deactivation
+   * ended the sessions, so the only proof left is the password, and the
+   * password is what `POST /api/v1/auth/reactivate` asks for.
+   */
+  "me.deactivation": async (ctx: RestRouteContext): Promise<void> => {
+    const { request, response, services, env, identity } = ctx;
+    if (!services || !identity) {
+      sendUnavailable(response);
+      return;
+    }
+    try {
+      const user = await authenticatedUser(request, services, env);
+      if (!user) {
+        sendUnauthenticated(response);
+        return;
+      }
+      const ip = ctx.clientAddress;
+      const data = await identity.deactivate({ userId: user.id, ip });
+      sendJson(response, 200, { data });
+    } catch (error: unknown) {
+      sendServiceError(response, error);
+    }
+  },
   "me.session": async (ctx: RestRouteContext): Promise<void> => {
     const { request, response, services, env } = ctx;
     if (!services) {

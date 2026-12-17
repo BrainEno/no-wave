@@ -5,6 +5,8 @@ import { validateArticleRevision } from "../../domain/article.ts";
 import { ARTICLE_SUMMARY_MAX_LENGTH, summarizeArticleBlocks } from "../../domain/article-summary.ts";
 import { ArticleInputError } from "../../domain/errors.ts";
 import { normalizeCommentContentInput } from "../../domain/comment-content.ts";
+import { MESSAGE_RECEIVING_MODES, normalizeReceivingMode, type MessageReceivingMode } from "../../domain/message-semantics.ts";
+import { isUuid } from "../../domain/validation.ts";
 import { isRecord } from "./http.ts";
 
 /**
@@ -332,17 +334,84 @@ export function normalizeConversationParticipantsBody(
   return { input: { addUserIds: addUserIds as string[], removeUserIds: removeUserIds as string[] }, error: null };
 }
 
+/**
+ * A block write: the one person to block (ADR 0070 §2).
+ *
+ * Exactly one field, and it must be a user id. The block is symmetric in its
+ * effect, but it is *recorded* from the blocker's side, so the caller has to
+ * say which side they are on.
+ */
+export function normalizeMessageBlockWriteBody(
+  body: Record<string, unknown>,
+): { userId: string | null; error: string | null } {
+  if (Object.keys(body).some((key) => key !== "userId")) {
+    return { userId: null, error: "The request contains unsupported fields." };
+  }
+  const userId = body.userId;
+  if (typeof userId !== "string" || userId.length === 0 || userId.length > 300 || userId.trim() !== userId) {
+    return { userId: null, error: "userId must be a non-empty, trimmed user ID." };
+  }
+  return { userId, error: null };
+}
+
+/**
+ * A receiving preference write (ADR 0070 §3).
+ *
+ * `mode` is required; `conversationId` is optional, and absent means the
+ * global preference. The mode is checked here, in the transport, so an
+ * unsupported mode is a `400` about the request rather than a constraint
+ * failure from the database.
+ */
+export function normalizeMessagePreferenceWriteBody(
+  body: Record<string, unknown>,
+): { mode: MessageReceivingMode | null; conversationId: string | null; error: string | null } {
+  if (Object.keys(body).some((key) => key !== "mode" && key !== "conversationId")) {
+    return { mode: null, conversationId: null, error: "The request contains unsupported fields." };
+  }
+  const mode = normalizeReceivingMode(body.mode);
+  if (!mode) {
+    return { mode: null, conversationId: null, error: `mode must be one of: ${MESSAGE_RECEIVING_MODES.join(", ")}.` };
+  }
+  const conversationId = body.conversationId;
+  if (conversationId !== undefined && conversationId !== null &&
+      (typeof conversationId !== "string" || conversationId.length === 0 || conversationId.length > 300 || conversationId.trim() !== conversationId)) {
+    return { mode: null, conversationId: null, error: "conversationId must be a non-empty, trimmed conversation ID." };
+  }
+  return { mode, conversationId: typeof conversationId === "string" ? conversationId : null, error: null };
+}
+
+/**
+ * A message write: the body, and the two messages it refers to (ADR 0070 §5).
+ *
+ * `replyToMessageId` is the message this one answers; `quotedMessageId` is the
+ * message this one quotes. Both are optional, both must be message ids, and
+ * both are checked against the conversation by the store — a reference to a
+ * message in another conversation is refused there, not guessed at here.
+ */
 export function normalizeMessageWriteBody(
   body: Record<string, unknown>,
-): { body: string | null; error: string | null } {
-  if (Object.keys(body).some((key) => key !== "body")) {
-    return { body: null, error: "The request contains unsupported fields." };
+): { body: string | null; replyToMessageId: string | null; quotedMessageId: string | null; error: string | null } {
+  const fields = ["body", "replyToMessageId", "quotedMessageId"];
+  if (Object.keys(body).some((key) => !fields.includes(key))) {
+    return { body: null, replyToMessageId: null, quotedMessageId: null, error: "The request contains unsupported fields." };
   }
   if (typeof body.body !== "string" || body.body.length === 0 || body.body.length > 20000 ||
       body.body.trim().length === 0 || body.body.trim() !== body.body) {
-    return { body: null, error: "body must be non-empty, trimmed text no longer than 20000 characters." };
+    return { body: null, replyToMessageId: null, quotedMessageId: null, error: "body must be non-empty, trimmed text no longer than 20000 characters." };
   }
-  return { body: body.body, error: null };
+  const replyToMessageId = normalizeOptionalMessageId(body.replyToMessageId, "replyToMessageId");
+  const quotedMessageId = normalizeOptionalMessageId(body.quotedMessageId, "quotedMessageId");
+  if (replyToMessageId === undefined || quotedMessageId === undefined) {
+    return { body: null, replyToMessageId: null, quotedMessageId: null, error: "replyToMessageId and quotedMessageId must be message ids." };
+  }
+  return { body: body.body, replyToMessageId, quotedMessageId, error: null };
+}
+
+/** An optional message id: absent, or a message id. */
+function normalizeOptionalMessageId(value: unknown, name: string): string | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string" || !isUuid(value)) return undefined;
+  return value;
 }
 
 /**

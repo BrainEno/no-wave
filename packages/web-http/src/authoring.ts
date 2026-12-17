@@ -2,7 +2,7 @@ import type { ApiProxyConfig } from "./api.ts";
 import { readLimitedJson } from "./body.ts";
 import { forwardAuthoringRequest } from "./forward.ts";
 import { errorResponse, isRecord } from "./http.ts";
-import { isSameOriginMutation } from "./policy.ts";
+import { isSameOriginRequest } from "./policy.ts";
 
 /**
  * The writing desk's browser-facing proxy (ADR 0012, Phase 4b).
@@ -125,7 +125,7 @@ function methodOf(request: Request, allowed: readonly string[]): string | null {
 }
 
 function rejectCrossOrigin(request: Request): boolean {
-  return isSameOriginMutation(request.url, request.headers.get("origin"), request.headers.get("host")) === false;
+  return isSameOriginRequest(request) === false;
 }
 
 /**

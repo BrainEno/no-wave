@@ -150,12 +150,24 @@ route("api/authoring/notifications/:id/read", "routes/api.authoring.notification
   route("api/inbox/:id", "routes/api.inbox.$id.ts"),
   route("api/inbox/:id/messages", "routes/api.inbox.$id.messages.ts"),
   route("api/inbox/:id/read", "routes/api.inbox.$id.read.ts"),
+  // ADR 0070：撤回（写侧）、屏蔽、接收偏好与账号停用。撤回挂在消息下面，
+  // 因为撤回的对象就是那一条消息；其余三个是账户级的事实。
+  route("api/inbox/:id/messages/:messageId/revoke", "routes/api.inbox.$id.messages.$messageId.revoke.ts"),
+  route("api/blocks", "routes/api.blocks.ts"),
+  route("api/blocks/:userId", "routes/api.blocks.$userId.ts"),
+  route("api/message-preferences", "routes/api.message-preferences.ts"),
+  route("api/me/deactivation", "routes/api.me.deactivation.ts"),
   // Browser calls use the authoring prefix so the scoped access cookie is sent.
   // Keep the original /api/inbox endpoints for existing callers.
   route("api/authoring/inbox", "routes/api.inbox.ts", { id: "authoring-inbox" }),
   route("api/authoring/inbox/:id", "routes/api.inbox.$id.ts", { id: "authoring-inbox-item" }),
   route("api/authoring/inbox/:id/messages", "routes/api.inbox.$id.messages.ts", { id: "authoring-inbox-messages" }),
   route("api/authoring/inbox/:id/read", "routes/api.inbox.$id.read.ts", { id: "authoring-inbox-read" }),
+  route("api/authoring/inbox/:id/messages/:messageId/revoke", "routes/api.inbox.$id.messages.$messageId.revoke.ts", { id: "authoring-inbox-message-revoke" }),
+  route("api/authoring/blocks", "routes/api.blocks.ts", { id: "authoring-blocks" }),
+  route("api/authoring/blocks/:userId", "routes/api.blocks.$userId.ts", { id: "authoring-block-item" }),
+  route("api/authoring/message-preferences", "routes/api.message-preferences.ts", { id: "authoring-message-preferences" }),
+  route("api/authoring/me/deactivation", "routes/api.me.deactivation.ts", { id: "authoring-me-deactivation" }),
   route("api/media/:id", "routes/api.media.ts"),
   route("api/authoring/media", "routes/api.authoring.media.ts"),
   // One asset is deleted by id; the collection is both the upload target and the

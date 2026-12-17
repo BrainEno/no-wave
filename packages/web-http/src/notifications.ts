@@ -1,7 +1,7 @@
 import type { ApiProxyConfig } from "./api.ts";
 import { forwardAuthoringRequest, type ForwardMethod } from "./forward.ts";
 import { errorResponse } from "./http.ts";
-import { isSameOriginMutation } from "./policy.ts";
+import { isSameOriginRequest } from "./policy.ts";
 
 /**
  * The notification inbox's browser-facing proxy.
@@ -91,7 +91,7 @@ function methodOf(request: Request, allowed: readonly string[]): string | null {
 }
 
 function rejectCrossOrigin(request: Request): boolean {
-  return isSameOriginMutation(request.url, request.headers.get("origin"), request.headers.get("host")) === false;
+  return isSameOriginRequest(request) === false;
 }
 
 /**

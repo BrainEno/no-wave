@@ -7,6 +7,7 @@ import { ARTICLE_ROUTE_IDS } from "./routes/articles.ts";
 import { AUTH_ROUTE_IDS } from "./routes/auth.ts";
 import { AUTHOR_ROUTE_IDS } from "./routes/authors.ts";
 import { CONVERSATION_ROUTE_IDS } from "./routes/conversations.ts";
+import { MESSAGING_ROUTE_IDS } from "./routes/messaging.ts";
 import { HEALTH_ROUTE_IDS } from "./routes/health.ts";
 import { OPENAPI_ROUTE_IDS } from "./routes/openapi.ts";
 import { IDENTITY_ROUTE_IDS } from "./routes/identity.ts";
@@ -36,6 +37,7 @@ const GROUPS: readonly { name: string; ids: readonly string[] }[] = [
   { name: "identity", ids: IDENTITY_ROUTE_IDS },
   { name: "notifications", ids: NOTIFICATION_ROUTE_IDS },
   { name: "conversations", ids: CONVERSATION_ROUTE_IDS },
+  { name: "messaging", ids: MESSAGING_ROUTE_IDS },
   { name: "articles", ids: ARTICLE_ROUTE_IDS },
   { name: "authors", ids: AUTHOR_ROUTE_IDS },
   { name: "taxonomies", ids: TAXONOMY_ROUTE_IDS },
@@ -81,8 +83,9 @@ test("route ids are grouped where a reader would look for them", () => {
     ["openapi", ["openapi"]],
     ["auth", ["auth"]],
     ["media", ["media.item", "me.media", "me.media.item"]],
-    ["identity", ["me", "me.email", "me.email-verification", "me.password", "me.profile", "me.session", "me.sessions", "me.sessions.item", "users", "users.relationships", "users.follow", "users.role"]],
+    ["identity", ["me", "me.deactivation", "me.email", "me.email-verification", "me.password", "me.profile", "me.session", "me.sessions", "me.sessions.item", "users", "users.relationships", "users.follow", "users.role"]],
     ["notifications", ["me.notifications", "me.notifications.unread-count", "me.notifications.read", "me.notifications.read-all"]],
+    ["messaging", ["blocks", "blocks.item", "message-preferences"]],
     ["authors", ["authors", "authors.item", "authors.articles"]],
     ["taxonomies", ["categories", "categories.item", "categories.articles", "tags", "tags.item", "tags.articles", "taxonomies", "taxonomies.item"]],
   ];

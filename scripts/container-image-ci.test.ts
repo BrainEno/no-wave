@@ -10,6 +10,7 @@ import {
   optionsFromEnvironment,
   type ContractStep,
 } from "./container-image-smoke.ts";
+import { readWorkspacePatches } from "./check-patches.ts";
 
 /**
  * The contract that used to be two hand-written shell blocks in the workflow.
@@ -418,8 +419,27 @@ test("frozen image installs include the genuine workspace glob engine and all pi
     webStages[1]!.split(/^CMD /m)[0]!,
     /COPY packages\/glob-match\/src \.\/packages\/glob-match\/src/,
   );
-  for (const patch of ["vite@8.3.6", "prettier@3.10.0", "playwright@1.65.0"])
-    assert.ok(existsSync(`patches/${patch}.patch`));
+  // The patches the images copy, read from the workspace file rather than
+  // written out here: a hard-coded list goes stale on the first dependency
+  // bump, and a stale list would keep asserting about a patch the image no
+  // longer carries.
+  const patches = readWorkspacePatches();
+  assert.ok(
+    patches.length > 0,
+    "the workspace declares the patches the images copy",
+  );
+  for (const { package: specifier, patch } of patches) {
+    // The workspace names each patch by the package it belongs to, so a
+    // renamed patch cannot quietly stop being applied.
+    assert.ok(
+      patch.endsWith(`/${specifier}.patch`),
+      `the patch for ${specifier} is named ${patch}`,
+    );
+    assert.ok(
+      existsSync(patch),
+      `${specifier} names a patch that is not in the tree`,
+    );
+  }
 });
 
 /**

@@ -2,14 +2,14 @@ import type { ApiProxyConfig } from "./api.ts";
 import { readLimitedJson } from "./body.ts";
 import { forwardAuthoringRequest } from "./forward.ts";
 import { errorResponse, isRecord } from "./http.ts";
-import { isSameOriginMutation } from "./policy.ts";
+import { isSameOriginRequest } from "./policy.ts";
 import { AUTHORING_ARTICLE_ID_PATTERN, AUTHORING_EXPECTED_ACTOR_HEADER, AUTHORING_NOTION_IMPORT_MAX_BYTES } from "./authoring.ts";
 
 const JOBS_PATH = "api/v1/imports/notion/jobs";
 const ETAG = /^"[A-Za-z0-9_-]{43}"$/;
 const invalid = () => errorResponse("BAD_USER_INPUT", "Invalid import job request. Use only a bundle and its signed preview plan.", 400);
 function sameOrigin(request: Request): boolean {
-  return isSameOriginMutation(request.url, request.headers.get("origin"), request.headers.get("host"));
+  return isSameOriginRequest(request);
 }
 
 /** No fixtures and no UI migration: a browser can opt into the default-disabled API. */

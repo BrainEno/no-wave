@@ -48,7 +48,7 @@ const literal = (value: string): RouteSegment => ({ kind: "literal", value });
 const param = (name: string, values?: readonly string[]): RouteSegment =>
   values ? { kind: "param", name, values } : { kind: "param", name };
 
-const AUTH_ACTIONS = ["register", "login", "refresh", "logout", "forgot-password", "reset-password", "verify-email"] as const;
+const AUTH_ACTIONS = ["register", "login", "refresh", "logout", "forgot-password", "reset-password", "verify-email", "reactivate"] as const;
 const RELATIONS = ["followers", "following"] as const;
 
 export const REST_ROUTES: readonly RestRoute[] = Object.freeze([
@@ -198,6 +198,13 @@ export const REST_ROUTES: readonly RestRoute[] = Object.freeze([
     methods: ["GET", "POST"],
     segments: [literal("conversations"), param("id"), literal("messages")],
   },
+  // Withdrawing a message is its own verb and not a delete of the message
+  // row: the row survives, the body becomes a tombstone (ADR 0070 §6).
+  {
+    id: "conversations.messages.revoke",
+    methods: ["POST"],
+    segments: [literal("conversations"), param("id"), literal("messages"), param("messageId"), literal("revoke")],
+  },
   {
     id: "conversations.participants",
     methods: ["PATCH"],
@@ -209,6 +216,16 @@ export const REST_ROUTES: readonly RestRoute[] = Object.freeze([
     segments: [literal("conversations"), param("id"), literal("read")],
   },
   { id: "conversations.item", methods: ["GET", "DELETE"], segments: [literal("conversations"), param("id")] },
+
+  // ADR 0070 §2, §3: the two answers to "who may reach me?". Both are
+  // enforced by the server on every message path, so both are first-class
+  // resources rather than a field on a profile.
+  { id: "blocks", methods: ["GET", "POST"], segments: [literal("blocks")] },
+  { id: "blocks.item", methods: ["DELETE"], segments: [literal("blocks"), param("userId")] },
+  { id: "message-preferences", methods: ["GET", "PUT"], segments: [literal("message-preferences")] },
+  // ADR 0070 §7: switching the account off. The status change and the end of
+  // every session are one operation on the server.
+  { id: "me.deactivation", methods: ["POST"], segments: [literal("me"), literal("deactivation")] },
 ]);
 
 /**
