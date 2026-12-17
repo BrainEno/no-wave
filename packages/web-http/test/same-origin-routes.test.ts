@@ -103,10 +103,13 @@ const MUTATIONS: Mutation[] = [
     run: (request) => handleAuthoringNotionFetchRequest(request, config),
   },
   {
-    name: "POST /api/authoring/notion-oauth",
+    // The `start` action, not `status`: the status route answers a GET and
+    // never reaches the origin check, so it would prove nothing here. The
+    // start route is the POST that does check the origin.
+    name: "POST /api/authoring/notion-oauth/start",
     method: "POST",
-    path: "/api/authoring/notion-oauth",
-    run: (request) => handleAuthoringNotionOAuthRequest(request, config),
+    path: "/api/authoring/notion-oauth/start",
+    run: (request) => handleAuthoringNotionOAuthRequest(request, "start", config),
   },
   {
     name: "PUT /api/authoring/featured",

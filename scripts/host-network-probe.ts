@@ -34,7 +34,13 @@ export type ProbeResult = {
   label: string;
   host: string;
   port: number;
-  outcome: "smtp_conversation_completed" | "connection_failed" | "greeting_failed" | "ehlo_failed" | "quit_failed" | "timeout";
+  outcome:
+    | "smtp_conversation_completed"
+    | "connection_failed"
+    | "greeting_failed"
+    | "ehlo_failed"
+    | "quit_failed"
+    | "timeout";
   greeting?: string;
   capabilities?: string[];
   errorName?: string;
@@ -46,12 +52,19 @@ const GREETING = /^220[ -]/;
 /** The last line of an `EHLO` answer. `250` may be preceded by feature lines. */
 const EHLO_OK = /^(250|251)[ -]/;
 
-function readLine(socket: import("node:net").Socket, timeoutMs: number): Promise<string> {
+function readLine(
+  socket: import("node:net").Socket,
+  timeoutMs: number,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     let buffer = "";
     const timer = setTimeout(() => {
       cleanup();
-      reject(Object.assign(new Error("SMTP read timed out."), { name: "TimeoutError" }));
+      reject(
+        Object.assign(new Error("SMTP read timed out."), {
+          name: "TimeoutError",
+        }),
+      );
     }, timeoutMs);
     const onData = (chunk: Buffer): void => {
       buffer += chunk.toString("utf8");
@@ -60,7 +73,11 @@ function readLine(socket: import("node:net").Socket, timeoutMs: number): Promise
         // A reply that never ends in CRLF is not a reply this probe can use.
         if (buffer.length > 8192) {
           cleanup();
-          reject(Object.assign(new Error("SMTP reply exceeded the line limit."), { name: "RangeError" }));
+          reject(
+            Object.assign(new Error("SMTP reply exceeded the line limit."), {
+              name: "RangeError",
+            }),
+          );
         }
         return;
       }
@@ -74,7 +91,11 @@ function readLine(socket: import("node:net").Socket, timeoutMs: number): Promise
     };
     const onClose = (): void => {
       cleanup();
-      reject(Object.assign(new Error("SMTP connection closed before the reply."), { name: "Error" }));
+      reject(
+        Object.assign(new Error("SMTP connection closed before the reply."), {
+          name: "Error",
+        }),
+      );
     };
     function cleanup(): void {
       clearTimeout(timer);
@@ -94,13 +115,18 @@ function readLine(socket: import("node:net").Socket, timeoutMs: number): Promise
  * The conversation is: greeting, `EHLO`, capability reply, `QUIT`. Nothing
  * that could send mail is included.
  */
-export async function probeSmtp(target: ProbeTarget, timeoutMs = 10_000): Promise<ProbeResult> {
+export async function probeSmtp(
+  target: ProbeTarget,
+  timeoutMs = 10_000,
+): Promise<ProbeResult> {
   const startedAt = Date.now();
   const base = { label: target.label, host: target.host, port: target.port };
-  return await new Promise<ProbeResult>(resolve => {
+  return await new Promise<ProbeResult>((resolve) => {
     const socket = connect({ host: target.host, port: target.port });
     let settled = false;
-    const finish = (result: Omit<ProbeResult, "durationMs">): void => {
+    const finish = (
+      result: Omit<ProbeResult, "durationMs" | "label" | "host" | "port">,
+    ): void => {
       if (settled) return;
       settled = true;
       socket.destroy();
@@ -113,7 +139,9 @@ export async function probeSmtp(target: ProbeTarget, timeoutMs = 10_000): Promis
 
     socket.on("error", (error: Error) => {
       clearTimeout(timer);
-      const name = /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(error.name) ? error.name : "Error";
+      const name = /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(error.name)
+        ? error.name
+        : "Error";
       finish({ outcome: "connection_failed", errorName: name });
     });
 
@@ -134,10 +162,18 @@ export async function probeSmtp(target: ProbeTarget, timeoutMs = 10_000): Promis
         }
         socket.write("QUIT\r\n");
         clearTimeout(timer);
-        finish({ outcome: "smtp_conversation_completed", greeting, capabilities: [ehlo] });
+        finish({
+          outcome: "smtp_conversation_completed",
+          greeting,
+          capabilities: [ehlo],
+        });
       } catch (error: unknown) {
         clearTimeout(timer);
-        const name = error instanceof Error && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(error.name) ? error.name : "Error";
+        const name =
+          error instanceof Error &&
+          /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(error.name)
+            ? error.name
+            : "Error";
         const outcome = name === "TimeoutError" ? "timeout" : "greeting_failed";
         finish({ outcome, errorName: name });
       }
@@ -172,7 +208,9 @@ async function main(): Promise<void> {
     results.push(result);
     process.stdout.write(`${renderProbeResult(result)}\n`);
   }
-  const complete = results.every(result => result.outcome === "smtp_conversation_completed");
+  const complete = results.every(
+    (result) => result.outcome === "smtp_conversation_completed",
+  );
   process.exitCode = complete ? 0 : 1;
 }
 

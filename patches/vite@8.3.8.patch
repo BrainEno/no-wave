@@ -1,8 +1,11 @@
 diff --git a/dist/node/chunks/node.js b/dist/node/chunks/node.js
-index f60f0b5227c69d4676884a4ff7fb1f40c660d074..6d2574e8689ec2f9b858fa764b621dd52fa0d872 100644
+index a47acb4..59a2561 100644
 --- a/dist/node/chunks/node.js
 +++ b/dist/node/chunks/node.js
-@@ -32478,5 +32478,3 @@ function assetPlugin(config) {
+@@ -32498,11 +32498,9 @@ function assetPlugin(config) {
+ 			cssEntriesMap.set(this.environment, /* @__PURE__ */ new Map());
+ 		},
+ 		resolveId: {
 -			filter: { id: [
 -				urlRE$1,
 -				DEFAULT_ASSETS_RE,
@@ -11,3 +14,6 @@ index f60f0b5227c69d4676884a4ff7fb1f40c660d074..6d2574e8689ec2f9b858fa764b621dd5
 +			// Custom globs use the non-recursive JS matcher below. They cannot be
 +			// serialized as regex filters; keep the native fast path for defaults.
 +			filter: config.rawAssetsInclude.length ? undefined : { id: [urlRE$1, DEFAULT_ASSETS_RE] },
+ 			handler(id) {
+ 				if (!config.assetsInclude(cleanUrl(id)) && !urlRE$1.test(id)) return;
+ 				if (checkPublicFile(id, config)) return id;
