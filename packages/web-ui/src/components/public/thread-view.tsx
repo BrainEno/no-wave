@@ -494,7 +494,7 @@ export function ThreadView({
           <div className="nw-m nw-thread-safety">
             {blocked || blockedOther
               ? <>
-                  <span className="nw-thread-note" role="status">{ui.blocked}</span>
+                  <span className="nw-thread-hint" role="status">{ui.blocked}</span>
                   {otherParticipant ? (
                     <button
                       type="button"
@@ -510,7 +510,7 @@ export function ThreadView({
               : <button type="button" className="nw-thread-btn" disabled={blocking} onClick={() => void block()}>
                   {blocking ? ui.blocking : ui.block}
                 </button>}
-            <span className="nw-thread-note">{ui.blockHint}</span>
+            <span className="nw-thread-hint">{ui.blockHint}</span>
             {blockProblem !== null ? <span className="nw-compose-error" role="alert">{ui.blockFailed}</span> : null}
           </div>
           {state.more ? (

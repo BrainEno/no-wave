@@ -1243,6 +1243,10 @@ header[data-tool] .nw-pill { position: absolute; }
    所以它必须比预览文字更显眼；「你自己的消息」与对方的也必须一眼分开。 */
 .nw-thread-intro { margin: var(--space-2) 0 var(--space-6); }
 .nw-thread-note { margin: var(--space-6) 0; }
+/* 提示文字，不是「这个界面还在装配」的标记：`nw-thread-note` 是收件箱与
+   线程用来表示加载、失败与空状态的类，浏览器测试据此判断界面已经就位，
+   所以常驻的说明文字必须用另一个类，否则界面永远不会被认为就绪。 */
+.nw-thread-hint { margin: var(--space-4) 0; }
 .nw-thread-back { display: inline-block; margin: 0 0 var(--space-6); text-decoration: underline; text-underline-offset: 3px; }
 .nw-thread-unread { color: var(--ink); font-weight: 600; }
 .nw-thread-preview { color: var(--t2); }

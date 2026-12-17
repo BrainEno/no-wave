@@ -103,7 +103,7 @@ export function ReceivingPreferences({ locale, actor }: { locale: Locale; actor:
   return (
     <section className="nw-m nw-thread-preferences" aria-label={ui.preferencesTitle}>
       <h2 className="nw-m">{ui.preferencesTitle}</h2>
-      <p className="nw-m nw-thread-note">{ui.preferencesHint}</p>
+      <p className="nw-m nw-thread-hint">{ui.preferencesHint}</p>
       <label className="nw-m nw-compose-label" htmlFor="nw-receiving-mode">{ui.preferencesTitle}</label>
       <select
         id="nw-receiving-mode"
@@ -124,7 +124,7 @@ export function ReceivingPreferences({ locale, actor }: { locale: Locale; actor:
       </select>
       {problem === "load" ? <p className="nw-m nw-compose-error" role="alert">{ui.preferencesLoadFailed}</p> : null}
       {problem === "save" ? <p className="nw-m nw-compose-error" role="alert">{ui.preferencesFailed}</p> : null}
-      {saved && problem === null ? <p className="nw-m nw-thread-note" role="status">{ui.preferencesSaved}</p> : null}
+      {saved && problem === null ? <p className="nw-m nw-thread-hint" role="status">{ui.preferencesSaved}</p> : null}
     </section>
   );
 }

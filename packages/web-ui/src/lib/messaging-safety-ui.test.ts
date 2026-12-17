@@ -24,6 +24,7 @@ import { getUi } from "./ui-copy.ts";
  */
 
 const threadPath = new URL("../components/public/thread-view.tsx", import.meta.url);
+const preferencesPath = new URL("../components/public/receiving-preferences.tsx", import.meta.url);
 const signInPath = new URL("../components/auth/sign-in-form.tsx", import.meta.url);
 const accountPanelPath = new URL("../components/auth/account-panel.tsx", import.meta.url);
 const routeTablePath = new URL("../../../../apps/web-rr/app/routes.ts", import.meta.url);
@@ -119,4 +120,30 @@ test("the deactivation copy says it is not deletion, in both locales", async () 
     assert.ok(deactivate.body.length > 0, `${locale} needs a body`);
     assert.ok(deactivate.done.length > 0, `${locale} needs a confirmation`);
   }
+});
+
+test("text that is always on the page is not marked as a surface still assembling", async () => {
+  // `nw-thread-note` is how the inbox and the thread say "this surface is
+  // still loading, still failed, or still empty" — and the browser suite
+  // waits for that class to disappear before it scans a surface. Text that is
+  // permanently on the page must therefore never carry it: the surface would
+  // then never be considered ready, and the scan would time out instead of
+  // reporting a finding. The cheaper layer catches that here.
+  const permanent = ["ui.blocked", "ui.blockHint", "ui.preferencesHint", "ui.preferencesSaved"];
+  for (const file of [threadPath, preferencesPath]) {
+    const source = await readFile(file, "utf8");
+    for (const line of source.split("\n")) {
+      if (!line.includes("nw-thread-note")) continue;
+      for (const marker of permanent) {
+        assert.ok(
+          !line.includes(marker),
+          `${file.pathname} marks permanent text (${marker}) as a note`,
+        );
+      }
+    }
+  }
+  const thread = await readFile(threadPath, "utf8");
+  assert.match(thread, /nw-thread-hint/, "the permanent text has a class of its own");
+  const preferences = await readFile(preferencesPath, "utf8");
+  assert.match(preferences, /nw-thread-hint/, "the permanent text has a class of its own");
 });
