@@ -332,7 +332,9 @@ test("SQLite migration replayer applies source transactions atomically, resumes,
 test("identity and featured replay rejects incomplete or malformed security-sensitive fields", () => {
   const now = "2026-01-01T00:00:00.000Z", hash = "a".repeat(64);
   const rows: Array<{ entity: string; id: string; payload: Record<string, unknown>; nullable: string }> = [
-    { entity: "auth_accounts", id: "user", nullable: "email_verified_at", payload: { user_id: "user", email: "user@example.test", password_hash: "fixture", created_at: now, email_verified_at: null } },
+    // ADR 0070 §7: the account status travels with the account. A cutover
+    // that dropped it would silently switch a deactivated account back on.
+    { entity: "auth_accounts", id: "user", nullable: "email_verified_at", payload: { user_id: "user", email: "user@example.test", password_hash: "fixture", created_at: now, email_verified_at: null, status: "active", deactivated_at: null } },
     { entity: "auth_sessions", id: "session", nullable: "revoked_at", payload: { id: "session", user_id: "user", expires_at: now, created_at: now, revoked_at: null } },
     { entity: "auth_refresh_tokens", id: hash, nullable: "used_at", payload: { token_hash: hash, session_id: "session", created_at: now, used_at: null } },
     { entity: "auth_identity_tokens", id: hash, nullable: "consumed_at", payload: { token_hash: hash, user_id: "user", purpose: "password_reset", email: "user@example.test", created_at: now, expires_at: now, consumed_at: null } },

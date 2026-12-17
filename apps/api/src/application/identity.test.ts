@@ -712,11 +712,13 @@ test("verification is sent to the signed-in account's own address and stamped on
   await assert.rejects(service.requestEmailVerification("nobody", "192.0.2.10"), IdentityAuthenticationError);
 });
 
-test("the account holder can read their own address and verification state", async () => {
+test("the account holder can read their own address, verification state and account status", async () => {
   const store = fakeIdentityStore({ accounts: [{ userId: "user-1", email: "owner@example.test", passwordHash: "hash-1" }] });
   const service = createIdentityService({ env: identityEnv, store });
-  assert.deepEqual(await service.describeAccount("user-1"), { id: "user-1", email: "owner@example.test", emailVerifiedAt: null });
-  assert.deepEqual(await service.describeAccount("external-user"), { id: "external-user", email: null, emailVerifiedAt: null });
+  // The status is part of what the holder may know about their own account
+  // (ADR 0070 §7): it says why the account cannot sign in.
+  assert.deepEqual(await service.describeAccount("user-1"), { id: "user-1", email: "owner@example.test", emailVerifiedAt: null, status: "active" });
+  assert.deepEqual(await service.describeAccount("external-user"), { id: "external-user", email: null, emailVerifiedAt: null, status: "active" });
 });
 
 test("the recovery link and recipient are never written to the log, even with the legacy opt-in", async () => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@/lib/framework/link.tsx";
 import type { Locale } from "@/lib/content.ts";
 import { getUi } from "@/lib/ui-copy.ts";
@@ -33,7 +33,19 @@ import { MarkConversationRead } from "@/components/public/mark-conversation-read
  * reader explicitly abandons it. A lost response is not proof of failure.
  */
 
-type Message = { id: string; senderId: string; body: string; createdAt: string };
+type Message = {
+  id: string;
+  senderId: string;
+  body: string;
+  createdAt: string;
+  /**
+   * When the author withdrew this message, or `null` for a message as written
+   * (ADR 0070 §6). A withdrawn message is read as an **empty body plus this
+   * marker** — the database holds a tombstone text, but a client never has to
+   * recognise a magic string to know the message is gone.
+   */
+  revokedAt: string | null;
+};
 
 type ThreadState =
   | { kind: "loading" }
@@ -58,8 +70,20 @@ export function ThreadView({
   const viewerId = actor.id;
   const privacy = actor.privacy;
   const currentId = actor.currentId;
-  const state: ThreadState = loaded.epoch === actor.epoch ? loaded.state : { kind: "loading" };
+  // The state is memoized because a callback below reads it: a fresh object on
+  // every render would rebuild that callback on every render too.
+  const state: ThreadState = useMemo(
+    () => (loaded.epoch === actor.epoch ? loaded.state : { kind: "loading" }),
+    [loaded, actor.epoch],
+  );
   const [draft, setDraft] = useState("");
+  const [withdrawing, setWithdrawing] = useState<string | null>(null);
+  const [withdrawProblem, setWithdrawProblem] = useState<"failed" | "closed" | "missing" | "signed-out" | null>(null);
+  const [blocking, setBlocking] = useState(false);
+  const [blockProblem, setBlockProblem] = useState<"failed" | null>(null);
+  const [blocked, setBlocked] = useState(false);
+  /** The people this account has blocked, as the server records them (ADR 0070 §2). */
+  const [blockedUsers, setBlockedUsers] = useState<string[]>([]);
   const { controller: write, snapshot: writeState } = useMessagingWrite({ kind: "reply", conversationId }, privacy);
   // Keep the original explicit read intent even while private history is hidden.
   const readWriter = useMessagingWrite({ kind: "read", conversationId }, privacy);
@@ -160,6 +184,192 @@ export function ThreadView({
       return { epoch, state: { ...previous.state, messages: [...previous.state.messages, created] } };
     });
   }, [write, draft, currentId, privacy]);
+
+  /**
+   * Withdraw one of your own messages (ADR 0070 §6).
+   *
+   * The request goes out with the read lease's headers, so it is fenced to the
+   * account this page pinned — a withdrawal made for another account would be
+   * the one write this screen must never perform by accident.
+   *
+   * The window is not decided here. The client clock and the server clock are
+   * two clocks, and a button that vanishes at the wrong moment is worse than
+   * an honest `409`: the server answers `MESSAGE_REVOKE_WINDOW_CLOSED`, and
+   * that answer is shown as what it is.
+   */
+  const withdraw = useCallback(async (messageId: string) => {
+    const lease = privacy.beginRead();
+    if (!lease) return;
+    const epoch = lease.epoch;
+    setWithdrawing(messageId);
+    setWithdrawProblem(null);
+    try {
+      const response = await fetch(
+        `/api/authoring/inbox/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/revoke`,
+        {
+          method: "POST",
+          headers: { ...lease.headers, accept: "application/json" },
+          credentials: "same-origin",
+          cache: "no-store",
+          redirect: "error",
+          signal: lease.signal,
+        },
+      );
+      if (!privacy.accepts(epoch)) return;
+      if (response.status === 200) {
+        const payload: unknown = await response.json().catch(() => null);
+        const revokedAt = readRevokedAt(payload);
+        if (revokedAt === null) { setWithdrawProblem("failed"); return; }
+        setLoaded((previous) => {
+          if (!privacy.accepts(epoch) || previous.epoch !== epoch || previous.state.kind !== "ready") return previous;
+          return {
+            epoch,
+            state: {
+              ...previous.state,
+              messages: previous.state.messages.map((message) =>
+                message.id === messageId ? { ...message, body: "", revokedAt } : message,
+              ),
+            },
+          };
+        });
+        return;
+      }
+      if (response.status === 401) { lease.fail("unauthenticated"); setWithdrawProblem("signed-out"); return; }
+      if (response.status === 404) { setWithdrawProblem("missing"); return; }
+      if (response.status === 409) {
+        const payload: unknown = await response.json().catch(() => null);
+        setWithdrawProblem(apiErrorCode(payload) === "MESSAGE_REVOKE_WINDOW_CLOSED" ? "closed" : "failed");
+        return;
+      }
+      setWithdrawProblem("failed");
+    } catch {
+      if (privacy.accepts(epoch)) setWithdrawProblem("failed");
+    } finally {
+      if (privacy.accepts(epoch)) setWithdrawing(null);
+      lease.finish();
+    }
+  }, [conversationId, privacy]);
+
+  /**
+   * Block the other person in this conversation (ADR 0070 §2).
+   *
+   * A block is symmetric, so one button is enough: it stops messages both
+   * ways and hides both sides' history. The server decides what it means; the
+   * button only says "block this person".
+   *
+   * The other participant is whoever wrote a message here and is not the
+   * reader — in a direct conversation that is exactly one person, and a
+   * conversation with nobody else has nobody to block.
+   */
+  const block = useCallback(async () => {
+    const lease = privacy.beginRead();
+    if (!lease) return;
+    const epoch = lease.epoch;
+    const other = state.kind === "ready"
+      ? state.messages.find((message) => message.senderId !== currentId())?.senderId
+      : undefined;
+    if (!other) { lease.finish(); return; }
+    setBlocking(true);
+    setBlockProblem(null);
+    try {
+      const response = await fetch("/api/authoring/blocks", {
+        method: "POST",
+        headers: { ...lease.headers, "content-type": "application/json", accept: "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "error",
+        body: JSON.stringify({ userId: other }),
+        signal: lease.signal,
+      });
+      if (!privacy.accepts(epoch)) return;
+      if (!response.ok) { setBlockProblem("failed"); return; }
+      setBlocked(true);
+      setBlockedUsers((previous) => previous.includes(other) ? previous : [...previous, other]);
+    } catch {
+      if (privacy.accepts(epoch)) setBlockProblem("failed");
+    } finally {
+      if (privacy.accepts(epoch)) setBlocking(false);
+      lease.finish();
+    }
+  }, [privacy, state, currentId]);
+
+  /**
+   * Lift the block on the other person (ADR 0070 §2).
+   *
+   * The record was never destroyed, so lifting it restores both sides at
+   * once — there is nothing to rebuild. The reader is told what happened
+   * rather than being left to guess whether the button worked.
+   */
+  const unblock = useCallback(async (userId: string) => {
+    const lease = privacy.beginRead();
+    if (!lease) return;
+    const epoch = lease.epoch;
+    setBlocking(true);
+    setBlockProblem(null);
+    try {
+      const response = await fetch(`/api/authoring/blocks/${encodeURIComponent(userId)}`, {
+        method: "DELETE",
+        headers: { ...lease.headers, accept: "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "error",
+        signal: lease.signal,
+      });
+      if (!privacy.accepts(epoch)) return;
+      if (!response.ok) { setBlockProblem("failed"); return; }
+      setBlockedUsers((previous) => previous.filter((id) => id !== userId));
+      setBlocked(false);
+    } catch {
+      if (privacy.accepts(epoch)) setBlockProblem("failed");
+    } finally {
+      if (privacy.accepts(epoch)) setBlocking(false);
+      lease.finish();
+    }
+  }, [privacy]);
+
+  /**
+   * Read the block list, so the thread knows the state it is in.
+   *
+   * A block made in another tab — or before this page was opened — is a fact
+   * the server holds, and the view has to ask for it rather than assume the
+   * conversation was never blocked. The answer is a list of ids; everything
+   * else about the other party stays where it belongs, on the server.
+   */
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const response = await fetch("/api/authoring/blocks", {
+          credentials: "same-origin",
+          cache: "no-store",
+          redirect: "error",
+        });
+        if (!active) return;
+        if (!response.ok) return;
+        const payload: unknown = await response.json().catch(() => null);
+        const data = typeof payload === "object" && payload !== null && "data" in payload
+          ? (payload as { data: unknown }).data
+          : null;
+        if (!Array.isArray(data)) return;
+        const ids = data
+          .map((entry) => (typeof entry === "object" && entry !== null && "blockedId" in entry
+            ? (entry as { blockedId: unknown }).blockedId
+            : undefined))
+          .filter((id): id is string => typeof id === "string" && id.length > 0);
+        if (active) setBlockedUsers(ids);
+      } catch {
+        // A block list that cannot be read is not a reason to hide the
+        // conversation; the server still enforces whatever is blocked.
+      }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  // The other party in this conversation, if the thread has named one.
+  const otherParticipant = state.kind === "ready"
+    ? state.messages.find((message) => message.senderId !== currentId())?.senderId
+    : undefined;
+  const blockedOther = otherParticipant !== undefined && blockedUsers.includes(otherParticipant);
 
   const backHref = `${locale === "zh-CN" ? "" : `/${locale}`}/messages`;
 
@@ -279,6 +489,30 @@ export function ThreadView({
     <main id="top" tabIndex={-1} lang={locale} className="nw-w">
       <Shell ui={ui} backHref={backHref} locale={locale} controller={write}>
         <div className="nw-thread">
+          {/* The block is a server-enforced decision, and the button is only
+              the way to ask for it (ADR 0070 §2). */}
+          <div className="nw-m nw-thread-safety">
+            {blocked || blockedOther
+              ? <>
+                  <span className="nw-thread-note" role="status">{ui.blocked}</span>
+                  {otherParticipant ? (
+                    <button
+                      type="button"
+                      className="nw-thread-btn"
+                      disabled={blocking}
+                      data-thread-unblock={otherParticipant}
+                      onClick={() => void unblock(otherParticipant)}
+                    >
+                      {ui.unblock}
+                    </button>
+                  ) : null}
+                </>
+              : <button type="button" className="nw-thread-btn" disabled={blocking} onClick={() => void block()}>
+                  {blocking ? ui.blocking : ui.block}
+                </button>}
+            <span className="nw-thread-note">{ui.blockHint}</span>
+            {blockProblem !== null ? <span className="nw-compose-error" role="alert">{ui.blockFailed}</span> : null}
+          </div>
           {state.more ? (
             <div className="nw-thread-more">
               <button
@@ -301,9 +535,34 @@ export function ThreadView({
               <p className="nw-m nw-msg-meta">
                 {message.senderId === viewerId ? ui.you : message.senderId} · {dateLabel(message.createdAt, locale)}
               </p>
-              <p className="nw-msg-body">{message.body}</p>
+              {/* A withdrawn message keeps its place in the thread and loses
+                  its body. The marker says so in words rather than leaving an
+                  empty bubble the reader has to interpret (ADR 0070 §6). */}
+              {message.revokedAt !== null
+                ? <p className="nw-msg-body nw-msg-withdrawn">{ui.withdrawn}</p>
+                : <p className="nw-msg-body">{message.body}</p>}
+              {message.senderId === viewerId && message.revokedAt === null ? (
+                <p className="nw-m nw-msg-actions">
+                  <button
+                    type="button"
+                    className="nw-thread-btn"
+                    disabled={withdrawing !== null}
+                    onClick={() => void withdraw(message.id)}
+                  >
+                    {withdrawing === message.id ? ui.withdrawing : ui.withdraw}
+                  </button>
+                </p>
+              ) : null}
             </article>
           ))}
+          {withdrawProblem !== null ? (
+            <p className="nw-m nw-compose-error" role="alert">
+              {withdrawProblem === "closed" ? ui.withdrawClosed
+                : withdrawProblem === "missing" ? ui.withdrawMissing
+                : withdrawProblem === "signed-out" ? ui.withdrawSignIn
+                : ui.withdrawFailed}
+            </p>
+          ) : null}
         </div>
         <MarkConversationRead key={conversationId} locale={locale} conversationId={conversationId} actor={actor} writer={readWriter} />
         {composer}
@@ -336,6 +595,22 @@ function Shell({
 }
 
 /**
+ * The withdrawal time of a withdrawn message.
+ *
+ * `null` means "the answer was not a withdrawn message" — which is a failure
+ * here, not an empty message. The API answers an empty body plus `revokedAt`
+ * for a withdrawn message, and a reply without that marker is a reply this
+ * screen cannot trust.
+ */
+function readRevokedAt(payload: unknown): string | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const data = (payload as { data?: unknown }).data;
+  if (typeof data !== "object" || data === null) return null;
+  const revokedAt = (data as { revokedAt?: unknown }).revokedAt;
+  return typeof revokedAt === "string" && revokedAt.length > 0 ? revokedAt : null;
+}
+
+/**
  * Read a message page.
  *
  * The API returns the newest page in ascending order; a malformed entry is
@@ -359,6 +634,9 @@ function readMessages(payload: unknown): Message[] | null {
       senderId: typeof record.senderId === "string" ? record.senderId : "",
       body: record.body,
       createdAt: typeof record.createdAt === "string" ? record.createdAt : "",
+      // A withdrawn message is read as an empty body plus this marker; the
+      // tombstone text the database holds never reaches the browser.
+      revokedAt: typeof record.revokedAt === "string" && record.revokedAt.length > 0 ? record.revokedAt : null,
     });
   }
   if (data.length > 0 && messages.length === 0) return null;

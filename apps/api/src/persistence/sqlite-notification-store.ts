@@ -95,8 +95,15 @@ export function createSqliteNotificationStore(db: SqliteRunner) {
         const message = db.prepare("SELECT 1 FROM messages WHERE id = ? AND conversation_id = ? AND sender_id = ?")
           .get(messageId, conversationId, senderId);
         if (!message) throw new Error("Message notification event does not match a persisted message.");
-        const participants = db.prepare("SELECT user_id FROM conversation_participants WHERE conversation_id = ? AND left_at IS NULL AND user_id <> ? ORDER BY user_id")
-          .all(conversationId, senderId);
+        // A recipient whose delivery was suppressed — by a block or by their
+        // receiving preference — gets no inbox row (ADR 0070 §2, §3). The
+        // decision was made when the message was written; the delivery row is
+        // where it is written down.
+        const participants = db.prepare(`SELECT user_id FROM conversation_participants
+            WHERE conversation_id = ? AND left_at IS NULL AND deleted_at IS NULL AND user_id <> ?
+              AND NOT EXISTS (SELECT 1 FROM message_deliveries d WHERE d.message_id = ? AND d.user_id = conversation_participants.user_id AND d.state = 'suppressed')
+            ORDER BY user_id`)
+          .all(conversationId, senderId, messageId);
         for (const { user_id: userId } of participants) {
           const notificationId = randomUUID();
           const inserted = insert.run(notificationId, userId, eventKey, JSON.stringify(payload), hash);

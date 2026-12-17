@@ -156,6 +156,12 @@ const beforeParameter = (): QueryParameter => ({
   schema: { type: "string" },
 });
 
+const conversationIdParameter = (): QueryParameter => ({
+  name: "conversationId",
+  description: "The conversation the preference applies to. Absent means the global preference.",
+  schema: { type: "string" },
+});
+
 const articleViewParameter = (): QueryParameter => ({
   name: "view", description: "Absent or full returns complete bodies. Explicit card omits contentBlocks and includes contentProjection=card and reading metadata, without changing ordering, pagination, visibility or locale. Detail/authoring reads always remain full.",
   schema: { type: "string", enum: ["full", "card"], default: "full" },
@@ -197,7 +203,7 @@ export const OPERATIONS: Readonly<Record<string, OperationMetadata>> = Object.fr
   "POST auth": {
     summary: "Register, sign in, refresh, sign out, or spend a mailed token",
     description:
-      "One path, seven actions, chosen by the `action` path parameter. Bodies are action-specific: `register` and `login` take `{email, password}`; `refresh` and `logout` take `{refreshToken}`; `forgot-password` takes `{email}`; `reset-password` takes `{token, password}`; `verify-email` takes `{token}`. `register` answers `201`, a recovery request answers `202` whether or not the address has an account (an account-enumeration oracle is not an error message), and `forgot-password` / `verify-email` answer `409 MAIL_DISABLED` while mail is switched off.",
+      "One path, eight actions, chosen by the `action` path parameter. Bodies are action-specific: `register`, `login` and `reactivate` take `{email, password}`; `refresh` and `logout` take `{refreshToken}`; `forgot-password` takes `{email}`; `reset-password` takes `{token, password}`; `verify-email` takes `{token}`. `register` answers `201`, a recovery request answers `202` whether or not the address has an account (an account-enumeration oracle is not an error message), and `forgot-password` / `verify-email` answer `409 MAIL_DISABLED` while mail is switched off. `reactivate` switches a deactivated account back on and answers a new session; it asks for the password again because deactivating ended every session (ADR 0070 §7).",
     security: "none",
     tags: ["identity"],
     requestBody: { schema: "CredentialsRequest", description: "Action-specific body; see the description.", required: true },
@@ -1005,6 +1011,74 @@ export const OPERATIONS: Readonly<Record<string, OperationMetadata>> = Object.fr
     pathParams: { id: "The conversation's id." },
     errors: [404],
     response: { description: "True once the caller's read state is stored.", scalar: "boolean" },
+  },
+
+  /* ----- ADR 0070: the safety relations around a conversation ------------ */
+
+  "POST conversations.messages.revoke": {
+    summary: "Withdraw one of your own messages",
+    description:
+      "Withdrawal is not a delete: the row survives, the body is replaced by a tombstone, and the place in the conversation is kept (ADR 0070 §6). Only the author may withdraw, only within the withdrawal window, and only once — a repeated withdrawal returns the same tombstone instead of failing.",
+    security: "session",
+    tags: ["conversations"],
+    pathParams: { id: "The conversation's id.", messageId: "The message's id." },
+    errors: [403, 404, 409],
+    response: { description: "The withdrawn message.", data: "Message" },
+  },
+
+  "GET blocks": {
+    summary: "The people you have blocked",
+    security: "session",
+    tags: ["messaging"],
+    response: { description: "The caller's blocks.", data: "MessageBlock", array: true },
+  },
+
+  "POST blocks": {
+    summary: "Block somebody",
+    description:
+      "A block is enforced symmetrically: the two people can no longer message each other, and neither sees the other's messages (ADR 0070 §2). It is recorded from the caller's side, and the answer names the two sides.",
+    security: "session",
+    tags: ["messaging"],
+    requestBody: { schema: "MessageBlockWrite", description: "The person to block.", required: true },
+    response: { status: 201, description: "The block.", data: "MessageBlock" },
+  },
+
+  "DELETE blocks.item": {
+    summary: "Lift a block",
+    security: "session",
+    tags: ["messaging"],
+    pathParams: { userId: "The blocked person's id." },
+    errors: [404],
+    response: { description: "Whether a block was lifted.", data: "DeletionReceipt" },
+  },
+
+  "GET message-preferences": {
+    summary: "Your effective receiving preference",
+    description:
+      "The answer is the effective preference: the per-conversation row wins over the global one, and `all` is the default (ADR 0070 §3). A client therefore never has to know which row exists to draw the right control.",
+    security: "session",
+    tags: ["messaging"],
+    query: [conversationIdParameter()],
+    response: { description: "The effective preference.", data: "MessageReceivingPreference" },
+  },
+
+  "PUT message-preferences": {
+    summary: "Set your receiving preference",
+    description:
+      "`all` receives every message, `following_only` receives the messages of the conversations the caller follows, and `none` receives none (ADR 0070 §3). The decision is made when the message is written, so a preference changed afterwards does not rewrite history.",
+    security: "session",
+    tags: ["messaging"],
+    requestBody: { schema: "MessagePreferenceWrite", description: "The mode, and optionally the conversation it applies to.", required: true },
+    response: { description: "The stored preference.", data: "MessageReceivingPreference" },
+  },
+
+  "POST me.deactivation": {
+    summary: "Switch the signed-in account off",
+    description:
+      "Ends every session of the account in the same operation, so the visitor is signed out everywhere (ADR 0070 §7). Nothing is deleted: the messages, the conversations and the other people's records stay where they are. The account can be switched back on with `POST /api/v1/auth/reactivate`.",
+    security: "session",
+    tags: ["identity"],
+    response: { description: "How many sessions were ended.", data: "AccountDeactivationReceipt" },
   },
 
   /* ----- moderation (ADR 0026) ----------------------------------------- */

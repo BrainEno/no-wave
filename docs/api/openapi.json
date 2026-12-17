@@ -57,6 +57,10 @@
       "description": "Direct conversations and messages."
     },
     {
+      "name": "messaging",
+      "description": "Blocks and receiving preferences: the two answers to \"who may reach me?\"."
+    },
+    {
       "name": "moderation",
       "description": "Reports, the subject's own decisions and appeals, and the administrator's queue."
     }
@@ -1653,7 +1657,7 @@
           }
         },
         "security": [],
-        "description": "One path, seven actions, chosen by the `action` path parameter. Bodies are action-specific: `register` and `login` take `{email, password}`; `refresh` and `logout` take `{refreshToken}`; `forgot-password` takes `{email}`; `reset-password` takes `{token, password}`; `verify-email` takes `{token}`. `register` answers `201`, a recovery request answers `202` whether or not the address has an account (an account-enumeration oracle is not an error message), and `forgot-password` / `verify-email` answer `409 MAIL_DISABLED` while mail is switched off.",
+        "description": "One path, eight actions, chosen by the `action` path parameter. Bodies are action-specific: `register`, `login` and `reactivate` take `{email, password}`; `refresh` and `logout` take `{refreshToken}`; `forgot-password` takes `{email}`; `reset-password` takes `{token, password}`; `verify-email` takes `{token}`. `register` answers `201`, a recovery request answers `202` whether or not the address has an account (an account-enumeration oracle is not an error message), and `forgot-password` / `verify-email` answer `409 MAIL_DISABLED` while mail is switched off. `reactivate` switches a deactivated account back on and answers a new session; it asks for the password again because deactivating ended every session (ADR 0070 §7).",
         "parameters": [
           {
             "name": "action",
@@ -1669,7 +1673,8 @@
                 "logout",
                 "forgot-password",
                 "reset-password",
-                "verify-email"
+                "verify-email",
+                "reactivate"
               ],
               "maxLength": 300
             }
@@ -2033,6 +2038,203 @@
                 "zh-TW",
                 "en"
               ]
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/blocks": {
+      "get": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "The people you have blocked",
+        "operationId": "blocks.get",
+        "responses": {
+          "200": {
+            "description": "The caller's blocks.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MessageBlock"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "Block somebody",
+        "operationId": "blocks.post",
+        "responses": {
+          "201": {
+            "description": "The block.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MessageBlock"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "A block is enforced symmetrically: the two people can no longer message each other, and neither sees the other's messages (ADR 0070 §2). It is recorded from the caller's side, and the answer names the two sides.",
+        "requestBody": {
+          "required": true,
+          "description": "The person to block.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageBlockWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/blocks/{userId}": {
+      "delete": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "Lift a block",
+        "operationId": "blocks.item.delete",
+        "responses": {
+          "200": {
+            "description": "Whether a block was lifted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/DeletionReceipt"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed row does not exist, or is not visible to this caller (`NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "description": "The blocked person's id.",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
             }
           }
         ]
@@ -3083,6 +3285,113 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/conversations/{id}/messages/{messageId}/revoke": {
+      "post": {
+        "tags": [
+          "conversations"
+        ],
+        "summary": "Withdraw one of your own messages",
+        "operationId": "conversations.messages.revoke.post",
+        "responses": {
+          "200": {
+            "description": "The withdrawn message.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Message"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is authenticated but not allowed to do this (`FORBIDDEN`); categories and the featured shelf are editorial.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed row does not exist, or is not visible to this caller (`NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Withdrawal is not a delete: the row survives, the body is replaced by a tombstone, and the place in the conversation is kept (ADR 0070 §6). Only the author may withdraw, only within the withdrawal window, and only once — a repeated withdrawal returns the same tombstone instead of failing.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The conversation's id.",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          },
+          {
+            "name": "messageId",
+            "in": "path",
+            "required": true,
+            "description": "The message's id.",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          }
+        ]
       }
     },
     "/api/v1/conversations/{id}/participants": {
@@ -5089,6 +5398,61 @@
         ]
       }
     },
+    "/api/v1/me/deactivation": {
+      "post": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Switch the signed-in account off",
+        "operationId": "me.deactivation.post",
+        "responses": {
+          "200": {
+            "description": "How many sessions were ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AccountDeactivationReceipt"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Ends every session of the account in the same operation, so the visitor is signed out everywhere (ADR 0070 §7). Nothing is deleted: the messages, the conversations and the other people's records stay where they are. The account can be switched back on with `POST /api/v1/auth/reactivate`."
+      }
+    },
     "/api/v1/me/email": {
       "put": {
         "tags": [
@@ -6668,6 +7032,136 @@
             }
           }
         ]
+      }
+    },
+    "/api/v1/message-preferences": {
+      "get": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "Your effective receiving preference",
+        "operationId": "message-preferences.get",
+        "responses": {
+          "200": {
+            "description": "The effective preference.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MessageReceivingPreference"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "The answer is the effective preference: the per-conversation row wins over the global one, and `all` is the default (ADR 0070 §3). A client therefore never has to know which row exists to draw the right control.",
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "query",
+            "required": false,
+            "description": "The conversation the preference applies to. Absent means the global preference.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "Set your receiving preference",
+        "operationId": "message-preferences.put",
+        "responses": {
+          "200": {
+            "description": "The stored preference.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MessageReceivingPreference"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "`all` receives every message, `following_only` receives the messages of the conversations the caller follows, and `none` receives none (ADR 0070 §3). The decision is made when the message is written, so a preference changed afterwards does not rewrite history.",
+        "requestBody": {
+          "required": true,
+          "description": "The mode, and optionally the conversation it applies to.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessagePreferenceWrite"
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/openapi.json": {
@@ -8831,12 +9325,40 @@
       "CurrentUser": {
         "type": "object",
         "required": [
-          "id"
+          "id",
+          "status"
         ],
+        "description": "The signed-in account. `status` is `active` or `deactivated` (ADR 0070 §7): a deactivated account can still hold a session until it ends, and the holder is told why signing in no longer works.",
         "properties": {
           "id": {
             "type": "string",
             "description": "The authenticated account's stable user id."
+          },
+          "email": {
+            "type": "string",
+            "description": "The account's address, when it has one."
+          },
+          "emailVerifiedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "deactivated"
+            ]
+          },
+          "isEditor": {
+            "type": "boolean",
+            "description": "Whether the account may write to the editorial surface."
           }
         }
       },
@@ -9826,6 +10348,7 @@
           "body",
           "createdAt"
         ],
+        "description": "One message. A withdrawn message keeps its row and its place in the conversation: `body` is empty and `revokedAt` says when it was withdrawn (ADR 0070 §6).",
         "properties": {
           "id": {
             "type": "string"
@@ -9838,7 +10361,8 @@
           },
           "body": {
             "type": "string",
-            "maxLength": 20000
+            "maxLength": 20000,
+            "description": "The text. Empty for a withdrawn message."
           },
           "createdAt": {
             "type": "string",
@@ -9847,6 +10371,138 @@
           "duplicate": {
             "type": "boolean",
             "description": "True when an idempotent replay returned the stored message instead of sending another."
+          },
+          "replyToMessageId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quotedMessageId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revokedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/MessageDelivery",
+            "description": "How the delivery went. Present for the author of the message only; a recipient learns nothing about who else read it."
+          }
+        }
+      },
+      "MessageDelivery": {
+        "type": "object",
+        "required": [
+          "delivered",
+          "read",
+          "suppressed"
+        ],
+        "description": "How one message reached its recipients (ADR 0070 §4). `suppressed` counts the recipients it did not reach, because of a block or a receiving preference; the decision was made when the message was written.",
+        "properties": {
+          "delivered": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "read": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "suppressed": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "MessageBlock": {
+        "type": "object",
+        "required": [
+          "blockerId",
+          "blockedId",
+          "createdAt"
+        ],
+        "description": "One block (ADR 0070 §2). A block is enforced symmetrically: the two people can no longer message each other, and neither sees the other's messages.",
+        "properties": {
+          "blockerId": {
+            "type": "string"
+          },
+          "blockedId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "MessageReceivingPreference": {
+        "type": "object",
+        "required": [
+          "userId",
+          "mode",
+          "updatedAt"
+        ],
+        "description": "The effective receiving preference of one account (ADR 0070 §3). The per-conversation row wins over the global one; `conversationId` is `null` for the global preference.",
+        "properties": {
+          "userId": {
+            "type": "string"
+          },
+          "conversationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "all",
+              "following_only",
+              "none"
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AccountDeactivationReceipt": {
+        "type": "object",
+        "required": [
+          "ok",
+          "revokedSessions"
+        ],
+        "description": "The answer to a deactivation (ADR 0070 §7). Every session of the account was ended in the same operation; the records themselves stay where they are.",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "revokedSessions": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -10299,12 +10955,54 @@
         "required": [
           "body"
         ],
+        "description": "Create: `body` plus optionally the message this one answers and the message this one quotes (ADR 0070 §5). Both references must name a message of the same conversation that has not been withdrawn.",
         "properties": {
           "body": {
             "type": "string",
             "minLength": 1,
             "maxLength": 20000,
             "description": "Non-empty, trimmed text."
+          },
+          "replyToMessageId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The message this one answers."
+          },
+          "quotedMessageId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The message this one quotes."
+          }
+        }
+      },
+      "MessageBlockWrite": {
+        "type": "object",
+        "required": [
+          "userId"
+        ],
+        "properties": {
+          "userId": {
+            "type": "string"
+          }
+        }
+      },
+      "MessagePreferenceWrite": {
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "description": "The receiving preference of one account (ADR 0070 §3). `conversationId` narrows it to one conversation; without it the preference is the global default.",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "all",
+              "following_only",
+              "none"
+            ]
+          },
+          "conversationId": {
+            "type": "string"
           }
         }
       },

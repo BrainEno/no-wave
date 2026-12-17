@@ -3,6 +3,7 @@ import { createSqliteProviderMigrationCapture, migrationEntityKey, type Captured
 import { DEFAULT_AUTHOR_DISPLAY_NAME } from "../domain/profile.ts";
 import { isUuid } from "../domain/validation.ts";
 import { IDENTITY_MAIL_EVENT_TYPE, identityMailEventKey } from "../application/identity-mail-contract.ts";
+import type { IdentityAccountStatus } from "../application/identity.ts";
 import type { TypedPersistenceAdapterContract } from "../application/persistence-ports.ts";
 import type { SqliteRow, SqliteRunner } from "./sqlite.ts";
 
@@ -97,16 +98,59 @@ export function createSqliteIdentityStore(db: SqliteRunner) {
       });
     },
     async findIdentityAccount({ email }) {
-      const row = get("SELECT user_id, password_hash FROM auth_accounts WHERE email = ?", email);
-      return row ? { userId: row.user_id, passwordHash: row.password_hash } : null;
+      const row = get("SELECT user_id, password_hash, status FROM auth_accounts WHERE email = ?", email);
+      return row
+        ? { userId: row.user_id, passwordHash: row.password_hash, status: (row.status === "deactivated" ? "deactivated" : "active") as IdentityAccountStatus }
+        : null;
+    },
+    /**
+     * Switch an account between active and deactivated, and end every session
+     * of a deactivated account in the same transaction (ADR 0070 §7).
+     *
+     * The status write and the session revocation are one operation because an
+     * account that is deactivated but still holds a live session is not
+     * deactivated. `BEGIN IMMEDIATE` serializes this with the session inserts
+     * of `createIdentitySession`, so a session cannot be created for an
+     * account that is being deactivated right now.
+     */
+    async setIdentityAccountStatus({ userId, status, deactivatedAt }) {
+      return transaction((transactionId) => {
+        const account = get("SELECT user_id FROM auth_accounts WHERE user_id = ?", userId);
+        if (!account) return { updated: false, revokedSessions: 0 };
+        const deactivated = status === "deactivated";
+        run("UPDATE auth_accounts SET status = ?, deactivated_at = ? WHERE user_id = ?",
+          deactivated ? "deactivated" : "active",
+          deactivated ? (deactivatedAt ?? new Date().toISOString()) : null,
+          userId);
+        let revokedSessions = 0;
+        if (deactivated) {
+          const sessionIds = all(
+            "SELECT id FROM auth_sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?",
+            userId, new Date().toISOString(),
+          ).map((row) => row.id);
+          for (const sessionId of sessionIds) {
+            revokeSessionFamily(sessionId);
+            captureSessionSnapshot(transactionId, sessionId);
+          }
+          revokedSessions = sessionIds.length;
+        }
+        migrationCapture.captureInTransaction(db, transactionId, [
+          { entityType: "auth_accounts", entityId: userId, operation: "upsert", payload: one("SELECT * FROM auth_accounts WHERE user_id = ?", userId) },
+        ]);
+        return { updated: true, revokedSessions };
+      });
     },
     async createIdentitySession(session, proof) {
       if (!proof || typeof proof.email !== "string" || typeof proof.passwordHash !== "string") return false;
       return transaction((transactionId) => {
         // BEGIN IMMEDIATE serializes this check and insert with account changes.
         // Never pass the verified password hash as a SQL parameter or capture it.
-        const account = get("SELECT email, password_hash FROM auth_accounts WHERE user_id = ?", session.userId);
+        const account = get("SELECT email, password_hash, status FROM auth_accounts WHERE user_id = ?", session.userId);
         if (!account || account.email !== proof.email || account.password_hash !== proof.passwordHash) return false;
+        // A deactivated account does not get new sessions (ADR 0070 §7). The
+        // check is here, under the same lock as the insert, so a session cannot
+        // be created for an account that is being deactivated right now.
+        if (account.status === "deactivated") return false;
         insertSession(session);
         captureSessionSnapshot(transactionId, session.sessionId);
         return true;
@@ -340,8 +384,15 @@ export function createSqliteIdentityStore(db: SqliteRunner) {
       });
     },
     async findIdentityAccountByUserId({ userId }) {
-      const row = get("SELECT user_id, email, email_verified_at FROM auth_accounts WHERE user_id = ?", userId);
-      return row ? { userId: row.user_id, email: row.email, emailVerifiedAt: row.email_verified_at ? new Date(row.email_verified_at).toISOString() : null } : null;
+      const row = get("SELECT user_id, email, email_verified_at, status FROM auth_accounts WHERE user_id = ?", userId);
+      return row
+        ? {
+          userId: row.user_id,
+          email: row.email,
+          emailVerifiedAt: row.email_verified_at ? new Date(row.email_verified_at).toISOString() : null,
+          status: (row.status === "deactivated" ? "deactivated" : "active") as IdentityAccountStatus,
+        }
+        : null;
     },
     /**
      * Move an account to another address, and drop the proof of the old one.
@@ -438,5 +489,5 @@ export function createSqliteIdentityStore(db: SqliteRunner) {
         return { allowed: Number(row.attempts) <= limit, resetAt: row.reset_at };
       });
     },
-  }) satisfies Pick<TypedPersistenceAdapterContract, "createIdentityAccount" | "findIdentityAccount" | "createIdentitySession" | "findIdentityRefreshSession" | "rotateIdentityRefresh" | "revokeIdentityRefresh" | "revokeSession" | "issueIdentityToken" | "findIdentityMailDelivery" | "consumeIdentityToken" | "replaceIdentityPassword" | "listIdentitySessions" | "revokeIdentitySession" | "revokeIdentitySessions" | "markIdentityEmailVerified" | "findIdentityAccountByUserId" | "setIdentityEmail" | "findIdentityCredentials" | "pruneExpiredIdentityState" | "consumeRateLimit">;
+  }) satisfies Pick<TypedPersistenceAdapterContract, "createIdentityAccount" | "findIdentityAccount" | "setIdentityAccountStatus" | "createIdentitySession" | "findIdentityRefreshSession" | "rotateIdentityRefresh" | "revokeIdentityRefresh" | "revokeSession" | "issueIdentityToken" | "findIdentityMailDelivery" | "consumeIdentityToken" | "replaceIdentityPassword" | "listIdentitySessions" | "revokeIdentitySession" | "revokeIdentitySessions" | "markIdentityEmailVerified" | "findIdentityAccountByUserId" | "setIdentityEmail" | "findIdentityCredentials" | "pruneExpiredIdentityState" | "consumeRateLimit">;
 }

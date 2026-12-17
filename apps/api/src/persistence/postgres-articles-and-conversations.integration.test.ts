@@ -448,16 +448,24 @@ test("conversation lifecycle controls participants and unread state without dele
       conversationId: conversation.id, senderId: ownerId, body: "second", idempotencyKey: `it-convo-second-${randomUUID()}`,
     });
     assert.equal((await store.listConversations({ actorId: addId }))[0].unreadCount, 1);
+    // ADR 0070 §1: deleting hides the conversation from the caller's own
+    // view and keeps every record. The other side still sees the conversation
+    // with its history, so nothing is swept away.
     assert.equal(await store.deleteConversation({ conversationId: conversation.id, actorId: ownerId }), true);
-    assert.equal((await store.listConversations({ actorId: addId })).length, 0);
+    assert.equal((await store.listConversations({ actorId: ownerId })).length, 0);
+    assert.equal((await store.listConversations({ actorId: addId })).length, 1);
     const remainingMessages = await sql.unsafe("SELECT id FROM messages WHERE conversation_id = $1", [conversation.id]);
-    assert.equal(remainingMessages.length, 0);
+    assert.equal(remainingMessages.length, 2);
     const orphanedEvents = await sql.unsafe("SELECT id FROM outbox_events WHERE aggregate_id IN ($1, $2)", [firstMessage.id, secondMessage.id]);
-    assert.equal(orphanedEvents.length, 0);
-    conversation = null;
+    assert.equal(orphanedEvents.length, 2);
   } finally {
     if (conversation) {
+      // ADR 0070 §1 keeps the records, so this test has to sweep them itself.
+      // The outbox rows go first: the claim is global, so an event left here
+      // would be picked up by whichever test claims next and would answer
+      // with the wrong conversation.
       await sql.unsafe("DELETE FROM outbox_events WHERE aggregate_id IN (SELECT id::text FROM messages WHERE conversation_id = $1)", [conversation.id]);
+      await sql.unsafe("DELETE FROM message_deliveries WHERE message_id IN (SELECT id::text FROM messages WHERE conversation_id = $1)", [conversation.id]);
       await sql.unsafe("DELETE FROM conversations WHERE id = $1", [conversation.id]);
     }
   }

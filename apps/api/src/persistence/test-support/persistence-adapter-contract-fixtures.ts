@@ -70,6 +70,26 @@ export async function sqliteFixture() {
     db.prepare("DELETE FROM articles WHERE slug LIKE ?").run(like);
     db.prepare("DELETE FROM articles WHERE author_id LIKE ?").run(like);
     db.prepare("DELETE FROM media_assets WHERE owner_id LIKE ?").run(like);
+    // ADR 0070's messaging tables. The delivery and block rows hang off a
+    // message, and the message hangs off a participant whose id carries the
+    // suffix — so the conversations this test made are found by their
+    // participants. Leaving them behind is not untidy: the outbox is claimed
+    // **globally**, so an event nobody delivered makes the *next* test's
+    // backlog assertion fail with a number that has nothing to do with it.
+    for (const { conversation_id: conversationId } of db.prepare(
+      "SELECT DISTINCT conversation_id FROM conversation_participants WHERE user_id LIKE ?",
+    ).all(like) as { conversation_id: string }[]) {
+      for (const { id: messageId } of db.prepare(
+        "SELECT id FROM messages WHERE conversation_id = ?",
+      ).all(conversationId) as { id: string }[]) {
+        db.prepare("DELETE FROM notifications WHERE event_key LIKE ?").run(`message:${messageId}%`);
+        db.prepare("DELETE FROM outbox_events WHERE aggregate_id = ?").run(messageId);
+        db.prepare("DELETE FROM message_deliveries WHERE message_id = ?").run(messageId);
+      }
+      db.prepare("DELETE FROM conversations WHERE id = ?").run(conversationId);
+    }
+    db.prepare("DELETE FROM message_blocks WHERE blocker_id LIKE ? OR blocked_id LIKE ?").run(like, like);
+    db.prepare("DELETE FROM message_receiving_preferences WHERE user_id LIKE ?").run(like);
   };
 
   const db = createSqliteClient({ filename: ":memory:", enableWal: false });
@@ -234,6 +254,30 @@ export async function postgresFixture() {
     await postgresSql.unsafe("DELETE FROM articles WHERE slug LIKE $1", [like]);
     await postgresSql.unsafe("DELETE FROM articles WHERE author_id LIKE $1", [like]);
     await postgresSql.unsafe("DELETE FROM media_assets WHERE owner_id LIKE $1", [like]);
+    // ADR 0070's messaging tables. The delivery and block rows hang off a
+    // message, and the message hangs off a participant whose id carries the
+    // suffix — so the conversations this test made are found by their
+    // participants. Leaving them behind is not untidy: the outbox is claimed
+    // **globally**, so an event nobody delivered makes the *next* test's
+    // backlog assertion fail with a number that has nothing to do with it.
+    const conversations = await postgresSql.unsafe(
+      "SELECT DISTINCT conversation_id FROM conversation_participants WHERE user_id LIKE $1",
+      [like],
+    );
+    for (const { conversation_id: conversationId } of conversations) {
+      const messages = await postgresSql.unsafe(
+        "SELECT id FROM messages WHERE conversation_id = $1",
+        [conversationId],
+      );
+      for (const { id: messageId } of messages) {
+        await postgresSql.unsafe("DELETE FROM notifications WHERE event_key LIKE $1", [`message:${messageId}%`]);
+        await postgresSql.unsafe("DELETE FROM outbox_events WHERE aggregate_id = $1", [messageId]);
+        await postgresSql.unsafe("DELETE FROM message_deliveries WHERE message_id = $1", [messageId]);
+      }
+      await postgresSql.unsafe("DELETE FROM conversations WHERE id = $1", [conversationId]);
+    }
+    await postgresSql.unsafe("DELETE FROM message_blocks WHERE blocker_id LIKE $1 OR blocked_id LIKE $2", [like, like]);
+    await postgresSql.unsafe("DELETE FROM message_receiving_preferences WHERE user_id LIKE $1", [like]);
   };
 
   return {

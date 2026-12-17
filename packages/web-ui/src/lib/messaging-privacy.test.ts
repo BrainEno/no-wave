@@ -347,7 +347,7 @@ test("effect cleanup cancels work, and a Strict Mode reattachment can perform a 
 test("conceal cancels a pending message but preserves its exact actor, payload and key for manual recovery", async () => {
   const { privacy, identify } = fixture();
   await identify();
-  const receipt: MessagingReceipt = { kind: "reply", message: { id: CONVERSATION, conversationId: CONVERSATION, senderId: ACTOR, body: "original", createdAt: "2026-11-01T00:00:00.000Z" } };
+  const receipt: MessagingReceipt = { kind: "reply", message: { id: CONVERSATION, conversationId: CONVERSATION, senderId: ACTOR, body: "original", createdAt: "2026-11-01T00:00:00.000Z", revokedAt: null } };
   const blocked = deferred<MessagingReceipt>();
   const calls: string[] = [];
   let online = false;

@@ -238,6 +238,8 @@ for (const sourceProvider of ["sqlite", "postgres"] as const) {
     const f = await fixture(t, sourceProvider), first = randomUUID(), second = randomUUID(), email = `${randomUUID()}@example.test`, created = new Date().toISOString();
     const account = (userId: string) => ({ entityType: "auth_accounts", entityId: userId, payload: {
       user_id: userId, email, password_hash: "fixture-password", created_at: created, email_verified_at: null,
+      // ADR 0070: the account's lifecycle state travels with the account.
+      status: "active", deactivated_at: null,
     } });
     const changes = await appendTestChanges(f, [account(first), account(second)]);
     await assert.rejects(async () => f.target.applyTransaction(changes), /unique|duplicate/i);

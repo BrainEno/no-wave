@@ -224,8 +224,11 @@ test("every API path the Web names is a route the API serves", () => {
 test("the route table is the API's own, and the scan reaches it", () => {
   // The count is a tripwire: it changes when a route is added or removed, and
   // a change to it has to be looked at rather than absorbed. It was 62 before
-  // the moderation surface (ADR 0026) added its eight routes.
-  assert.equal(REST_ROUTES.length, 70);
+  // the moderation surface (ADR 0026) added its eight routes, and 75 after
+  // the messaging semantics (ADR 0070) added their five: withdrawing a
+  // message, the block list, one block, the receiving preferences and the
+  // account's own deactivation.
+  assert.equal(REST_ROUTES.length, 75);
   const scan = scanUpstream(REPOSITORY_ROOT, UPSTREAM_SOURCE_ROOTS);
   const matched = new Set<string>();
   for (const call of scan.calls) {

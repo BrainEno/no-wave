@@ -35,12 +35,12 @@ const entities: Record<string, EntitySpec> = {
   user_profile_translations: { table: "user_profile_translations", primaryKey: ["user_id", "locale"], columns: ["user_id", "locale", "display_name", "bio", "created_at", "updated_at"] },
   user_follows: { table: "user_follows", primaryKey: ["follower_id", "followed_id"], columns: ["follower_id", "followed_id", "created_at"] },
   conversations: { table: "conversations", primaryKey: ["id"], columns: ["id", "created_by", "created_at", "idempotency_key_hash", "request_hash", "last_message_sequence"], requiredColumns: ["last_message_sequence"] },
-  conversation_participants: { table: "conversation_participants", primaryKey: ["conversation_id", "user_id"], columns: ["conversation_id", "user_id", "joined_at", "left_at", "last_read_at", "last_read_sequence"], requiredColumns: ["last_read_sequence"] },
-  messages: { table: "messages", primaryKey: ["id"], columns: ["id", "conversation_id", "sender_id", "body", "idempotency_key", "request_hash", "created_at", "conversation_sequence"], requiredColumns: ["conversation_sequence"] },
+  conversation_participants: { table: "conversation_participants", primaryKey: ["conversation_id", "user_id"], columns: ["conversation_id", "user_id", "joined_at", "left_at", "last_read_at", "last_read_sequence", "deleted_at"], requiredColumns: ["last_read_sequence"], requiredKeys: ["deleted_at"] },
+  messages: { table: "messages", primaryKey: ["id"], columns: ["id", "conversation_id", "sender_id", "body", "idempotency_key", "request_hash", "created_at", "conversation_sequence", "reply_to_message_id", "quoted_message_id", "revoked_at"], requiredColumns: ["conversation_sequence"], requiredKeys: ["reply_to_message_id", "quoted_message_id", "revoked_at"] },
   notifications: { table: "notifications", primaryKey: ["id"], columns: ["id", "user_id", "event_key", "payload", "payload_hash", "created_at", "read_at"], jsonColumns: ["payload"] },
   outbox_events: { table: "outbox_events", primaryKey: ["id"], columns: ["id", "event_key", "event_type", "aggregate_id", "payload", "attempts", "available_at", "created_at", "delivered_at", "lease_token", "dead_lettered_at"], jsonColumns: ["payload"], requiredKeys: ["dead_lettered_at"] },
   revoked_sessions: { table: "revoked_sessions", primaryKey: ["session_id"], columns: ["session_id", "revoked_at", "expires_at"], requiredColumns: ["revoked_at", "expires_at"] },
-  auth_accounts: { table: "auth_accounts", primaryKey: ["user_id"], columns: ["user_id", "email", "password_hash", "created_at", "email_verified_at"], requiredColumns: ["email", "password_hash", "created_at"], requiredKeys: ["email_verified_at"] },
+  auth_accounts: { table: "auth_accounts", primaryKey: ["user_id"], columns: ["user_id", "email", "password_hash", "created_at", "email_verified_at", "status", "deactivated_at"], requiredColumns: ["email", "password_hash", "created_at"], requiredKeys: ["email_verified_at", "status", "deactivated_at"] },
   auth_sessions: { table: "auth_sessions", primaryKey: ["id"], columns: ["id", "user_id", "expires_at", "revoked_at", "created_at"], requiredColumns: ["user_id", "expires_at", "created_at"], requiredKeys: ["revoked_at"] },
   auth_access_tokens: { table: "auth_access_tokens", primaryKey: ["token_id"], columns: ["token_id", "session_id", "expires_at"], requiredColumns: ["session_id", "expires_at"] },
   auth_refresh_tokens: { table: "auth_refresh_tokens", primaryKey: ["token_hash"], columns: ["token_hash", "session_id", "used_at", "created_at"], requiredColumns: ["session_id", "created_at"], requiredKeys: ["used_at"] },
@@ -52,6 +52,13 @@ const entities: Record<string, EntitySpec> = {
   // the next import would treat every page as new and create a second copy of a
   // work it had already imported — the exact failure the table prevents.
   external_content_links: { table: "external_content_links", primaryKey: ["provider", "external_id", "locale"], columns: ["provider", "external_id", "locale", "article_id", "owner_id", "digest", "synced_at"], requiredColumns: ["article_id", "owner_id", "digest", "synced_at"] },
+  // ADR 0070: the messaging safety relations travel with the conversations
+  // they describe. A block, a receiving preference and a delivery decision
+  // are all facts about a conversation, and losing them in a cutover would
+  // silently undo a block somebody asked for.
+  message_blocks: { table: "message_blocks", primaryKey: ["blocker_id", "blocked_id"], columns: ["blocker_id", "blocked_id", "created_at"], requiredColumns: ["blocker_id", "blocked_id", "created_at"] },
+  message_receiving_preferences: { table: "message_receiving_preferences", primaryKey: ["user_id", "conversation_id"], columns: ["user_id", "conversation_id", "mode", "updated_at"], requiredColumns: ["user_id", "conversation_id", "mode", "updated_at"] },
+  message_deliveries: { table: "message_deliveries", primaryKey: ["message_id", "user_id"], columns: ["message_id", "user_id", "state", "delivered_at", "read_at"], requiredColumns: ["message_id", "user_id", "state"], requiredKeys: ["delivered_at", "read_at"] },
 };
 
 export type MigrationEntitySpec = EntitySpec;

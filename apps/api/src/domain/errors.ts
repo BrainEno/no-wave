@@ -129,6 +129,66 @@ export class InvalidMessageCursorError extends DomainError {
     super("InvalidMessageCursorError", "BAD_USER_INPUT", message);
   }
 }
+/**
+ * ADR 0070 §2: a message cannot be sent because a block stands in the way.
+ *
+ * The message is deliberately generic. A blocked sender learns that the
+ * conversation is not available for new messages, not *who* closed it — the
+ * block stays a two-party fact.
+ */
+export class MessageBlockedError extends DomainError {
+  constructor(message = "This conversation is not available for new messages.") {
+    super("MessageBlockedError", "MESSAGE_BLOCKED", message);
+  }
+}
+
+/**
+ * ADR 0070 §6: the withdrawal window for this message has closed.
+ *
+ * A distinct code from the generic conflict, because the advice is different:
+ * a client cannot retry, it can only let the message stand.
+ */
+export class MessageRevokeWindowClosedError extends DomainError {
+  constructor(message = "This message can no longer be withdrawn.") {
+    super("MessageRevokeWindowClosedError", "MESSAGE_REVOKE_WINDOW_CLOSED", message);
+  }
+}
+
+/**
+ * ADR 0070 §5: the message this request refers to has been withdrawn.
+ *
+ * A withdrawn message stays visible as a tombstone, but it can no longer be
+ * replied to or quoted: the text it referred to is gone.
+ */
+export class MessageRevokedError extends DomainError {
+  constructor(message = "The referenced message has been withdrawn.") {
+    super("MessageRevokedError", "MESSAGE_REVOKED", message);
+  }
+}
+
+/**
+ * ADR 0070 §5: the referenced message is not there — or is not visible to the
+ * caller, which is the same answer on purpose.
+ */
+export class MessageReferenceNotFoundError extends DomainError {
+  constructor(message = "The referenced message was not found.") {
+    super("MessageReferenceNotFoundError", "MESSAGE_REFERENCE_NOT_FOUND", message);
+  }
+}
+
+/**
+ * ADR 0070 §7: this account is deactivated.
+ *
+ * Its own code, not the generic `FORBIDDEN`, because the caller has to be able
+ * to tell "you may not do this" from "this account is switched off". The
+ * credentials were right; the account is not active.
+ */
+export class AccountDeactivatedError extends DomainError {
+  constructor(message = "This account is deactivated.") {
+    super("AccountDeactivatedError", "ACCOUNT_DEACTIVATED", message);
+  }
+}
+
 export class ArticleInputError extends DomainError {
   constructor(message = "The article input is invalid.") {
     super("ArticleInputError", "BAD_USER_INPUT", message);

@@ -7,7 +7,7 @@ const ACTOR = "12672fa1-e9bf-4192-a5f5-159db712232f";
 const OTHER = "e6e7879a-c751-4634-ad56-e09625deea23";
 const CONVERSATION = "ff35eeb3-587a-4175-8a76-3002a6160183";
 const reply: MessagingTarget = { kind: "reply", conversationId: CONVERSATION };
-const receipt: MessagingReceipt = { kind: "reply", message: { id: "d23f8749-09bd-4c0c-807f-ed82d058a131", conversationId: CONVERSATION, senderId: ACTOR, body: "one message", createdAt: "2026-11-01T00:00:00.000Z" } };
+const receipt: MessagingReceipt = { kind: "reply", message: { id: "d23f8749-09bd-4c0c-807f-ed82d058a131", conversationId: CONVERSATION, senderId: ACTOR, body: "one message", createdAt: "2026-11-01T00:00:00.000Z", revokedAt: null } };
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

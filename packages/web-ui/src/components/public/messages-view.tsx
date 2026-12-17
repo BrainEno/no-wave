@@ -6,6 +6,7 @@ import { apiErrorCode } from "@/lib/api-error.ts";
 import { EmptyState, PageIntro } from "@/components/ui/parts.tsx";
 import { StartConversation } from "@/components/public/start-conversation.tsx";
 import { MessagingActorNotice, useMessagingActor } from "@/components/public/messaging-controls.tsx";
+import { ReceivingPreferences } from "@/components/public/receiving-preferences.tsx";
 
 /**
  * 私信收件箱 — the read half of messages (#198).
@@ -124,6 +125,9 @@ export function MessagesView({ locale, initialRecipient = "" }: { locale: Locale
         : <PageIntro kicker={ui.title} title={ui.eyebrow} latin="Inbox" />}
       {body()}
       {actor.readable ? <MessagingActorNotice actor={actor} locale={locale} signInHref={signInHref} /> : null}
+      {/* The receiving preference is the account's own, not the inbox's: it
+          decides what may reach this account at all (ADR 0070 §3). */}
+      {actor.readable ? <ReceivingPreferences locale={locale} actor={actor} /> : null}
       {/* Keep the controller and its navigation guard mounted when history is concealed. */}
       <StartConversation locale={locale} initialRecipient={initialRecipient} actor={actor} visible={actor.readable && state.kind === "ready"} />
       {actor.readable && state.kind === "ready" ? (

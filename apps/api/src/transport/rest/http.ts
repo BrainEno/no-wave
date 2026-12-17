@@ -207,6 +207,42 @@ export const DOMAIN_ERROR_RESPONSES: Record<string, RestErrorResponse> = {
     code: "IDEMPOTENCY_CONFLICT",
     message: "The idempotency key was already used for a different request.",
   },
+  // ADR 0070 §2: a message cannot be sent because a block stands in the way.
+  // The message names no one: a block is a fact between two people, and the
+  // sender learns only that this conversation is closed to them.
+  MESSAGE_BLOCKED: {
+    status: 403,
+    code: "MESSAGE_BLOCKED",
+    message: "This conversation is not available for new messages.",
+  },
+  // ADR 0070 §6: the withdrawal window has closed. Its own code, because the
+  // advice is different — a client cannot retry this one.
+  MESSAGE_REVOKE_WINDOW_CLOSED: {
+    status: 409,
+    code: "MESSAGE_REVOKE_WINDOW_CLOSED",
+    message: "This message can no longer be withdrawn.",
+  },
+  // ADR 0070 §5: the referenced message has been withdrawn.
+  MESSAGE_REVOKED: {
+    status: 409,
+    code: "MESSAGE_REVOKED",
+    message: "The referenced message has been withdrawn.",
+  },
+  // ADR 0070 §5: the referenced message is not there — or is not visible to
+  // the caller, which is the same answer on purpose.
+  MESSAGE_REFERENCE_NOT_FOUND: {
+    status: 404,
+    code: "MESSAGE_REFERENCE_NOT_FOUND",
+    message: "The referenced message was not found.",
+  },
+  // ADR 0070 §7: the account is switched off. Its own code, because "you may
+  // not do this" and "this account is off" are different facts and a client
+  // has to be able to tell them apart.
+  ACCOUNT_DEACTIVATED: {
+    status: 403,
+    code: "ACCOUNT_DEACTIVATED",
+    message: "This account is deactivated.",
+  },
 };
 
 /**

@@ -24,14 +24,16 @@ test("REST current user and profile reads require JWT and preserve all AuthorPro
     assert.equal(me.status, 200);
     // `isEditor` is the assembled fact: the role column for a plain account, and
     // the bootstrap list for the account that has to mint the first editor.
+    // `status` is part of the answer: a deactivated account has to be able to
+    // tell its holder that it is switched off (ADR 0070 §7).
     assert.deepEqual(await me.json(), {
-      data: { id: "me-user", email: "me-user@example.test", emailVerifiedAt: null, isEditor: false },
+      data: { id: "me-user", email: "me-user@example.test", emailVerifiedAt: null, status: "active", isEditor: false },
     });
     const curator = await fetch(baseUrl + "/api/v1/me", {
       headers: { authorization: "Bearer " + signedToken("curator-user") },
     });
     assert.deepEqual(await curator.json(), {
-      data: { id: "curator-user", email: "curator-user@example.test", emailVerifiedAt: null, isEditor: true },
+      data: { id: "curator-user", email: "curator-user@example.test", emailVerifiedAt: null, status: "active", isEditor: true },
     });
 
     const profileResponse = await fetch(baseUrl + "/api/v1/me/profile?locale=zh-CN", {

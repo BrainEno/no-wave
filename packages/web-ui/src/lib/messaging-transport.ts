@@ -13,7 +13,14 @@ export type MessagingIntent = Readonly<{
   key: string | null;
   payload: string | undefined;
 }>;
-export type SentMessage = Readonly<{ id: string; conversationId: string; senderId: string; body: string; createdAt: string }>;
+/**
+ * A message the API accepted.
+ *
+ * `revokedAt` is `null` for a message as written. A message that was withdrawn
+ * is read as an empty body plus this marker (ADR 0070 §6), so a client never
+ * has to recognise a tombstone string to know the message is gone.
+ */
+export type SentMessage = Readonly<{ id: string; conversationId: string; senderId: string; body: string; createdAt: string; revokedAt: string | null }>;
 export type MessagingReceipt = Readonly<{ kind: "start"; conversationId: string } | { kind: "reply"; message: SentMessage } | { kind: "read" }>;
 export type MessagingTransport = {
   actor(signal: AbortSignal): Promise<string>;
@@ -55,8 +62,12 @@ function receiptFor(intent: MessagingIntent, value: unknown): MessagingReceipt {
     return Object.freeze({ kind: "start", conversationId: value.id });
   }
   if (value.conversationId !== intent.target.conversationId || value.senderId !== intent.actorId || value.body !== intent.value || !instant(value.createdAt)) throw invalidResponse();
+  // A freshly accepted message is never withdrawn, but the marker travels with
+  // the type so a withdrawn message in a thread and a new one share a shape.
+  const revokedAt = value.revokedAt === undefined || value.revokedAt === null ? null : value.revokedAt;
+  if (revokedAt !== null && !instant(revokedAt)) throw invalidResponse();
   return Object.freeze({ kind: "reply", message: Object.freeze({ id: value.id, conversationId: intent.target.conversationId,
-    senderId: intent.actorId, body: intent.value, createdAt: value.createdAt }) });
+    senderId: intent.actorId, body: intent.value, createdAt: value.createdAt, revokedAt }) });
 }
 
 /** Bounded private JSON, with no automatic write retries and no durable client cache. */

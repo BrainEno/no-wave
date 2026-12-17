@@ -620,7 +620,7 @@ function registerCoreAdapterContracts(adapterName, fixture, options = {}) {
     }
   });
 
-  test(`${adapterName}: a stale delivery after conversation deletion never creates orphaned inbox rows`, options, async () => {
+  test(`${adapterName}: a stale delivery after a participant deleted their side never creates orphaned inbox rows`, options, async () => {
     const runtime = await fixture();
     const suffix = randomUUID();
     const owner = `delete-owner-${suffix}`;
@@ -634,10 +634,16 @@ function registerCoreAdapterContracts(adapterName, fixture, options = {}) {
       });
       const [event] = await runtime.store.claimOutboxEvents({ limit: 1 });
       assert.ok(event);
+      // ADR 0070 §1: the delete hides the conversation from the caller's own
+      // view. The recipient keeps it, and the message is still a message the
+      // recipient is entitled to be told about — so the delivery is not
+      // orphaned. The deleted participant is not told about it again.
       assert.equal(await runtime.store.deleteConversation({ conversationId, actorId: owner }), true);
       await createMessageNotificationDelivery({ store: runtime.store })(event);
-      assert.equal((await runtime.store.listNotifications({ actorId: recipient })).length, 0);
-      assert.equal(await runtime.store.markOutboxDelivered({ eventId: event.id, leaseToken: event.lease_token }), false);
+      assert.equal((await runtime.store.listNotifications({ actorId: recipient })).length, 1);
+      assert.equal((await runtime.store.listNotifications({ actorId: owner })).length, 0);
+      // The delivery still happened, so the lease is spent.
+      assert.equal(await runtime.store.markOutboxDelivered({ eventId: event.id, leaseToken: event.lease_token }), true);
     } finally {
       await runtime.cleanup(conversationId);
     }
