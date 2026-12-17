@@ -7,7 +7,7 @@ onlyBuiltDependencies:
 
 overrides:
   cross-spawn: 7.1.2
-  picomatch: workspace:@no-wave/glob-match@*
+  picomatch: link:packages/glob-match
 
 packageExtensions:
   playwright@1.65.0:
