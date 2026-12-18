@@ -81,6 +81,14 @@ test("a SQLite database copies into an empty one and reconciles table by table",
     // stored there, so the reader-facing URL and the reference stay consistent.
     const avatarRef = target.db.prepare("SELECT avatar_media_id AS id FROM user_profiles WHERE user_id = ?").get(source.author) as { id: string | null };
     assert.equal(avatarRef.id, source.asset.id);
+    // ADR 0071: the lifecycle audit travelled with the cutover. A transfer
+    // that dropped it would leave an operator with no answer about a
+    // deactivation the source database still remembers.
+    const copied = await target.store.listAccountLifecycleAudit({ limit: 10, offset: 0, subjectId: source.departed });
+    assert.equal(copied.length, 1, "the lifecycle audit row came across");
+    assert.equal(copied[0]?.id, source.lifecycleAuditId);
+    assert.equal(copied[0]?.action, "deactivated");
+    assert.equal(copied[0]?.receiptStatus, "skipped");
   } finally {
     source.db.close();
     target.db.close();
