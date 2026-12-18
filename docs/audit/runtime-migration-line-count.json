@@ -247,13 +247,13 @@
     },
     {
       "file": "apps/api/src/persistence/notification-worker.ts",
-      "sha256": "5dfece3d3c71374dbf2bd9128d5476062e1396c5e643bde1cef100f066c36261",
-      "rawAddedLines": 48,
+      "sha256": "2ee58d601b2f9bb7dcf3c959c8bda426d2fb0d346a1d7a9f86f79f41d5fe07b3",
+      "rawAddedLines": 66,
       "rawDeletedLines": 7,
-      "changed": 48,
-      "executableCandidateLines": 21,
-      "executableNewLines": 21,
-      "executableNewLinesAfterMoveDeduction": 19,
+      "changed": 66,
+      "executableCandidateLines": 26,
+      "executableNewLines": 26,
+      "executableNewLinesAfterMoveDeduction": 24,
       "lines": [
         32,
         33,
@@ -272,10 +272,15 @@
         216,
         217,
         224,
-        276,
-        282,
-        292,
-        307
+        225,
+        228,
+        229,
+        230,
+        242,
+        294,
+        300,
+        310,
+        325
       ]
     },
     {
@@ -3639,11 +3644,11 @@
       ]
     }
   ],
-  "rawAddedTotal": 12101,
+  "rawAddedTotal": 12119,
   "rawDeletedTotal": 37,
-  "rawNetTotal": 12064,
-  "total": 3119,
-  "conservativeTotal": 2861,
+  "rawNetTotal": 12082,
+  "total": 3124,
+  "conservativeTotal": 2866,
   "conservativeNote": "The conservative total additionally removes every line whose text already existed in the baseline production code, on the assumption that it was moved rather than written. The difference between the two totals is boilerplate and idioms the new subsystem reuses.",
   "minimum": 2000,
   "satisfied": true
