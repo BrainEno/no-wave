@@ -101,9 +101,12 @@ test("the copy refuses a target that already holds rows, naming the table", opti
         && error.code === "TARGET_NOT_EMPTY"
         && /auth_accounts/.test(error.message),
     );
-    // The refused copy changed nothing: the first copy is still exactly one row per table.
+    // The refused copy changed nothing: the target still holds exactly what the
+    // first copy wrote. The counts come from the source, not from a literal,
+    // so the assertion keeps its meaning when the fixture grows an account.
+    const sourceAccounts = await source.db.prepare("SELECT count(*) AS n FROM auth_accounts").get() as { n: number };
     const counts = await target.unsafe("SELECT (SELECT count(*) FROM auth_accounts) AS accounts, (SELECT count(*) FROM articles) AS articles");
-    assert.equal(Number(counts[0]?.accounts), 1);
+    assert.equal(Number(counts[0]?.accounts), Number(sourceAccounts.n));
     assert.equal(Number(counts[0]?.articles), 1);
   } finally {
     source.db.close();
