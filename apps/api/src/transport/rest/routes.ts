@@ -114,6 +114,11 @@ export const REST_ROUTES: readonly RestRoute[] = Object.freeze([
   { id: "admin.moderation.cases.item.decisions", methods: ["POST"], segments: [literal("admin"), literal("moderation"), literal("cases"), param("caseId"), literal("decisions")] },
   { id: "admin.moderation.appeals.item.resolutions", methods: ["POST"], segments: [literal("admin"), literal("moderation"), literal("appeals"), param("appealId"), literal("resolutions")] },
 
+  // ADR 0071: the account lifecycle audit is an administrator read. It is
+  // namespaced under `admin` like the moderation queue, because it is the same
+  // authority — the people who operate the instance.
+  { id: "admin.account-lifecycle", methods: ["GET"], segments: [literal("admin"), literal("account-lifecycle")] },
+
   // A directory read: the whole account directory, no session needed (#438).
   { id: "users", methods: ["GET"], segments: [literal("users")], directoryRead: true },
   { id: "users.follow", methods: ["POST", "DELETE"], segments: [literal("users"), param("userId"), literal("follow")] },

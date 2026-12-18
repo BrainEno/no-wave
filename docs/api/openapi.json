@@ -63,9 +63,107 @@
     {
       "name": "moderation",
       "description": "Reports, the subject's own decisions and appeals, and the administrator's queue."
+    },
+    {
+      "name": "account-lifecycle",
+      "description": "The operator's view of what happened to an account, and whether the account holder was told."
     }
   ],
   "paths": {
+    "/api/v1/admin/account-lifecycle": {
+      "get": {
+        "tags": [
+          "account-lifecycle"
+        ],
+        "summary": "The account lifecycle audit",
+        "operationId": "admin.account-lifecycle.get",
+        "responses": {
+          "200": {
+            "description": "The lifecycle audit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AccountLifecycleAuditEntry"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Every account transition, newest first: who switched which account off or back on, when, and what happened to the notice the account holder was sent (ADR 0071 §5). Administrators only. The rows carry no address, so this answers \"what happened to this account\", not \"who is this person\".",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size, 1–100. Defaults to 50.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Rows to skip, 0–10000.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000,
+              "default": 0
+            }
+          },
+          {
+            "name": "subjectId",
+            "in": "query",
+            "required": false,
+            "description": "Narrow the answer to one account. It is an account id, not a search term.",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/admin/moderation/appeals/{appealId}/resolutions": {
       "post": {
         "tags": [
@@ -10503,6 +10601,74 @@
           "revokedSessions": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "AccountLifecycleAuditEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "subjectId",
+          "actorId",
+          "action",
+          "occurredAt",
+          "receipt"
+        ],
+        "description": "One account transition (ADR 0071 §5). It names the account that changed and who changed it, and it says what happened to the notice the account holder was sent. It carries no address: this is a record of what happened, not a directory of who exists.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "subjectId": {
+            "type": "string"
+          },
+          "actorId": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "deactivated",
+              "reactivated"
+            ]
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "receipt": {
+            "type": "object",
+            "required": [
+              "status",
+              "sentAt",
+              "attempts"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "sent",
+                  "failed",
+                  "skipped"
+                ]
+              },
+              "sentAt": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "attempts": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
           }
         }
       },

@@ -90,6 +90,13 @@ export async function sqliteFixture() {
     }
     db.prepare("DELETE FROM message_blocks WHERE blocker_id LIKE ? OR blocked_id LIKE ?").run(like, like);
     db.prepare("DELETE FROM message_receiving_preferences WHERE user_id LIKE ?").run(like);
+    // ADR 0071: the lifecycle audit has no foreign key, so deleting the
+    // account does not take the audit row with it — the sweep has to do it.
+    // The receipt is an outbox event of its own, and the outbox is claimed
+    // **globally**: a leftover receipt would show up in the next test's
+    // backlog assertion with a number that has nothing to do with it.
+    db.prepare("DELETE FROM outbox_events WHERE aggregate_id LIKE ?").run(like);
+    db.prepare("DELETE FROM account_lifecycle_audit WHERE subject_id LIKE ? OR actor_id LIKE ?").run(like, like);
   };
 
   const db = createSqliteClient({ filename: ":memory:", enableWal: false });
@@ -131,6 +138,20 @@ export async function sqliteFixture() {
      */
     async setNotificationCreatedAt(id: string, createdAt: string) {
       db.prepare("UPDATE notifications SET created_at = ? WHERE id = ?").run(createdAt, id);
+    },
+    /**
+     * The outbox row of one event, as it was written.
+     *
+     * ADR 0071's deactivation receipt is an outbox event like any other, and
+     * the contract needs to see what was actually written: the event type, the
+     * idempotency key, and the payload with nothing in it but four fields.
+     */
+    async outboxEvent(eventId: string) {
+      const row = db.prepare(
+        "SELECT id, event_key, event_type, aggregate_id, payload FROM outbox_events WHERE id = ?",
+      ).get(eventId) as { id: string; event_key: string; event_type: string; aggregate_id: string; payload: string } | undefined;
+      if (!row) return null;
+      return { ...row, payload: JSON.parse(row.payload) as unknown };
     },
     /**
      * Pin a comment's stored time.
@@ -278,6 +299,13 @@ export async function postgresFixture() {
     }
     await postgresSql.unsafe("DELETE FROM message_blocks WHERE blocker_id LIKE $1 OR blocked_id LIKE $2", [like, like]);
     await postgresSql.unsafe("DELETE FROM message_receiving_preferences WHERE user_id LIKE $1", [like]);
+    // ADR 0071: the lifecycle audit has no foreign key, so deleting the
+    // account does not take the audit row with it — the sweep has to do it.
+    // The receipt is an outbox event of its own, and the outbox is claimed
+    // **globally**: a leftover receipt would show up in the next test's
+    // backlog assertion with a number that has nothing to do with it.
+    await postgresSql.unsafe("DELETE FROM outbox_events WHERE aggregate_id LIKE $1", [like]);
+    await postgresSql.unsafe("DELETE FROM account_lifecycle_audit WHERE subject_id LIKE $1 OR actor_id LIKE $2", [like, like]);
   };
 
   return {
@@ -307,6 +335,27 @@ export async function postgresFixture() {
     },
     async setNotificationCreatedAt(id: string, createdAt: string) {
       await postgresSql.unsafe("UPDATE notifications SET created_at = $1 WHERE id = $2", [createdAt, id]);
+    },
+    /**
+     * The outbox row of one event, as it was written.
+     *
+     * ADR 0071's deactivation receipt is an outbox event like any other, and
+     * the contract needs to see what was actually written: the event type, the
+     * idempotency key, and the payload with nothing in it but four fields.
+     */
+    async outboxEvent(eventId: string) {
+      const [row] = await postgresSql.unsafe(
+        "SELECT id, event_key, event_type, aggregate_id, payload FROM outbox_events WHERE id = $1",
+        [eventId],
+      );
+      if (!row) return null;
+      return {
+        id: String(row.id),
+        event_key: String(row.event_key),
+        event_type: String(row.event_type),
+        aggregate_id: String(row.aggregate_id),
+        payload: typeof row.payload === "string" ? JSON.parse(row.payload) as unknown : row.payload,
+      };
     },
     async setArticleCommentCreatedAt(id: string, createdAt: string) {
       await postgresSql.unsafe("UPDATE article_comments SET created_at = $1 WHERE id = $2", [createdAt, id]);

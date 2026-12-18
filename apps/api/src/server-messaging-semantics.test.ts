@@ -253,7 +253,10 @@ test("deactivating the account is the caller's own, and it answers what it ended
       method: "POST", headers: { authorization: "Bearer " + signedToken("writer-user") },
     });
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { data: { ok: true, revokedSessions: 3 } });
+    // ADR 0071 §3: the receipt is queued with the deactivation, in the same
+    // transaction. The answer says so, because "did the notice get queued" is
+    // the question the caller actually has.
+    assert.deepEqual(await response.json(), { data: { ok: true, revokedSessions: 3, receiptQueued: true } });
   }, {
     env: authEnv,
     store: {

@@ -69,6 +69,7 @@ test("a backlog is drained over bounded passes, and the run stops when a pass re
   assert.deepEqual(report.removed, {
     sessions: 5, rateLimits: 5, revokedSessions: 5, identityTokens: 5, articles: 5,
     moderationReports: 0, moderationAuditEntries: 0, moderationHolds: 0, moderationCases: 0,
+    accountLifecycleAuditEntries: 0,
   });
   assert.equal(calls.identity, 3);
   assert.equal(calls.articles.length, 3);

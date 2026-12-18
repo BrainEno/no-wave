@@ -109,6 +109,10 @@ export const PROVIDER_TRANSFER_ORDER: readonly string[] = Object.freeze([
   "auth_identity_tokens",
   "auth_rate_limits",
   "revoked_sessions",
+  // ADR 0071: the lifecycle audit has no foreign key, so it is free to travel
+  // with the identity rows it describes. A cutover that dropped it would lose
+  // the record of every deactivation and restore the instance ever performed.
+  "account_lifecycle_audit",
   "taxonomies",
   "taxonomy_translations",
   "articles",

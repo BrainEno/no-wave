@@ -17,6 +17,7 @@ import { TAXONOMY_ROUTE_IDS } from "./routes/taxonomies.ts";
 import { IMPORT_ROUTE_IDS } from "./routes/imports.ts";
 import { NOTION_JOB_ROUTE_IDS } from "./routes/notion-jobs.ts";
 import { MODERATION_ROUTE_IDS } from "./routes/moderation.ts";
+import { ACCOUNT_LIFECYCLE_ROUTE_IDS } from "./routes/account-lifecycle.ts";
 
 /**
  * Dispatch coverage.
@@ -44,6 +45,7 @@ const GROUPS: readonly { name: string; ids: readonly string[] }[] = [
   { name: "imports", ids: IMPORT_ROUTE_IDS },
   { name: "notion-jobs", ids: NOTION_JOB_ROUTE_IDS },
   { name: "moderation", ids: MODERATION_ROUTE_IDS },
+  { name: "account-lifecycle", ids: ACCOUNT_LIFECYCLE_ROUTE_IDS },
 ];
 
 test("every declared route is claimed by exactly one group", () => {
@@ -88,6 +90,7 @@ test("route ids are grouped where a reader would look for them", () => {
     ["messaging", ["blocks", "blocks.item", "message-preferences"]],
     ["authors", ["authors", "authors.item", "authors.articles"]],
     ["taxonomies", ["categories", "categories.item", "categories.articles", "tags", "tags.item", "tags.articles", "taxonomies", "taxonomies.item"]],
+    ["account-lifecycle", ["admin.account-lifecycle"]],
   ];
 
   for (const [name, expected] of expectations) {

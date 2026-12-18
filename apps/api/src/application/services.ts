@@ -35,6 +35,7 @@ import {
   type ModerationDecisionNotice,
   type ModerationReportReceipt,
 } from "./moderation.ts";
+import { createAccountLifecycleServices, type StoredAccountLifecycleAuditEntry } from "./account-lifecycle.ts";
 import type { ModerationCaseStatus, ModerationTargetType } from "../domain/moderation.ts";
 import type {
   CreatedModerationDecision,
@@ -110,7 +111,12 @@ type ServiceOverrideName =
   | "createModerationDecision" | "markModerationDecisionNoticed" | "getModerationDecision"
   | "getModerationDecisionForCase" | "createModerationAppeal" | "getModerationAppeal"
   | "resolveModerationAppeal" | "listActiveModerationHolds" | "recordModerationAudit"
-  | "listModerationAudit" | "purgeExpiredModerationRecords";
+  | "listModerationAudit" | "purgeExpiredModerationRecords"
+  // ADR 0071: the lifecycle audit reads and the receipt bookkeeping are raw
+  // port calls. The read is an administrator surface and the bookkeeping is
+  // the worker's business, so neither belongs in the facade the transport
+  // sees — only the lifecycle service may reach them.
+  | "listAccountLifecycleAudit" | "findAccountLifecycleReceipt" | "markAccountLifecycleReceipt" | "purgeExpiredAccountLifecycleAudit";
 
 /**
  * The application-facing service facade.
@@ -191,6 +197,18 @@ export type ApplicationServices<A extends PersistenceAdapterMethods = Persistenc
     readModerationAudit(input: { actorId: string; caseId: string }): Promise<StoredModerationAuditEntry[]>;
     /** The retention sweep. */
     purgeModerationRecords(input: { now: string }): Promise<ModerationPurgeResult>;
+    /**
+     * The account lifecycle audit (ADR 0071 §5).
+     *
+     * Administrators only, and the rows carry no address: this is a record of
+     * what happened to accounts, not a directory of who exists.
+     */
+    readAccountLifecycleAudit(input: {
+      actorId: string;
+      limit: number;
+      offset: number;
+      subjectId?: string | null;
+    }): Promise<StoredAccountLifecycleAuditEntry[]>;
   };
 
 /**
@@ -282,6 +300,15 @@ export function createApplicationServices({
   // live there, not in the transport.
   const moderation = createModerationServices(
     { moderation: ports.moderation, notifications: ports.notifications },
+    { env },
+  );
+  // ADR 0071: the lifecycle audit is read through its own service, which owns
+  // the administrator check. The raw ports stay behind it.
+  const accountLifecycle = createAccountLifecycleServices(
+    {
+      listAccountLifecycleAudit: ports.accountLifecycle.listAccountLifecycleAudit,
+      purgeExpiredAccountLifecycleAudit: ports.accountLifecycle.purgeExpiredAccountLifecycleAudit,
+    },
     { env },
   );
 
@@ -589,6 +616,7 @@ export function createApplicationServices({
     assertArticlePublishable: moderation.assertArticlePublishable,
     readModerationAudit: moderation.readModerationAudit,
     purgeModerationRecords: moderation.purgeModerationRecords,
+    readAccountLifecycleAudit: accountLifecycle.readAccountLifecycleAudit,
     isEditor,
     assignUserRole,
     listFeaturedArticles,

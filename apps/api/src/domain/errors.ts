@@ -194,6 +194,19 @@ export class ArticleInputError extends DomainError {
     super("ArticleInputError", "BAD_USER_INPUT", message);
   }
 }
+/**
+ * ADR 0071 §5: this account may not read the account lifecycle audit.
+ *
+ * The generic `FORBIDDEN`, because the caller has to be able to tell "you
+ * may not do this" from "this account is switched off" — and the lifecycle
+ * audit is about accounts, so a deactivated account must not look like the
+ * reason it was refused.
+ */
+export class AccountLifecycleForbiddenError extends DomainError {
+  constructor(message = "You are not allowed to read the account lifecycle audit on this instance.") {
+    super("AccountLifecycleForbiddenError", "FORBIDDEN", message);
+  }
+}
 /** A conditional write must never replace a version the caller did not read. */
 export class ArticleVersionConflictError extends DomainError {
   constructor() { super("ArticleVersionConflictError", "ARTICLE_VERSION_CONFLICT", "The work changed. Reload it before saving again."); }

@@ -42,6 +42,7 @@ import {
   ModerationNotFoundError,
   ModerationUnavailableError,
 } from "../domain/errors.ts";
+import { administratorAllowlist } from "../domain/administrators.ts";
 import {
   MODERATION_APPEAL_WINDOW_DAYS,
   MODERATION_DAY_MS,
@@ -107,14 +108,16 @@ export type ModerationPorts = {
   };
 };
 
-/** The administrator allowlist, read the same way `EDITOR_USER_IDS` is read. */
+/**
+ * The administrator allowlist, read the same way `EDITOR_USER_IDS` is read.
+ *
+ * One reader for one setting (ADR 0071 §5): the account lifecycle audit asks
+ * the same question — "may this account operate the instance?" — and two
+ * parsers of the same environment variable would be two chances to disagree
+ * about the answer.
+ */
 export function moderationAdministrators(env: NodeJS.ProcessEnv | undefined): ReadonlySet<string> {
-  return new Set(
-    String(env?.ADMIN_USER_IDS ?? "")
-      .split(",")
-      .map((value) => value.trim())
-      .filter((value) => value.length > 0),
-  );
+  return administratorAllowlist(env);
 }
 
 /**

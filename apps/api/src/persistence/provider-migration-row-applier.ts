@@ -59,6 +59,12 @@ const entities: Record<string, EntitySpec> = {
   message_blocks: { table: "message_blocks", primaryKey: ["blocker_id", "blocked_id"], columns: ["blocker_id", "blocked_id", "created_at"], requiredColumns: ["blocker_id", "blocked_id", "created_at"] },
   message_receiving_preferences: { table: "message_receiving_preferences", primaryKey: ["user_id", "conversation_id"], columns: ["user_id", "conversation_id", "mode", "updated_at"], requiredColumns: ["user_id", "conversation_id", "mode", "updated_at"] },
   message_deliveries: { table: "message_deliveries", primaryKey: ["message_id", "user_id"], columns: ["message_id", "user_id", "state", "delivered_at", "read_at"], requiredColumns: ["message_id", "user_id", "state"], requiredKeys: ["delivered_at", "read_at"] },
+  // ADR 0071: the lifecycle audit travels with a cutover. It has no foreign
+  // key on purpose — an account transition is not a moderation case, and its
+  // record must not disappear because somebody's content was deleted — so it
+  // is copied as a row of its own rather than hanging off an account row.
+  // The receipt columns are nullable: a restore has no receipt to send.
+  account_lifecycle_audit: { table: "account_lifecycle_audit", primaryKey: ["id"], columns: ["id", "subject_id", "actor_id", "action", "occurred_at", "receipt_status", "receipt_outbox_id", "receipt_sent_at", "receipt_attempts"], requiredColumns: ["id", "subject_id", "actor_id", "action", "occurred_at", "receipt_status", "receipt_attempts"], requiredKeys: ["receipt_outbox_id", "receipt_sent_at"] },
 };
 
 export type MigrationEntitySpec = EntitySpec;
@@ -106,6 +112,7 @@ const sensitiveTimestamps: Record<string, readonly string[]> = {
   revoked_sessions: ["revoked_at", "expires_at"],
   featured_articles: ["created_at"],
   outbox_events: ["dead_lettered_at"],
+  account_lifecycle_audit: ["occurred_at", "receipt_sent_at"],
 };
 const sensitiveText: Record<string, readonly string[]> = {
   auth_accounts: ["email", "password_hash"],
@@ -155,6 +162,21 @@ function validateSensitiveFields(entityType: string, input: Record<string, unkno
   }
   if (entityType === "featured_articles" && (!Number.isSafeInteger(input.position) || (input.position as number) < 0 || (input.position as number) >= MAX_FEATURED_ARTICLES)) {
     throw new MigrationJournalError("INVALID_PAYLOAD", "Featured position must be a valid shelf index.");
+  }
+  // ADR 0071: the lifecycle audit is a closed vocabulary. A replay that
+  // carried an action nobody performs, or a receipt status the worker never
+  // writes, would put a row in the target that this platform cannot explain.
+  if (entityType === "account_lifecycle_audit" && input.action !== "deactivated" && input.action !== "reactivated") {
+    throw new MigrationJournalError("INVALID_PAYLOAD", "Account lifecycle action is unsupported.");
+  }
+  if (entityType === "account_lifecycle_audit" &&
+      (input.receipt_status !== "pending" && input.receipt_status !== "sent" &&
+        input.receipt_status !== "failed" && input.receipt_status !== "skipped")) {
+    throw new MigrationJournalError("INVALID_PAYLOAD", "Account lifecycle receipt status is unsupported.");
+  }
+  if (entityType === "account_lifecycle_audit" &&
+      (!Number.isSafeInteger(input.receipt_attempts) || (input.receipt_attempts as number) < 0)) {
+    throw new MigrationJournalError("INVALID_PAYLOAD", "Account lifecycle receipt attempts must be a non-negative integer.");
   }
 }
 

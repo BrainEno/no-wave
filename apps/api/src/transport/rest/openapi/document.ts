@@ -251,6 +251,7 @@ export function buildOpenApiDocument(routes: readonly RestRoute[] = REST_ROUTES)
       { name: "conversations", description: "Direct conversations and messages." },
       { name: "messaging", description: "Blocks and receiving preferences: the two answers to \"who may reach me?\"." },
       { name: "moderation", description: "Reports, the subject's own decisions and appeals, and the administrator's queue." },
+      { name: "account-lifecycle", description: "The operator's view of what happened to an account, and whether the account holder was told." },
     ],
     paths: pathItems,
     components: {

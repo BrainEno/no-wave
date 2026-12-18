@@ -10,11 +10,19 @@
 import { sendSmtpMessage, SmtpError, type SmtpConfig, type SmtpDependencies, type SmtpSecurity } from "../infrastructure/smtp-client.ts";
 import { MailDisabledError } from "../domain/errors.ts";
 import type { IdentityTokenPurpose } from "./identity-mail-contract.ts";
+import type { AccountMailPurpose } from "./account-lifecycle.ts";
 export type { IdentityTokenPurpose } from "./identity-mail-contract.ts";
 
 export type IdentityMailMessage = {
   readonly to: string;
-  readonly purpose: IdentityTokenPurpose;
+  /**
+   * Which contract this letter belongs to.
+   *
+   * Two of them: the token mail of ADR 0059 (a bearer link) and the
+   * deactivation receipt of ADR 0071 (no credential at all). The purpose is
+   * a dimension of the delivery metric, not a hint to the SMTP layer.
+   */
+  readonly purpose: AccountMailPurpose;
   readonly subject: string;
   readonly text: string;
   /** The page the recipient opens; it posts the token back rather than the API reading it from a path. */
@@ -39,6 +47,19 @@ export function identityMailContent(purpose: IdentityTokenPurpose): Pick<Identit
 }
 
 /**
+ * The public origin of the site.
+ *
+ * `AUTH_IDENTITY_BASE_URL` is public origin of the site (for example
+ * `https://example.com`); without it the link is host-relative, which is enough
+ * to exercise the flow and useless in a real mailbox — and saying so out loud
+ * is better than inventing an origin.
+ */
+function publicBaseUrl(env: NodeJS.ProcessEnv): string {
+  const raw = typeof env.AUTH_IDENTITY_BASE_URL === "string" ? env.AUTH_IDENTITY_BASE_URL.trim() : "";
+  return raw.replace(/\/+$/, "");
+}
+
+/**
  * Where the link points.
  *
  * `AUTH_IDENTITY_BASE_URL` is public origin of the site (for example
@@ -51,10 +72,36 @@ export function identityLink({ env = process.env, purpose, token }: {
   purpose: IdentityTokenPurpose;
   token: string;
 }): string {
-  const raw = typeof env.AUTH_IDENTITY_BASE_URL === "string" ? env.AUTH_IDENTITY_BASE_URL.trim() : "";
-  const base = raw.replace(/\/+$/, "");
+  const base = publicBaseUrl(env);
   const path = purpose === "password_reset" ? "/reset-password" : "/verify-email";
   return `${base}${path}?token=${encodeURIComponent(token)}`;
+}
+
+/**
+ * The copy of a deactivation receipt (ADR 0071 §2).
+ *
+ * It says three things: the account is off, the records are still there, and
+ * the way back is the password. It does **not** name the address, and it does
+ * not carry a credential — the link is the public sign-in page, where the
+ * restore form already lives.
+ */
+export function accountLifecycleReceiptContent(): Pick<IdentityMailMessage, "subject" | "text"> {
+  return {
+    subject: "你的账号已停用",
+    text: "你刚刚停用了这个账号，所有登录都已结束。账号里的消息和往来记录都还在，一个都没有删。想回来的时候，用同一个邮箱和密码在登录页选择恢复账号即可。",
+  };
+}
+
+/**
+ * Where a deactivation receipt points.
+ *
+ * The public sign-in page — **not** a credential. A recovery link is a bearer
+ * token and has to be encrypted into the outbox; a receipt carries nothing
+ * that grants access, so it points at the page where the restore form already
+ * lives (ADR 0071 §2).
+ */
+export function accountLifecycleLink({ env = process.env }: { env?: NodeJS.ProcessEnv } = {}): string {
+  return `${publicBaseUrl(env)}/sign-in`;
 }
 
 /**

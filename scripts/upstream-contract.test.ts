@@ -227,8 +227,9 @@ test("the route table is the API's own, and the scan reaches it", () => {
   // the moderation surface (ADR 0026) added its eight routes, and 75 after
   // the messaging semantics (ADR 0070) added their five: withdrawing a
   // message, the block list, one block, the receiving preferences and the
-  // account's own deactivation.
-  assert.equal(REST_ROUTES.length, 75);
+  // account's own deactivation — and the account lifecycle audit (ADR 0071)
+  // added the operator's read of it.
+  assert.equal(REST_ROUTES.length, 76);
   const scan = scanUpstream(REPOSITORY_ROOT, UPSTREAM_SOURCE_ROOTS);
   const matched = new Set<string>();
   for (const call of scan.calls) {
