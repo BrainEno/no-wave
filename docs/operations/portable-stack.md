@@ -55,9 +55,18 @@ second branch — can run at once without colliding.
 | `--database-url=<dsn>` | Use this PostgreSQL DSN instead of SQLite. |
 | `--database-path=<file>` | Use this SQLite file instead of a throwaway one. |
 | `--worker` | Start the long-lived notification worker (PostgreSQL only) instead of relying on the one-shot drain. |
+| `--runtime <node\|bun>` | Run the whole stack — build, migration, API, Web and worker — under that runtime. `--nw-runtime` is the launcher's own spelling and means the same. |
 | `--help` | Print usage. |
 
 Any other argument is a usage error (exit `2`), not a silent default.
+
+The runtime is a deployment decision, so the stack checks the combination it
+was asked for **before** it builds the Web app, migrates the database or
+starts a process. Bun on Windows with SQLite is refused there, with the
+reason and the way out: that is the combination the API itself refuses
+([ADR 0061](../architecture/decisions/0061-runtime-migration-phase-6-data-layer-web-tier-and-install-integrity.md)).
+The refusal has the API's scope — with `--database-url` the stack runs
+PostgreSQL, which the API does not refuse.
 
 ## The environment contract
 

@@ -11,11 +11,15 @@ import {
   defaultOptions,
   parseArguments,
   portableStackEnvironment,
+  portableStackPreflight,
+  portableStackProvider,
   resolveJwtSecret,
   annotationLines,
+  startPortableStack,
   type StackArguments,
   type StackOptions,
 } from "./portable-stack.ts";
+import { RuntimeRefusalError } from "./lib/runtime-hazards.ts";
 import { resolveWebBuildCli } from "./lib/web-build-cli.ts";
 
 /**
@@ -256,6 +260,92 @@ test("the stack's runtime is the runtime that runs it, unless one is named", asy
   assert.equal(
     options.runtimeId,
     typeof process.versions.bun === "string" ? "bun" : "node",
+  );
+});
+
+test("the stack's provider follows the DSN, the way the API resolves it", () => {
+  assert.equal(portableStackProvider(baseOptions()), "sqlite");
+  assert.equal(
+    portableStackProvider(
+      baseOptions({
+        databaseUrl: "postgres://user:pass@127.0.0.1:5432/no_wave",
+      }),
+    ),
+    "postgres",
+  );
+  // The provider the children receive is the same one the preflight reads.
+  assert.equal(
+    portableStackEnvironment(baseOptions(), "api").DATABASE_PROVIDER,
+    portableStackProvider(baseOptions()),
+  );
+});
+
+/**
+ * The portable stack refuses what the API refuses, in the API's scope: the
+ * stack always starts the API, so the refusal applies to a SQLite
+ * deployment and to nothing else.
+ */
+test("the portable stack refuses Bun on Windows only for a SQLite deployment", () => {
+  const bun = baseOptions({
+    runtimeId: "bun",
+    runtimeBinary: "/usr/local/bin/bun",
+  });
+
+  // Bun on Windows with SQLite: refused.
+  assert.equal(
+    portableStackPreflight({ options: bun, runtime: "bun", platform: "win32" })
+      .refused,
+    true,
+  );
+
+  // Bun on Windows with PostgreSQL: allowed — the API's SQLite gate never
+  // runs for that provider.
+  assert.equal(
+    portableStackPreflight({
+      options: {
+        ...bun,
+        databaseUrl: "postgres://user:pass@127.0.0.1:5432/no_wave",
+      },
+      runtime: "bun",
+      platform: "win32",
+    }).refused,
+    false,
+  );
+
+  // Node.js on Windows with SQLite: allowed.
+  assert.equal(
+    portableStackPreflight({
+      options: baseOptions({
+        runtimeId: "node",
+        runtimeBinary: "/usr/local/bin/node",
+      }),
+      runtime: "node",
+      platform: "win32",
+    }).refused,
+    false,
+  );
+});
+
+test("the refusal comes before the Web build, the migration and every child", async () => {
+  const options = baseOptions({
+    runtimeId: "bun",
+    runtimeBinary: "/usr/local/bin/bun",
+    // A repository that does not exist: if the refusal did not come first,
+    // the Web build would fail here instead, and the test would say so
+    // rather than pass for the wrong reason.
+    repositoryRoot: "/nonexistent-portable-stack-preflight",
+  });
+
+  await assert.rejects(
+    startPortableStack(options, { platform: "win32" }),
+    (cause: unknown) => {
+      assert.ok(
+        cause instanceof RuntimeRefusalError,
+        `the stack must refuse the combination, not fail somewhere else: ${String(cause)}`,
+      );
+      assert.match(cause.message, /EBUSY/);
+      return true;
+    },
   );
 });
 
