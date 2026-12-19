@@ -25,6 +25,7 @@ import {
   repositoryRoot,
   resolveLocalDevConfig,
   webPackageDirectory,
+  type LocalDevConfig,
   type LocalDevIssue,
 } from "./lib/local-dev-config.ts";
 import { formatReport, runLocalChecks } from "./local-dev-check.ts";
@@ -34,13 +35,20 @@ import { nodeBinary } from "./lib/node-binary.ts";
 import {
   describeRuntime,
   resolveRuntime,
+  type RuntimeId,
   type RuntimeResolution,
 } from "./lib/runtime-target.ts";
 import {
   runtimeChainNotes,
   runtimeWatchFlags,
 } from "./lib/runtime-capabilities.ts";
-import { describeHazards, runtimeIsRefused } from "./lib/runtime-hazards.ts";
+import {
+  chainIsRefused,
+  describeHazards,
+  sqlitePlatform,
+  type SqliteHazard,
+  type SqlitePlatform,
+} from "./lib/runtime-hazards.ts";
 
 const executeFile = promisify(execFile);
 const READY_TIMEOUT_MS = 90_000;
@@ -59,6 +67,38 @@ function isPortFree(host: string, port: number): Promise<boolean> {
 function printIssues(issues: LocalDevIssue[]): void {
   for (const issue of issues)
     info(`error   ${issue.message}\n        -> ${issue.remedy}`);
+}
+
+/**
+ * The refusal this development run earns, before any role starts.
+ *
+ * The scope is the API's own: the API's gate lives inside the SQLite
+ * provider's factory, so it applies to a SQLite data tier and to nothing
+ * else. A run that starts no API and no worker (`--web-only`) never opens a
+ * database file, and a PostgreSQL run never touches the driver this
+ * repository refuses — refusing either would refuse a run that works.
+ *
+ * The provider is the one `resolveLocalDevConfig` resolved, because that is
+ * the configuration the roles will be started with; reading the environment
+ * a second time here could answer a different question than the API does.
+ */
+export function devChainRefusal({
+  runtime,
+  config,
+  webOnly,
+  platform = sqlitePlatform(),
+}: {
+  readonly runtime: RuntimeId;
+  readonly config: LocalDevConfig;
+  readonly webOnly: boolean;
+  readonly platform?: SqlitePlatform;
+}): { readonly refused: boolean; readonly hazards: readonly SqliteHazard[] } {
+  return chainIsRefused({
+    runtime,
+    provider: config.persistence.provider,
+    startsDataTier: !webOnly,
+    platform,
+  });
 }
 
 export async function runDev(): Promise<void> {
@@ -95,8 +135,13 @@ export async function runDev(): Promise<void> {
   // A runtime that is refused on this platform is refused **before** any
   // role starts. The API would refuse it too — but a developer should not
   // have to start a chain to learn that the combination they asked for is
-  // the one that does not work.
-  const refusal = runtimeIsRefused({ runtime: runtimeResolution.id });
+  // the one that does not work. The refusal has the API's scope: it applies
+  // to the data tier, and to SQLite only.
+  const refusal = devChainRefusal({
+    runtime: runtimeResolution.id,
+    config,
+    webOnly,
+  });
   if (refusal.refused) {
     for (const line of describeHazards(refusal.hazards)) error(line);
     process.exitCode = 1;

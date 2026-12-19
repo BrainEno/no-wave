@@ -47,13 +47,23 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseJson, readJson } from "./lib/http-json.ts";
 import { resolveWebBuildCli } from "./lib/web-build-cli.ts";
 import {
+  currentRuntimeId,
   describeRuntime,
   parseRuntimeRequest,
   runtimeRequestFrom,
   resolveRuntime,
+  type RuntimeId,
   type RuntimeRequest,
   type RuntimeResolution,
 } from "./lib/runtime-target.ts";
+import {
+  chainIsRefused,
+  describeHazards,
+  RuntimeRefusalError,
+  sqlitePlatform,
+  type SqliteHazard,
+  type SqlitePlatform,
+} from "./lib/runtime-hazards.ts";
 
 export type CheckStatus = "pass" | "fail" | "skip";
 
@@ -155,11 +165,80 @@ export type StackOptions = {
    * It is resolved once, before anything starts, from the runtime the user
    * asked for. The default is the runtime that runs this script, which is
    * what every command did before the runtime became selectable.
+   *
+   * It travels with `runtimeId`: the two describe the same runtime, and the
+   * refusal needs the runtime, not a path. Give them together, or give
+   * neither — then the children run on this process.
    */
   runtimeBinary?: string;
-  /** The runtime the children run under, for the report. */
+  /**
+   * The runtime the children run under.
+   *
+   * It is authoritative for the refusal: the runtime is a deployment
+   * decision and is never guessed from a path.
+   */
   runtimeId?: RuntimeResolution["id"];
 };
+
+/**
+ * The runtime the stack's children run under.
+ *
+ * `runtimeBinary` and `runtimeId` describe the same runtime, so they travel
+ * together: give both, or give neither and the children run on this
+ * process. A configuration that states one without the other is incomplete,
+ * and the stack says so instead of guessing.
+ */
+export function portableStackRuntime(options: {
+  readonly runtimeBinary?: string;
+  readonly runtimeId?: RuntimeId;
+}): { readonly binary: string; readonly id: RuntimeId } {
+  const { runtimeBinary, runtimeId } = options;
+  if (runtimeId !== undefined && runtimeBinary !== undefined)
+    return { binary: runtimeBinary, id: runtimeId };
+  if (runtimeId === undefined && runtimeBinary === undefined)
+    return { binary: process.execPath, id: currentRuntimeId() };
+  throw new Error(
+    "The stack's runtime is not identified: `runtimeBinary` and `runtimeId` describe the same runtime and must be given together.",
+  );
+}
+
+/**
+ * The provider the stack's children use.
+ *
+ * The same rule the role environments use and the same rule the API uses: a
+ * PostgreSQL DSN switches the provider, and everything else is SQLite.
+ */
+export function portableStackProvider(
+  options: StackOptions,
+): "sqlite" | "postgres" {
+  return typeof options.databaseUrl === "string" &&
+    options.databaseUrl.length > 0
+    ? "postgres"
+    : "sqlite";
+}
+
+/**
+ * The refusal this stack would earn, before it builds or starts anything.
+ *
+ * The scope is the API's own: the stack always starts the API, and the
+ * refusal applies to a SQLite deployment and to nothing else.
+ */
+export function portableStackPreflight({
+  options,
+  runtime,
+  platform = sqlitePlatform(),
+}: {
+  readonly options: StackOptions;
+  readonly runtime: RuntimeId;
+  readonly platform?: SqlitePlatform;
+}): { readonly refused: boolean; readonly hazards: readonly SqliteHazard[] } {
+  return chainIsRefused({
+    runtime,
+    provider: portableStackProvider(options),
+    startsDataTier: true,
+    platform,
+  });
+}
 
 /**
  * The environment of one process.
@@ -171,10 +250,10 @@ export function portableStackEnvironment(
   options: StackOptions,
   role: "api" | "web" | "worker",
 ): Record<string, string> {
-  const postgres =
-    typeof options.databaseUrl === "string" && options.databaseUrl.length > 0;
+  const provider = portableStackProvider(options);
+  const postgres = provider === "postgres";
   const common: Record<string, string> = {
-    DATABASE_PROVIDER: postgres ? "postgres" : "sqlite",
+    DATABASE_PROVIDER: provider,
     AUTH_JWT_SECRET: options.jwtSecret,
     AUTH_JWT_ISSUER: options.siteUrl,
     AUTH_JWT_AUDIENCE: "no-wave",
@@ -350,12 +429,22 @@ function runOnce(
  */
 export async function startPortableStack(
   options: StackOptions,
+  context: { readonly platform?: SqlitePlatform } = {},
 ): Promise<PortableStack> {
   const root = options.repositoryRoot;
   // Every child runs on the same binary. It is resolved here rather than in
   // each spawn, so the whole chain runs on one runtime or the report is a
   // lie.
-  const runtime = options.runtimeBinary ?? process.execPath;
+  const { binary: runtime, id: runtimeId } = portableStackRuntime(options);
+  // The refusal comes before the Web build, before the migration and before
+  // any child starts: a combination this repository does not run must not
+  // cost a build, a migration or a process.
+  const preflight = portableStackPreflight({
+    options,
+    runtime: runtimeId,
+    ...(context.platform === undefined ? {} : { platform: context.platform }),
+  });
+  if (preflight.refused) throw new RuntimeRefusalError(preflight.hazards);
   const build = await runOnce(
     "migrate",
     [runtime, resolveWebBuildCli(root), "build"],
@@ -423,6 +512,26 @@ export async function startPortableStack(
     processes,
     startupMs: { api: apiStartupMs, web: webStartupMs },
   };
+}
+
+/**
+ * Report a refusal and say what it costs.
+ *
+ * A refusal is a sentence, not a stack trace: what broke first, and what to
+ * do instead. The exit code is 1 — a refused run is a failed run, not a
+ * usage error.
+ */
+export function reportRefusal(
+  cause: RuntimeRefusalError,
+  write: (message: string) => void = (message): void => {
+    process.stderr.write(message);
+  },
+): number {
+  for (const line of describeHazards(cause.hazards)) write(`error   ${line}\n`);
+  write(
+    "Nothing was built, migrated or started: the refusal comes before the first child process.\n",
+  );
+  return 1;
 }
 
 export async function stopPortableStack(stack: PortableStack): Promise<void> {
@@ -904,7 +1013,7 @@ export async function probePortableStack(
       const drain = await runOnce(
         "drain",
         [
-          stack.options.runtimeBinary ?? process.execPath,
+          portableStackRuntime(stack.options).binary,
           "src/persistence/notification-drain.ts",
         ],
         join(stack.options.repositoryRoot, "apps/api"),
@@ -1281,6 +1390,14 @@ async function main(): Promise<void> {
       process.stdout.write(`${formatReport(results, stack)}\n`);
     }
     process.exitCode = failed === 0 ? 0 : 1;
+  } catch (cause) {
+    // A refusal is not a failure: the combination was refused before
+    // anything started, and the sentence says why and what to do instead.
+    if (cause instanceof RuntimeRefusalError) {
+      process.exitCode = reportRefusal(cause);
+      return;
+    }
+    throw cause;
   } finally {
     if (stack) await stopPortableStack(stack);
     if (
