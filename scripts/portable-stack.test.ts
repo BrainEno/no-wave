@@ -13,13 +13,14 @@ import {
   portableStackEnvironment,
   portableStackPreflight,
   portableStackProvider,
+  reportRefusal,
   resolveJwtSecret,
   annotationLines,
   startPortableStack,
   type StackArguments,
   type StackOptions,
 } from "./portable-stack.ts";
-import { RuntimeRefusalError } from "./lib/runtime-hazards.ts";
+import { chainHazards, RuntimeRefusalError } from "./lib/runtime-hazards.ts";
 import { resolveWebBuildCli } from "./lib/web-build-cli.ts";
 
 /**
@@ -346,6 +347,31 @@ test("the refusal comes before the Web build, the migration and every child", as
       assert.match(cause.message, /EBUSY/);
       return true;
     },
+  );
+});
+
+test("a refused stack says what broke and what to do, and fails", () => {
+  const messages: string[] = [];
+  const code = reportRefusal(
+    new RuntimeRefusalError(
+      chainHazards({
+        runtime: "bun",
+        provider: "sqlite",
+        startsDataTier: true,
+        platform: "win32",
+      }),
+    ),
+    (message) => messages.push(message),
+  );
+  assert.equal(code, 1, "a refused run is a failed run, not a usage error");
+  assert.equal(messages.length, 2);
+  assert.match(messages[0] ?? "", /^error   /);
+  assert.match(messages[0] ?? "", /EBUSY/);
+  assert.match(messages[0] ?? "", /Node\.js/);
+  assert.match(
+    messages[1] ?? "",
+    /Nothing was built/,
+    "the operator must know that nothing was started",
   );
 });
 

@@ -514,6 +514,26 @@ export async function startPortableStack(
   };
 }
 
+/**
+ * Report a refusal and say what it costs.
+ *
+ * A refusal is a sentence, not a stack trace: what broke first, and what to
+ * do instead. The exit code is 1 — a refused run is a failed run, not a
+ * usage error.
+ */
+export function reportRefusal(
+  cause: RuntimeRefusalError,
+  write: (message: string) => void = (message): void => {
+    process.stderr.write(message);
+  },
+): number {
+  for (const line of describeHazards(cause.hazards)) write(`error   ${line}\n`);
+  write(
+    "Nothing was built, migrated or started: the refusal comes before the first child process.\n",
+  );
+  return 1;
+}
+
 export async function stopPortableStack(stack: PortableStack): Promise<void> {
   await Promise.all(
     stack.processes.map(
@@ -1374,12 +1394,7 @@ async function main(): Promise<void> {
     // A refusal is not a failure: the combination was refused before
     // anything started, and the sentence says why and what to do instead.
     if (cause instanceof RuntimeRefusalError) {
-      for (const line of describeHazards(cause.hazards))
-        process.stderr.write(`error   ${line}\n`);
-      process.stderr.write(
-        "Nothing was built, migrated or started: the refusal comes before the first child process.\n",
-      );
-      process.exitCode = 1;
+      process.exitCode = reportRefusal(cause);
       return;
     }
     throw cause;
