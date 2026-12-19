@@ -217,6 +217,24 @@ export async function runNotificationWorkerProcess(env: NodeJS.ProcessEnv = proc
             ...(observation.errorName ? { errorName: observation.errorName } : {}),
           });
       },
+      // ADR 0071: the deactivation receipt has its own metric and its own log
+      // lines. It is not identity mail — it carries no credential — and its
+      // failure means something different: an account switch was not told to
+      // the person it was about.
+      onAccountLifecycleReceipt: observation => {
+        metrics.recordAccountLifecycleReceipt(observation);
+        const skipped = observation.outcome === "skipped";
+        const failed = observation.outcome === "failed";
+        writeWorkerLog(failed ? "error" : "info",
+          failed ? "account_lifecycle_receipt_failed" :
+            skipped ? "account_lifecycle_receipt_skipped" : "account_lifecycle_receipt_delivered",
+          {
+            ...(observation.eventId ? { eventId: observation.eventId } : {}),
+            durationMs: Math.round(observation.durationMs),
+            ...(observation.code ? { code: observation.code } : {}),
+            ...(observation.errorName ? { errorName: observation.errorName } : {}),
+          });
+      },
     });
     // The worker states its runtime the same way the API does: the event's
     // *name* stays the same under both runtimes, and the runtime is a field.

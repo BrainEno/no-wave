@@ -69,6 +69,7 @@ test("a backlog is drained over bounded passes, and the run stops when a pass re
   assert.deepEqual(report.removed, {
     sessions: 5, rateLimits: 5, revokedSessions: 5, identityTokens: 5, articles: 5,
     moderationReports: 0, moderationAuditEntries: 0, moderationHolds: 0, moderationCases: 0,
+    accountLifecycleAuditEntries: 0,
   });
   assert.equal(calls.identity, 3);
   assert.equal(calls.articles.length, 3);
@@ -317,5 +318,71 @@ test("a failing moderation sweep is reported and stops the run", async () => {
   assert.equal(report.ok, false);
   assert.equal(report.failures.length, 1);
   assert.equal(report.failures[0]?.task, "moderation-purge");
+  assert.equal(report.converged, false);
+});
+
+/**
+ * The account lifecycle sweep (ADR 0071 §6).
+ *
+ * It runs on **every** instance, whatever the moderation switch says. A
+ * lifecycle audit row is written on every deactivation, so its retention has to
+ * run everywhere; an audit that disappears together with another feature is an
+ * audit that is gone exactly when somebody asks for it.
+ *
+ * The count has its own key, so a run that removed moderation evidence and
+ * lifecycle rows can tell them apart.
+ */
+test("the lifecycle sweep runs whether or not moderation is switched on", async () => {
+  const calls: string[] = [];
+  const store = {
+    async pruneExpiredIdentityState() {
+      calls.push("identity");
+      return { sessions: 0, rateLimits: 0, revokedSessions: 0, identityTokens: 0 };
+    },
+    async purgeExpiredArticles() {
+      calls.push("articles");
+      return { purged: 0 };
+    },
+    async purgeExpiredAccountLifecycleAudit(input: { now: string }) {
+      calls.push(`lifecycle:${input.now}`);
+      // A real sweep finds nothing the second time: what it removed the first
+      // time is gone. Without that, the run would never converge.
+      const first = calls.filter((call) => call.startsWith("lifecycle:")).length === 1;
+      return { auditEntries: first ? 3 : 0 };
+    },
+  };
+
+  const now = new Date("2026-01-01T00:00:00.000Z");
+  const off = await runMaintenance({ store, env: {}, now });
+  assert.equal(calls.includes(`lifecycle:${now.toISOString()}`), true, "the sweep runs with moderation off");
+  assert.equal(off.removed.accountLifecycleAuditEntries, 3);
+  assert.equal(off.ok, true);
+
+  const on = await runMaintenance({ store, env: { MODERATION_ENABLED: "true" }, now });
+  assert.equal(on.ok, true, "the sweep runs with moderation on as well");
+});
+
+/**
+ * A failing lifecycle sweep is reported, not swallowed.
+ *
+ * The same rule as the moderation sweep: a broken query is an incident, and a
+ * run that cannot complete a sweep cannot claim convergence.
+ */
+test("a failing lifecycle sweep is reported and stops the run", async () => {
+  const store = {
+    async pruneExpiredIdentityState() {
+      return { sessions: 0, rateLimits: 0, revokedSessions: 0, identityTokens: 0 };
+    },
+    async purgeExpiredArticles() {
+      return { purged: 0 };
+    },
+    async purgeExpiredAccountLifecycleAudit() {
+      throw new Error("the lifecycle table is not there");
+    },
+  };
+  const report = await runMaintenance({ store, env: {} });
+  assert.equal(report.ok, false);
+  assert.equal(report.failures.length, 1);
+  assert.equal(report.failures[0]?.task, "account-lifecycle-purge");
   assert.equal(report.converged, false);
 });

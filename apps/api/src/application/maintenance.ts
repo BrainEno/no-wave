@@ -52,6 +52,8 @@ export type MaintenanceRemoved = {
   moderationAuditEntries: number;
   moderationHolds: number;
   moderationCases: number;
+  /** The account lifecycle audit that outlived its clock (ADR 0071). */
+  accountLifecycleAuditEntries: number;
 };
 
 export type MaintenanceFailure = BackgroundFailure;
@@ -91,6 +93,16 @@ export type MaintenanceStore = {
    * moderation gates never touches the tables.
    */
   purgeExpiredModerationRecords?: (input: { now: string }) => unknown;
+  /**
+   * The account lifecycle retention sweep (ADR 0071 §1).
+   *
+   * Optional for the same reason the other two are: a store that has no
+   * lifecycle tables simply has no sweep, not a failing one. It runs
+   * unconditionally, because the lifecycle audit is written on every
+   * deactivation whether or not the moderation feature is switched on — a
+   * retention clock that only runs with another feature is a clock that stops.
+   */
+  purgeExpiredAccountLifecycleAudit?: (input: { now: string }) => unknown;
 };
 
 function boundedInteger(name: string, value: number | undefined, fallback: number, maximum: number): number {
@@ -152,6 +164,7 @@ export async function runMaintenance({
     moderationAuditEntries: 0,
     moderationHolds: 0,
     moderationCases: 0,
+    accountLifecycleAuditEntries: 0,
   };
   const failures: BackgroundFailure[] = [];
   let executed = 0;
@@ -218,6 +231,28 @@ export async function runMaintenance({
         removed.moderationHolds += holds;
         removed.moderationCases += cases;
         removedThisPass += reports + auditEntries + holds + cases;
+      } else {
+        failures.push(outcome.failure);
+        bothSucceeded = false;
+      }
+    }
+
+    // The account lifecycle sweep runs whenever the store has one.
+    //
+    // A year of history, then the rows go. It is not tied to the moderation
+    // switch: the lifecycle audit is written on every deactivation, so its
+    // retention has to run on every instance (ADR 0071 §1).
+    if (typeof store.purgeExpiredAccountLifecycleAudit === "function") {
+      const lifecycleSweep = async (): Promise<unknown> =>
+        store.purgeExpiredAccountLifecycleAudit!({ now: now.toISOString() });
+      const outcome = await runReportedTask({ task: "account-lifecycle-purge", work: lifecycleSweep, report: onBackgroundFailure });
+      if (!outcome.failure) {
+        const result = typeof outcome.value === "object" && outcome.value !== null
+          ? outcome.value as Record<string, unknown>
+          : {};
+        const auditEntries = countOf(result.auditEntries);
+        removed.accountLifecycleAuditEntries += auditEntries;
+        removedThisPass += auditEntries;
       } else {
         failures.push(outcome.failure);
         bothSucceeded = false;

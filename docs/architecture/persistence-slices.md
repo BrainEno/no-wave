@@ -30,8 +30,8 @@ from a code change.
 
 ## Slice ownership
 
-The port table declares 127 methods; each provider's slices own
-126 of them (all but `health`) plus the 6 media
+The port table declares 131 methods; each provider's slices own
+130 of them (all but `health`) plus the 6 media
 methods. `health` and PostgreSQL's optional `transaction` are composed by the entry point.
 
 | Provider | Slice | Factory | Methods |
@@ -39,7 +39,7 @@ methods. `health` and PostgreSQL's optional `transaction` are composed by the en
 | postgres | `postgres-article-store.ts` | `createPostgresArticleStore` | 20 |
 | postgres | `postgres-conversation-store.ts` | `createPostgresConversationStore` | 15 |
 | postgres | `postgres-engagement-store.ts` | `createPostgresEngagementStore` | 8 |
-| postgres | `postgres-identity-store.ts` | `createPostgresIdentityStore` | 21 |
+| postgres | `postgres-identity-store.ts` | `createPostgresIdentityStore` | 25 |
 | postgres | `postgres-import-store.ts` | `createPostgresImportStore` | 5 |
 | postgres | `postgres-media-store.ts` | `createPostgresMediaStore` | 6 |
 | postgres | `postgres-moderation-store.ts` | `createPostgresModerationStore` | 15 |
@@ -52,7 +52,7 @@ methods. `health` and PostgreSQL's optional `transaction` are composed by the en
 | sqlite | `sqlite-article-store.ts` | `createSqliteArticleStore` | 20 |
 | sqlite | `sqlite-conversation-store.ts` | `createSqliteConversationStore` | 15 |
 | sqlite | `sqlite-engagement-store.ts` | `createSqliteEngagementStore` | 8 |
-| sqlite | `sqlite-identity-store.ts` | `createSqliteIdentityStore` | 21 |
+| sqlite | `sqlite-identity-store.ts` | `createSqliteIdentityStore` | 25 |
 | sqlite | `sqlite-import-store.ts` | `createSqliteImportStore` | 5 |
 | sqlite | `sqlite-media-store.ts` | `createSqliteMediaStore` | 6 |
 | sqlite | `sqlite-moderation-store.ts` | `createSqliteModerationStore` | 15 |
@@ -70,7 +70,7 @@ methods. `health` and PostgreSQL's optional `transaction` are composed by the en
 - `sqlite-article-store.ts`: `listMyArticleCatalogue`, `listMyCatalogueEditions`, `listPublishedArticles`, `listFeaturedArticles`, `setFeaturedArticles`, `listFollowingArticles`, `getPublishedArticle`, `incrementArticleViewCount`, `listMyArticles`, `getMyArticle`, `findMyArticleByCreateKey`, `listMyArticleEditions`, `listMyDeletedArticles`, `listLikedArticles`, `listRelatedArticles`, `createArticle`, `updateArticle`, `deleteArticle`, `restoreArticle`, `purgeExpiredArticles`
 - `sqlite-conversation-store.ts`: `createConversation`, `updateConversationParticipants`, `deleteConversation`, `markConversationAsRead`, `listConversationMessages`, `getConversation`, `listConversations`, `persistMessage`, `listConversationParticipantIds`, `listMessageBlocks`, `createMessageBlock`, `deleteMessageBlock`, `getMessageReceivingPreference`, `setMessageReceivingPreference`, `revokeMessage`
 - `sqlite-engagement-store.ts`: `getArticleLikeInfo`, `toggleArticleLike`, `setArticleLike`, `listArticleComments`, `createArticleComment`, `updateArticleComment`, `deleteArticleComment`, `listArticleCommentAuthorIds`
-- `sqlite-identity-store.ts`: `createIdentityAccount`, `findIdentityAccount`, `setIdentityAccountStatus`, `createIdentitySession`, `findIdentityRefreshSession`, `rotateIdentityRefresh`, `revokeIdentityRefresh`, `revokeSession`, `issueIdentityToken`, `findIdentityMailDelivery`, `consumeIdentityToken`, `replaceIdentityPassword`, `listIdentitySessions`, `revokeIdentitySession`, `revokeIdentitySessions`, `markIdentityEmailVerified`, `findIdentityAccountByUserId`, `setIdentityEmail`, `findIdentityCredentials`, `pruneExpiredIdentityState`, `consumeRateLimit`
+- `sqlite-identity-store.ts`: `createIdentityAccount`, `findIdentityAccount`, `setIdentityAccountStatus`, `listAccountLifecycleAudit`, `findAccountLifecycleReceipt`, `markAccountLifecycleReceipt`, `purgeExpiredAccountLifecycleAudit`, `createIdentitySession`, `findIdentityRefreshSession`, `rotateIdentityRefresh`, `revokeIdentityRefresh`, `revokeSession`, `issueIdentityToken`, `findIdentityMailDelivery`, `consumeIdentityToken`, `replaceIdentityPassword`, `listIdentitySessions`, `revokeIdentitySession`, `revokeIdentitySessions`, `markIdentityEmailVerified`, `findIdentityAccountByUserId`, `setIdentityEmail`, `findIdentityCredentials`, `pruneExpiredIdentityState`, `consumeRateLimit`
 - `sqlite-import-store.ts`: `getExternalContentLink`, `listExternalContentLinks`, `upsertExternalContentLink`, `getImportPlanGeneration`, `commitNotionImportWork`
 - `sqlite-media-store.ts`: `createMediaAsset`, `getMediaAsset`, `listMediaAssets`, `listMediaScanRows`, `listReferencesForAssets`, `deleteUnusedMediaAsset`
 - `sqlite-moderation-store.ts`: `createModerationReport`, `getModerationReport`, `listModerationCases`, `getModerationCase`, `createModerationDecision`, `markModerationDecisionNoticed`, `getModerationDecision`, `getModerationDecisionForCase`, `createModerationAppeal`, `getModerationAppeal`, `resolveModerationAppeal`, `listActiveModerationHolds`, `recordModerationAudit`, `listModerationAudit`, `purgeExpiredModerationRecords`
@@ -86,7 +86,7 @@ methods. `health` and PostgreSQL's optional `transaction` are composed by the en
 - `postgres-article-store.ts`: `listMyArticleCatalogue`, `listMyCatalogueEditions`, `listPublishedArticles`, `getPublishedArticle`, `incrementArticleViewCount`, `listMyArticles`, `getMyArticle`, `findMyArticleByCreateKey`, `listMyArticleEditions`, `listMyDeletedArticles`, `createArticle`, `updateArticle`, `deleteArticle`, `restoreArticle`, `purgeExpiredArticles`, `listLikedArticles`, `listRelatedArticles`, `listFollowingArticles`, `listFeaturedArticles`, `setFeaturedArticles`
 - `postgres-conversation-store.ts`: `createConversation`, `getConversation`, `updateConversationParticipants`, `deleteConversation`, `markConversationAsRead`, `listConversationMessages`, `listConversations`, `persistMessage`, `listConversationParticipantIds`, `listMessageBlocks`, `createMessageBlock`, `deleteMessageBlock`, `getMessageReceivingPreference`, `setMessageReceivingPreference`, `revokeMessage`
 - `postgres-engagement-store.ts`: `getArticleLikeInfo`, `toggleArticleLike`, `setArticleLike`, `listArticleComments`, `createArticleComment`, `updateArticleComment`, `deleteArticleComment`, `listArticleCommentAuthorIds`
-- `postgres-identity-store.ts`: `createIdentityAccount`, `findIdentityAccount`, `setIdentityAccountStatus`, `createIdentitySession`, `findIdentityRefreshSession`, `rotateIdentityRefresh`, `revokeIdentityRefresh`, `revokeSession`, `issueIdentityToken`, `findIdentityMailDelivery`, `consumeIdentityToken`, `replaceIdentityPassword`, `listIdentitySessions`, `revokeIdentitySession`, `revokeIdentitySessions`, `markIdentityEmailVerified`, `findIdentityAccountByUserId`, `setIdentityEmail`, `findIdentityCredentials`, `pruneExpiredIdentityState`, `consumeRateLimit`
+- `postgres-identity-store.ts`: `createIdentityAccount`, `findIdentityAccount`, `setIdentityAccountStatus`, `listAccountLifecycleAudit`, `findAccountLifecycleReceipt`, `markAccountLifecycleReceipt`, `purgeExpiredAccountLifecycleAudit`, `createIdentitySession`, `findIdentityRefreshSession`, `rotateIdentityRefresh`, `revokeIdentityRefresh`, `revokeSession`, `issueIdentityToken`, `findIdentityMailDelivery`, `consumeIdentityToken`, `replaceIdentityPassword`, `listIdentitySessions`, `revokeIdentitySession`, `revokeIdentitySessions`, `markIdentityEmailVerified`, `findIdentityAccountByUserId`, `setIdentityEmail`, `findIdentityCredentials`, `pruneExpiredIdentityState`, `consumeRateLimit`
 - `postgres-import-store.ts`: `getExternalContentLink`, `listExternalContentLinks`, `upsertExternalContentLink`, `getImportPlanGeneration`, `commitNotionImportWork`
 - `postgres-media-store.ts`: `createMediaAsset`, `getMediaAsset`, `listMediaScanRows`, `listReferencesForAssets`, `listMediaAssets`, `deleteUnusedMediaAsset`
 - `postgres-moderation-store.ts`: `createModerationReport`, `getModerationReport`, `listModerationCases`, `getModerationCase`, `createModerationDecision`, `markModerationDecisionNoticed`, `getModerationDecision`, `getModerationDecisionForCase`, `createModerationAppeal`, `getModerationAppeal`, `resolveModerationAppeal`, `listActiveModerationHolds`, `recordModerationAudit`, `listModerationAudit`, `purgeExpiredModerationRecords`

@@ -328,8 +328,18 @@ function registerMessagingContracts(adapterName: string, fixture: () => Promise<
         },
       });
       const conversation = await runtime.store.createConversation({ actorId: sender, participantIds: [other] });
+      // ADR 0071: a deactivation and its audit row are one fact, written in
+      // one transaction, so the switch-off carries its audit with it.
+      const deactivatedAt = new Date().toISOString();
       const switched = await runtime.store.setIdentityAccountStatus({
-        userId: sender, status: "deactivated", deactivatedAt: new Date().toISOString(),
+        userId: sender, status: "deactivated", deactivatedAt,
+        audit: {
+          id: randomUUID(),
+          actorId: sender,
+          action: "deactivated",
+          occurredAt: deactivatedAt,
+        },
+        receipt: null,
       });
       assert.equal(switched.updated, true);
       await assert.rejects(

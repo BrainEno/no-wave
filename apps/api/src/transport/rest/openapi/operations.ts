@@ -9,6 +9,10 @@ import { AUTHOR_OFFSET_MAX, USER_ROLES } from "../../../domain/profile.ts";
 import { MAX_QUERY_LENGTH, MAX_TAXONOMY_OFFSET } from "../http.ts";
 import { MODERATION_QUEUE_OFFSET_MAX } from "../../../domain/moderation.ts";
 import { MEDIA_LIMIT_BOUNDS, type JsonSchema } from "./schemas.ts";
+import {
+  ACCOUNT_LIFECYCLE_AUDIT_OFFSET_MAX,
+  ACCOUNT_LIFECYCLE_AUDIT_PAGE_MAX,
+} from "../../../application/account-lifecycle.ts";
 
 /**
  * One row of prose per REST operation, and the parameters that go with it.
@@ -1152,6 +1156,24 @@ export const OPERATIONS: Readonly<Record<string, OperationMetadata>> = Object.fr
     idempotency: "required",
     errors: [409],
     response: { status: 201, description: "The decision, and the hold it created if it created one.", data: "ModerationDecisionReceipt" },
+  },
+
+  "GET admin.account-lifecycle": {
+    summary: "The account lifecycle audit",
+    description:
+      "Every account transition, newest first: who switched which account off or back on, when, and what happened to the notice the account holder was sent (ADR 0071 §5). Administrators only. The rows carry no address, so this answers \"what happened to this account\", not \"who is this person\".",
+    security: "session",
+    tags: ["account-lifecycle"],
+    query: [
+      limitParameter(50, ACCOUNT_LIFECYCLE_AUDIT_PAGE_MAX),
+      offsetParameter(ACCOUNT_LIFECYCLE_AUDIT_OFFSET_MAX),
+      {
+        name: "subjectId",
+        description: "Narrow the answer to one account. It is an account id, not a search term.",
+        schema: { type: "string", maxLength: 300 },
+      },
+    ],
+    response: { description: "The lifecycle audit.", data: "AccountLifecycleAuditEntry", array: true },
   },
 
   "POST admin.moderation.appeals.item.resolutions": {

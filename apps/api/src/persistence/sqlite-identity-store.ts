@@ -3,9 +3,30 @@ import { createSqliteProviderMigrationCapture, migrationEntityKey, type Captured
 import { DEFAULT_AUTHOR_DISPLAY_NAME } from "../domain/profile.ts";
 import { isUuid } from "../domain/validation.ts";
 import { IDENTITY_MAIL_EVENT_TYPE, identityMailEventKey } from "../application/identity-mail-contract.ts";
+import {
+  ACCOUNT_LIFECYCLE_AUDIT_RETENTION_DAYS,
+  ACCOUNT_LIFECYCLE_MAIL_EVENT_TYPE,
+  type StoredAccountLifecycleAuditEntry,
+} from "../application/account-lifecycle.ts";
 import type { IdentityAccountStatus } from "../application/identity.ts";
 import type { TypedPersistenceAdapterContract } from "../application/persistence-ports.ts";
 import type { SqliteRow, SqliteRunner } from "./sqlite.ts";
+import { isoDate, isoDateOrNull } from "./sqlite.ts";
+
+/** One lifecycle audit row, as both providers answer it. */
+const mapLifecycleAudit = (row: SqliteRow): StoredAccountLifecycleAuditEntry => ({
+  id: String(row.id),
+  subjectId: String(row.subject_id),
+  actorId: String(row.actor_id),
+  action: row.action === "reactivated" ? "reactivated" : "deactivated",
+  occurredAt: isoDate(row.occurred_at),
+  receiptStatus: row.receipt_status === "sent" ? "sent" :
+    row.receipt_status === "failed" ? "failed" :
+      row.receipt_status === "skipped" ? "skipped" : "pending",
+  receiptOutboxId: row.receipt_outbox_id === null || row.receipt_outbox_id === undefined ? null : String(row.receipt_outbox_id),
+  receiptSentAt: isoDateOrNull(row.receipt_sent_at),
+  receiptAttempts: Number(row.receipt_attempts ?? 0),
+});
 
 /** SQLite identity contract adapter, composed by sqlite-store.ts. */
 export function createSqliteIdentityStore(db: SqliteRunner) {
@@ -113,11 +134,28 @@ export function createSqliteIdentityStore(db: SqliteRunner) {
      * of `createIdentitySession`, so a session cannot be created for an
      * account that is being deactivated right now.
      */
-    async setIdentityAccountStatus({ userId, status, deactivatedAt }) {
+    async setIdentityAccountStatus({ userId, status, deactivatedAt, proof, session, audit, receipt }) {
+      if (!audit || typeof audit.id !== "string" || !isUuid(audit.id)) {
+        throw new TypeError("A lifecycle transition needs an audit row id.");
+      }
+      if (receipt && (!isUuid(receipt.outboxId) || typeof receipt.eventKey !== "string" || !receipt.eventKey.length)) {
+        throw new TypeError("A lifecycle receipt needs an outbox id and an event key.");
+      }
       return transaction((transactionId) => {
-        const account = get("SELECT user_id FROM auth_accounts WHERE user_id = ?", userId);
-        if (!account) return { updated: false, revokedSessions: 0 };
+        const account = get("SELECT user_id, email, password_hash, status FROM auth_accounts WHERE user_id = ?", userId);
+        if (!account) return { updated: false, revokedSessions: 0, auditId: null };
         const deactivated = status === "deactivated";
+        if (account.status === (deactivated ? "deactivated" : "active")) {
+          return { updated: false, revokedSessions: 0, auditId: null };
+        }
+        // A restore proves the credential outside this transaction; the proof
+        // is compared again here, under the write lock, so a restore that
+        // began before somebody else moved the account cannot land after it.
+        // The verified hash is compared in memory and never becomes a
+        // parameter.
+        if (proof && (account.email !== proof.email || account.password_hash !== proof.passwordHash)) {
+          return { updated: false, revokedSessions: 0, auditId: null };
+        }
         run("UPDATE auth_accounts SET status = ?, deactivated_at = ? WHERE user_id = ?",
           deactivated ? "deactivated" : "active",
           deactivated ? (deactivatedAt ?? new Date().toISOString()) : null,
@@ -134,10 +172,128 @@ export function createSqliteIdentityStore(db: SqliteRunner) {
           }
           revokedSessions = sessionIds.length;
         }
-        migrationCapture.captureInTransaction(db, transactionId, [
+        if (session) {
+          // A restore creates its session in the same transaction as the
+          // status change, so "active but signed out" is not a state the
+          // database can be left in (ADR 0071 §3).
+          insertSession(session);
+          captureSessionSnapshot(transactionId, session.sessionId);
+        }
+        // The audit row and the receipt event commit with the move.
+        run(
+          "INSERT INTO account_lifecycle_audit (id, subject_id, actor_id, action, occurred_at, receipt_status, receipt_outbox_id) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?)",
+          audit.id, userId, audit.actorId, audit.action, audit.occurredAt,
+          receipt ? "pending" : "skipped", receipt ? receipt.outboxId : null,
+        );
+        const changes: CapturedChange[] = [
           { entityType: "auth_accounts", entityId: userId, operation: "upsert", payload: one("SELECT * FROM auth_accounts WHERE user_id = ?", userId) },
-        ]);
-        return { updated: true, revokedSessions };
+          // ADR 0071: the audit row travels with the cutover. It is the record
+          // of what happened to the account, and a cutover that dropped it
+          // would leave an operator with no answer about a deactivation.
+          { entityType: "account_lifecycle_audit", entityId: audit.id, operation: "upsert", payload: one("SELECT * FROM account_lifecycle_audit WHERE id = ?", audit.id) },
+        ];
+        if (receipt) {
+          run(
+            "INSERT INTO outbox_events (id, event_key, event_type, aggregate_id, payload) VALUES (?, ?, ?, ?, ?)",
+            receipt.outboxId, receipt.eventKey, ACCOUNT_LIFECYCLE_MAIL_EVENT_TYPE, userId,
+            JSON.stringify(receipt.payload),
+          );
+          changes.push({
+            entityType: "outbox_events",
+            entityId: receipt.outboxId,
+            operation: "upsert",
+            payload: one("SELECT * FROM outbox_events WHERE id = ?", receipt.outboxId),
+          });
+        }
+        migrationCapture.captureInTransaction(db, transactionId, changes);
+        return { updated: true, revokedSessions, auditId: audit.id };
+      });
+    },
+    /**
+     * The lifecycle audit, newest first.
+     *
+     * `subjectId` narrows the answer to one account; without it the answer is
+     * the whole timeline.
+     */
+    async listAccountLifecycleAudit({ limit, offset, subjectId }) {
+      const rows = subjectId
+        ? all(
+          "SELECT * FROM account_lifecycle_audit WHERE subject_id = ? ORDER BY occurred_at DESC, id DESC LIMIT ? OFFSET ?",
+          subjectId, limit, offset,
+        )
+        : all(
+          "SELECT * FROM account_lifecycle_audit ORDER BY occurred_at DESC, id DESC LIMIT ? OFFSET ?",
+          limit, offset,
+        );
+      return rows.map(mapLifecycleAudit);
+    },
+    /**
+     * The receipt state of one audit row.
+     *
+     * The worker reads this before SMTP, so a redelivery of a letter that
+     * already arrived does not put a second one in the mailbox.
+     */
+    async findAccountLifecycleReceipt({ auditId }) {
+      if (typeof auditId !== "string" || !auditId.length) return null;
+      const row = get("SELECT id, receipt_status, receipt_sent_at, receipt_attempts FROM account_lifecycle_audit WHERE id = ?", auditId);
+      if (!row) return null;
+      return {
+        auditId: String(row.id),
+        status: row.receipt_status === "sent" ? "sent" :
+          row.receipt_status === "failed" ? "failed" :
+            row.receipt_status === "skipped" ? "skipped" : "pending",
+        sentAt: isoDateOrNull(row.receipt_sent_at),
+        attempts: Number(row.receipt_attempts ?? 0),
+      };
+    },
+    /**
+     * Record what happened to a receipt.
+     *
+     * `sent` is terminal: a redelivery that arrives after the letter was
+     * already delivered may count another attempt, but it must not report the
+     * receipt as failed — the inbox has the letter in it.
+     */
+    async markAccountLifecycleReceipt({ auditId, status, sentAt }) {
+      return transaction((transactionId) => {
+        const changes = run(
+          "UPDATE account_lifecycle_audit SET " +
+          "receipt_status = CASE WHEN receipt_status = 'sent' THEN 'sent' ELSE ? END, " +
+          "receipt_sent_at = CASE WHEN receipt_status = 'sent' THEN receipt_sent_at ELSE COALESCE(?, receipt_sent_at) END, " +
+          "receipt_attempts = receipt_attempts + 1 WHERE id = ?",
+          status, sentAt ?? null, auditId,
+        ).changes;
+        if (Number(changes) === 0) return false;
+        // The receipt state is part of the audit row, so it travels with it.
+        const row = get("SELECT * FROM account_lifecycle_audit WHERE id = ?", auditId);
+        if (row) {
+          migrationCapture.captureInTransaction(db, transactionId, [
+            { entityType: "account_lifecycle_audit", entityId: auditId, operation: "upsert", payload: row },
+          ]);
+        }
+        return true;
+      });
+    },
+    /** The retention sweep. A year of history, then the rows go. */
+    async purgeExpiredAccountLifecycleAudit({ now }) {
+      const at = Date.parse(now);
+      const day = 24 * 60 * 60 * 1000;
+      // The cutoff is the same ISO text the rows hold, so both providers
+      // compare the same way: a fixed-width UTC timestamp sorts the same
+      // lexicographically as it does chronologically.
+      const cutoff = new Date(at - ACCOUNT_LIFECYCLE_AUDIT_RETENTION_DAYS * day).toISOString();
+      return transaction((transactionId) => {
+        const expired = all("SELECT id FROM account_lifecycle_audit WHERE occurred_at < ?", cutoff)
+          .map((row) => String(row.id));
+        const entries = run("DELETE FROM account_lifecycle_audit WHERE occurred_at < ?", cutoff).changes;
+        // A row that left this database also leaves the target's: the sweep
+        // is the retention clock, and the clock has to run on both sides.
+        if (expired.length > 0) {
+          migrationCapture.captureInTransaction(db, transactionId, expired.map((id) => ({
+            entityType: "account_lifecycle_audit", entityId: id, operation: "delete" as const, payload: null,
+          })));
+        }
+        return { auditEntries: Number(entries) };
       });
     },
     async createIdentitySession(session, proof) {
@@ -489,5 +645,5 @@ export function createSqliteIdentityStore(db: SqliteRunner) {
         return { allowed: Number(row.attempts) <= limit, resetAt: row.reset_at };
       });
     },
-  }) satisfies Pick<TypedPersistenceAdapterContract, "createIdentityAccount" | "findIdentityAccount" | "setIdentityAccountStatus" | "createIdentitySession" | "findIdentityRefreshSession" | "rotateIdentityRefresh" | "revokeIdentityRefresh" | "revokeSession" | "issueIdentityToken" | "findIdentityMailDelivery" | "consumeIdentityToken" | "replaceIdentityPassword" | "listIdentitySessions" | "revokeIdentitySession" | "revokeIdentitySessions" | "markIdentityEmailVerified" | "findIdentityAccountByUserId" | "setIdentityEmail" | "findIdentityCredentials" | "pruneExpiredIdentityState" | "consumeRateLimit">;
+  }) satisfies Pick<TypedPersistenceAdapterContract, "createIdentityAccount" | "findIdentityAccount" | "setIdentityAccountStatus" | "listAccountLifecycleAudit" | "findAccountLifecycleReceipt" | "markAccountLifecycleReceipt" | "purgeExpiredAccountLifecycleAudit" | "createIdentitySession" | "findIdentityRefreshSession" | "rotateIdentityRefresh" | "revokeIdentityRefresh" | "revokeSession" | "issueIdentityToken" | "findIdentityMailDelivery" | "consumeIdentityToken" | "replaceIdentityPassword" | "listIdentitySessions" | "revokeIdentitySession" | "revokeIdentitySessions" | "markIdentityEmailVerified" | "findIdentityAccountByUserId" | "setIdentityEmail" | "findIdentityCredentials" | "pruneExpiredIdentityState" | "consumeRateLimit">;
 }

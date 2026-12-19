@@ -81,6 +81,20 @@ async function runDrain() {
           ...(observation.errorName ? { errorName: observation.errorName } : {}),
         },
       ),
+      // ADR 0071: the deactivation receipt is logged under its own event
+      // names. It is not identity mail — it carries no credential — and an
+      // operator reading the log has to be able to tell the two apart.
+      onAccountLifecycleReceipt: observation => writeDrainLog(
+        observation.outcome === "failed" ? "error" : "info",
+        observation.outcome === "sent" ? "account_lifecycle_receipt_delivered" :
+          observation.outcome === "skipped" ? "account_lifecycle_receipt_skipped" : "account_lifecycle_receipt_failed",
+        {
+          ...(observation.eventId ? { eventId: observation.eventId } : {}),
+          durationMs: Math.round(observation.durationMs),
+          ...(observation.code ? { code: observation.code } : {}),
+          ...(observation.errorName ? { errorName: observation.errorName } : {}),
+        },
+      ),
     });
 
     writeDrainLog("info", "outbox_drain_started", {

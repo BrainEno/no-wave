@@ -81,7 +81,7 @@ Current in-process metrics:
 - `api_persistence_operations_total{operation,outcome}`: persistence-port operation count, separated into success/error.
 - `api_persistence_operation_duration_ms_{bucket,sum,count}`: persistence-port operation wall-clock duration in milliseconds.
 - `api_identity_mail_deliveries_total{purpose,outcome}` and `api_identity_mail_delivery_duration_ms_{bucket,sum,count}`: request-side identity-mail observations in the API (notably `skipped` when `MAIL_ENABLED` is off). **The API does not submit SMTP.** The notification worker exposes the same metric family for actual `sent` / `failed` / `skipped` delivery outcomes; scrape the worker exporter for mail delivery monitoring.
-- `api_background_task_failures_total{task}`: cleanup and notice work that failed — `identity-prune`, `tombstone-purge`, `tombstone-notifications` (see [scheduled maintenance](scheduled-maintenance.md)). The label is a closed set; an unrecognised task collapses to `other`. The error class is in the accompanying log line, not in a label.
+- `api_background_task_failures_total{task}`: cleanup and notice work that failed — `identity-prune`, `tombstone-purge`, `tombstone-notifications`, `moderation-purge`, `account-lifecycle-purge` (see [scheduled maintenance](scheduled-maintenance.md)). The label is a closed set; an unrecognised task collapses to `other`. The error class is in the accompanying log line, not in a label.
 
 The notification worker is a separate process. Enable its dedicated Prometheus listener with `OUTBOX_METRICS_PORT=9100`; `OUTBOX_METRICS_HOST` defaults to `127.0.0.1` and should only be changed to a reachable interface when the scrape network is restricted. The optional endpoint exposes:
 
@@ -90,6 +90,7 @@ The notification worker is a separate process. Enable its dedicated Prometheus l
 - `api_outbox_dead_letter_events`: durable quarantined rows excluded from pending depth and age. Alert when this is nonzero; inspect the cause before approving a replay. A successful sample replaces both gauges together; a failed read preserves both last-known values.
 - `api_outbox_batch_duration_ms_{bucket,sum,count}`, `api_outbox_batch_failures_total`, `api_outbox_backlog_read_failures_total`: worker duration and observability/dispatch failures.
 - `api_identity_mail_deliveries_total{purpose,outcome}` and `api_identity_mail_delivery_duration_ms_{bucket,sum,count}`: actual worker/drain delivery outcomes and duration. These in-memory series reset on worker restart; scrape each worker separately. The API's same-named family contains request-side observations only and must not be used as evidence of SMTP delivery.
+- `api_account_lifecycle_receipts_total{outcome}` and `api_account_lifecycle_receipt_duration_ms_{bucket,sum,count}`: deactivation-receipt delivery outcomes and duration ([ADR 0071](../architecture/decisions/0071-account-lifecycle-receipt-and-audit.md)). A receipt that was already delivered is counted as `skipped`, never as a second `sent`: the outbox delivers at least once, and the letter in the inbox is the fact. The counter is not evidence that *this* account was told — the audit row is (`receipt.status`), and the counter only says how the worker's attempts ended.
 
 The worker additionally reports `notification_worker_backlog_available`, sample age/timestamp, monotonic current pending age and a freshness budget. Sampling is nonblocking/single-flight with a default 500 ms reporting deadline; late or invalid results cannot replace the last trusted counts. Scrapes never start a database query.
 
@@ -117,6 +118,12 @@ sum(increase(api_identity_mail_deliveries_total{purpose="password_reset",outcome
 sum(rate(api_identity_mail_deliveries_total{outcome="failed"}[1h]))
   / clamp_min(sum(rate(api_identity_mail_deliveries_total[1h])), 1) > 0.2
 ```
+
+The same family answers the deactivation receipt
+([ADR 0071](../architecture/decisions/0071-account-lifecycle-receipt-and-audit.md)):
+a `failed` outcome means an account was switched off and the person who owns
+that mailbox was **not** told. It is not the identity-mail family — a receipt
+carries no credential, so it has its own event type and its own counters.
 
 Scrape each worker independently (the metric is process-local and resets on
 restart); do not combine it with the API's same-named request-side family. Both

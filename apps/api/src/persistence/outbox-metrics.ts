@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { IdentityMailDeliveryObservation } from "../application/identity-mail-contract.ts";
+import type { AccountLifecycleReceiptObservation } from "../application/account-lifecycle.ts";
 
 const HISTOGRAM_BUCKETS_MS = Object.freeze([5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000]);
 const MAIL_PURPOSES = Object.freeze(["password_reset", "email_verification", "other"]);
 const MAIL_OUTCOMES = Object.freeze(["sent", "failed", "skipped"]);
+/** The receipt outcomes. A receipt has no purpose dimension: there is one. */
+const RECEIPT_OUTCOMES = Object.freeze(["sent", "failed", "skipped"]);
 
 export function createOutboxMetrics() {
   const instanceId = randomUUID();
@@ -20,6 +23,10 @@ export function createOutboxMetrics() {
   const batchDuration = { count: 0, sum: 0, buckets: HISTOGRAM_BUCKETS_MS.map(() => 0) };
   const identityMail = new Map<string, {
     purpose: string; outcome: string; count: number;
+    duration: { count: number; sum: number; buckets: number[] };
+  }>();
+  const accountLifecycleReceipts = new Map<string, {
+    outcome: string; count: number;
     duration: { count: number; sum: number; buckets: number[] };
   }>();
 
@@ -64,6 +71,23 @@ export function createOutboxMetrics() {
 
   function recordBatchFailure() { batchFailures += 1; }
   function recordBacklogReadFailure() { backlogReadFailures += 1; }
+  /**
+   * A deactivation receipt attempt (ADR 0071 §4).
+   *
+   * Its own metric, not a mail metric: a receipt that failed to arrive means
+   * an account switch was not told to the person it was about, which is a
+   * different fact from a recovery link that never landed.
+   */
+  function recordAccountLifecycleReceipt({ outcome, durationMs }: AccountLifecycleReceiptObservation): void {
+    const safeOutcome = RECEIPT_OUTCOMES.includes(outcome) ? outcome : "failed";
+    let metric = accountLifecycleReceipts.get(safeOutcome);
+    if (!metric) {
+      metric = { outcome: safeOutcome, count: 0, duration: { count: 0, sum: 0, buckets: new Array(HISTOGRAM_BUCKETS_MS.length).fill(0) } };
+      accountLifecycleReceipts.set(safeOutcome, metric);
+    }
+    metric.count += 1;
+    observeHistogram(metric.duration, durationMs);
+  }
   function recordIdentityMailDelivery({ purpose, outcome, durationMs }: IdentityMailDeliveryObservation): void {
     const safePurpose = MAIL_PURPOSES.includes(purpose) ? purpose : "other";
     const safeOutcome = MAIL_OUTCOMES.includes(outcome) ? outcome : "failed";
@@ -136,6 +160,25 @@ export function createOutboxMetrics() {
       lines.push(`api_identity_mail_delivery_duration_ms_sum{purpose="${metric.purpose}",outcome="${metric.outcome}"} ${metric.duration.sum.toFixed(3)}`);
       lines.push(`api_identity_mail_delivery_duration_ms_count{purpose="${metric.purpose}",outcome="${metric.outcome}"} ${metric.duration.count}`);
     }
+    lines.push(
+      "# HELP api_account_lifecycle_receipts_total Deactivation-receipt delivery attempts by outcome.",
+      "# TYPE api_account_lifecycle_receipts_total counter",
+    );
+    for (const metric of [...accountLifecycleReceipts.values()].sort((a, b) => a.outcome.localeCompare(b.outcome))) {
+      lines.push(`api_account_lifecycle_receipts_total{outcome="${metric.outcome}"} ${metric.count}`);
+    }
+    lines.push(
+      "# HELP api_account_lifecycle_receipt_duration_ms Deactivation-receipt delivery duration in milliseconds.",
+      "# TYPE api_account_lifecycle_receipt_duration_ms histogram",
+    );
+    for (const metric of [...accountLifecycleReceipts.values()].sort((a, b) => a.outcome.localeCompare(b.outcome))) {
+      HISTOGRAM_BUCKETS_MS.forEach((bound, index) => {
+        lines.push(`api_account_lifecycle_receipt_duration_ms_bucket{outcome="${metric.outcome}",le="${bound}"} ${metric.duration.buckets[index]}`);
+      });
+      lines.push(`api_account_lifecycle_receipt_duration_ms_bucket{outcome="${metric.outcome}",le="+Inf"} ${metric.duration.count}`);
+      lines.push(`api_account_lifecycle_receipt_duration_ms_sum{outcome="${metric.outcome}"} ${metric.duration.sum.toFixed(3)}`);
+      lines.push(`api_account_lifecycle_receipt_duration_ms_count{outcome="${metric.outcome}"} ${metric.duration.count}`);
+    }
     HISTOGRAM_BUCKETS_MS.forEach((bound, index) => {
       lines.push(`api_outbox_batch_duration_ms_bucket{le="${bound}"} ${batchDuration.buckets[index]}`);
     });
@@ -147,5 +190,8 @@ export function createOutboxMetrics() {
     return lines.join("\n") + "\n";
   }
 
-  return Object.freeze({ recordBatch, recordBacklog, recordBatchFailure, recordBacklogReadFailure, recordIdentityMailDelivery, render });
+  return Object.freeze({
+    recordBatch, recordBacklog, recordBatchFailure, recordBacklogReadFailure,
+    recordIdentityMailDelivery, recordAccountLifecycleReceipt, render,
+  });
 }

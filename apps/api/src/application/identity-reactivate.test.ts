@@ -34,9 +34,19 @@ type AccountStatus = "active" | "deactivated";
  *
  * The status is held here rather than in the database because these tests are
  * about the *use case*: which answers it gives, and in what order.
+ *
+ * The restore is one transaction (ADR 0071 §3), so the fake answers the one
+ * call that carries the status change, the proof and the new session — and
+ * records what it was handed.
  */
 async function storeWith(status: AccountStatus) {
-  const calls: { status?: AccountStatus; deactivatedAt?: string | null; sessionProof?: unknown } = {};
+  const calls: {
+    status?: AccountStatus;
+    deactivatedAt?: string | null;
+    proof?: unknown;
+    session?: unknown;
+    audit?: unknown;
+  } = {};
   const passwordHash = await hashPassword(PASSWORD);
   const store = {
     async consumeRateLimit() { return { allowed: true, resetAt: new Date(Date.now() + 60_000).toISOString() }; },
@@ -44,14 +54,19 @@ async function storeWith(status: AccountStatus) {
       if (email !== "restore@example.test") return null;
       return { userId: "restore-user", passwordHash, status };
     },
-    async setIdentityAccountStatus(input: { status: AccountStatus; deactivatedAt: string | null }) {
+    async setIdentityAccountStatus(input: {
+      status: AccountStatus;
+      deactivatedAt: string | null;
+      proof?: { email: string; passwordHash: string } | null;
+      session?: unknown;
+      audit?: unknown;
+    }) {
       calls.status = input.status;
       calls.deactivatedAt = input.deactivatedAt;
-      return { updated: true, revokedSessions: 2 };
-    },
-    async createIdentitySession(_session: unknown, proof: { email: string; passwordHash: string }) {
-      calls.sessionProof = proof;
-      return true;
+      calls.proof = input.proof;
+      calls.session = input.session;
+      calls.audit = input.audit;
+      return { updated: true, revokedSessions: 2, auditId: "audit-1" };
     },
   };
   return { store, calls, passwordHash };
@@ -67,9 +82,15 @@ test("a deactivated account is restored with its password and gets a session", a
   assert.ok(result.accessToken, "a restored account is signed straight in");
   assert.ok(result.refreshToken, "and it gets a refresh token to stay signed in");
   assert.deepEqual(
-    calls.sessionProof,
+    calls.proof,
     { email: "restore@example.test", passwordHash },
-    "the session is created against the verified credentials",
+    "the restore is written against the verified credentials",
+  );
+  assert.ok(calls.session, "the session is created in the same transaction as the status change");
+  assert.deepEqual(
+    (calls.audit as { action?: string } | undefined)?.action,
+    "reactivated",
+    "the restore is audited as a reactivation",
   );
 });
 

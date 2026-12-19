@@ -704,6 +704,29 @@ export const SCHEMAS: Readonly<Record<string, JsonSchema>> = Object.freeze({
     },
   },
 
+  AccountLifecycleAuditEntry: {
+    type: "object",
+    required: ["id", "subjectId", "actorId", "action", "occurredAt", "receipt"],
+    description:
+      "One account transition (ADR 0071 §5). It names the account that changed and who changed it, and it says what happened to the notice the account holder was sent. It carries no address: this is a record of what happened, not a directory of who exists.",
+    properties: {
+      id: TEXT,
+      subjectId: TEXT,
+      actorId: TEXT,
+      action: { type: "string", enum: ["deactivated", "reactivated"] },
+      occurredAt: TIMESTAMP,
+      receipt: {
+        type: "object",
+        required: ["status", "sentAt", "attempts"],
+        properties: {
+          status: { type: "string", enum: ["pending", "sent", "failed", "skipped"] },
+          sentAt: nullable(TIMESTAMP),
+          attempts: { type: "integer", minimum: 0 },
+        },
+      },
+    },
+  },
+
   Conversation: {
     type: "object",
     required: ["id", "participantIds", "createdAt", "lastActivityAt", "unreadCount"],

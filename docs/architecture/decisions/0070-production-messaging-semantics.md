@@ -1,7 +1,7 @@
 # ADR 0070: 生产级消息语义（参与者级删除、屏蔽、接收偏好、投递与已读、回复引用、撤回、账号停用）
 
 - Status: Accepted
-- Implementation: Done — 双 provider 迁移（PostgreSQL `0043` / SQLite `0029`）、领域模型与五个领域错误、持久化端口与两个 store、REST 与 OpenAPI、BFF 路由与 Messenger UI 已按本 ADR 实现；schema 一致性由 `messaging-schema-parity.test.ts` 把门，行为一致性由 `messaging-semantics-contract.test.ts` 在两个 provider 上把门。账号停用与恢复已接线（`POST /me/deactivation`、`POST /auth/reactivate`），登录页在 `ACCOUNT_DEACTIVATED` 时切换到恢复表单；屏蔽可解除（`DELETE /api/blocks/:userId`），线程页读取屏蔽列表并在能识别对方时提供解除按钮。**未接线**：停用的邮件回执与运营审计。
+- Implementation: Done — 双 provider 迁移（PostgreSQL `0043` / SQLite `0029`）、领域模型与五个领域错误、持久化端口与两个 store、REST 与 OpenAPI、BFF 路由与 Messenger UI 已按本 ADR 实现；schema 一致性由 `messaging-schema-parity.test.ts` 把门，行为一致性由 `messaging-semantics-contract.test.ts` 在两个 provider 上把门。账号停用与恢复已接线（`POST /me/deactivation`、`POST /auth/reactivate`），登录页在 `ACCOUNT_DEACTIVATED` 时切换到恢复表单；屏蔽可解除（`DELETE /api/blocks/:userId`），线程页读取屏蔽列表并在能识别对方时提供解除按钮。停用的邮件回执与运营审计已由 [ADR 0071](0071-account-lifecycle-receipt-and-audit.md) 接线（独立回执事件、`account_lifecycle_audit` 表与管理员只读接口）。
 - Date: 2026-12-16
 - 关联：[ADR 0009](0009-message-notification-recipient-timing.md)、[ADR 0011](0011-persistent-api-write-rate-limits.md)、[ADR 0026](0026-moderation-reports-and-appeals.md)、[ADR 0038](0038-notification-integrity.md)、[ADR 0069](0069-notification-delivery-topology.md)
 

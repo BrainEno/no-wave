@@ -114,6 +114,12 @@ test("resident worker and one-shot drain both route durable identity mail throug
       async rescheduleOutboxEvent() { return true; },
       async deliverMessageNotifications() { assert.fail("identity mail must not enter message notification delivery"); },
       async findIdentityMailDelivery() { return { userId: "user-1", email: "owner@example.test" }; },
+      // ADR 0071: the outbox store carries the receipt state as well, so a
+      // redelivery of a deactivation receipt does not send a second letter.
+      // These tests are about identity mail, so no receipt ever exists.
+      async findAccountLifecycleReceipt() { return null; },
+      async markAccountLifecycleReceipt() { return true; },
+      async findIdentityAccountByUserId() { return null; },
     };
     const deliver = createOutboxDelivery({
       env,
@@ -166,6 +172,10 @@ test("enabled mail without a complete SMTP relay fails and retries instead of ac
     async rescheduleOutboxEvent() { rescheduled = true; return true; },
     async deliverMessageNotifications() { assert.fail("identity mail must not enter message notification delivery"); },
     async findIdentityMailDelivery() { return { userId: "user-1", email: "owner@example.test" }; },
+    // ADR 0071: the receipt state travels with the outbox store.
+    async findAccountLifecycleReceipt() { return null; },
+    async markAccountLifecycleReceipt() { return true; },
+    async findIdentityAccountByUserId() { return null; },
   };
   const relayEnv = { ...env, MAIL_ENABLED: "true" };
   const deliver = createOutboxDelivery({ store, env: relayEnv, onIdentityMailDelivery: sample => observations.push(sample) });

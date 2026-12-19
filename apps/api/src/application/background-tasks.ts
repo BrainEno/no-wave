@@ -22,6 +22,8 @@ export type BackgroundTaskName =
   | "tombstone-purge"
   /** `purgeExpiredModerationRecords`: moderation evidence and audit rows past their clocks (ADR 0026). */
   | "moderation-purge"
+  /** `purgeExpiredAccountLifecycleAudit`: lifecycle audit rows past their clock (ADR 0071). */
+  | "account-lifecycle-purge"
   /** The inbox rows written while a work is deleted, one per commenter. */
   | "tombstone-notifications";
 

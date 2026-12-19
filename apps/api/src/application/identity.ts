@@ -9,6 +9,11 @@ import { DEFAULT_AUTHOR_DISPLAY_NAME } from "../domain/profile.ts";
 import { accessIssuerConfiguration, signAccessToken } from "../security/authentication.ts";
 import { hashPassword, verifyPassword } from "../security/passwords.ts";
 import { identityLink, isMailEnabled } from "./identity-mailer.ts";
+import {
+  accountLifecycleEventKey,
+  type AccountLifecycleAuditWrite,
+  type AccountLifecycleReceiptWrite,
+} from "./account-lifecycle.ts";
 import type { IdentityMailOutboxIntent, IdentityMailRecipient, IdentityTokenPurpose } from "./identity-mail-contract.ts";
 import { assertIdentityMailEncryptionConfiguration, sealIdentityMailLink } from "../security/identity-mail-link.ts";
 
@@ -119,20 +124,42 @@ export type IdentityStore = {
   findIdentityAccount(input: { email: string }): Promise<{ userId: string; passwordHash: string; status: IdentityAccountStatus } | null>;
   /**
    * Switch an account between active and deactivated, as one atomic operation
-   * (ADR 0070 §7).
+   * (ADR 0070 §7, ADR 0071 §3).
    *
    * Deactivating ends **every** session of the account in the same
    * transaction: a deactivated account that keeps a live session is not
    * deactivated. The operation reuses the same account → session lock order
    * the password replacement uses, so it cannot interleave with a session
    * that is being created right now.
+   *
+   * The lifecycle audit row and the deactivation receipt are written in that
+   * same transaction. Three facts are one fact here: what the account's
+   * status is, who changed it, and whether the person was told. A store that
+   * could answer one of them without the others would leave a deactivation
+   * nobody can explain.
+   *
+   * `updated` is false when there was no transition to make: the account does
+   * not exist, its status is already the requested one, or the proof the
+   * caller verified no longer holds. A move that changes nothing writes no
+   * audit row and queues no receipt — one deactivation is one letter.
    */
   setIdentityAccountStatus(input: {
     userId: string;
     status: IdentityAccountStatus;
     /** The moment of deactivation, as an ISO timestamp. `null` when reactivating. */
     deactivatedAt: string | null;
-  }): Promise<{ updated: boolean; revokedSessions: number }>;
+    /**
+     * The credential the caller verified outside the transaction. The write
+     * lands only while the account still holds it, under the account lock.
+     */
+    proof?: IdentityAccountProof | null;
+    /** The session to create in the same transaction, when restoring. */
+    session?: IdentitySession | null;
+    /** The lifecycle audit row written with the move. */
+    audit: AccountLifecycleAuditWrite;
+    /** The receipt queued with the move; `null` when no receipt is due. */
+    receipt?: AccountLifecycleReceiptWrite | null;
+  }): Promise<{ updated: boolean; revokedSessions: number; auditId: string | null }>;
   /** Create a session only while the account still has the credentials just verified. */
   createIdentitySession(session: IdentitySession, proof: { email: string; passwordHash: string }): Promise<boolean>;
   /** Quota metadata only; rotation must still recheck/revoke atomically. Includes consumed hashes of live families. */
@@ -632,32 +659,54 @@ export function createIdentityService({ store, env, onMailDelivery = null }: {
       return { id: account.userId, email: account.email, emailVerifiedAt: account.emailVerifiedAt, status };
     },
     /**
-     * Switch the signed-in account off (ADR 0070 §7).
+     * Switch the signed-in account off (ADR 0070 §7, ADR 0071 §3).
      *
-     * The status change and the end of every session are one operation: an
-     * account that is deactivated but still holds a live session is not
-     * deactivated, and the two facts must never be observed apart. The
-     * messages and conversations of the account stay where they are — the
-     * other side of a conversation keeps its history, and so does this
-     * database.
+     * The status change, the end of every session, the lifecycle audit row and
+     * the deactivation receipt are one operation: an account that is
+     * deactivated but still holds a live session is not deactivated, and the
+     * two facts must never be observed apart. The messages and conversations
+     * of the account stay where they are — the other side of a conversation
+     * keeps its history, and so does this database.
+     *
+     * The receipt is queued only when mail is switched on. An instance that
+     * has mail off says so in the audit row instead of leaving a durable event
+     * that nobody will ever deliver — and the deactivation itself is never
+     * refused because a mailbox is unreachable.
      */
     async deactivate({ userId, ip }: { userId: string; ip: string }) {
       const config = configuration(env);
       await consume("deactivate:user", userId, 5, REGISTER_WINDOW_SECONDS, config.secret);
       await consume("deactivate:ip", ip, 20, WINDOW_SECONDS, config.secret);
+      const occurredAt = new Date().toISOString();
+      const auditId = randomUUID();
+      const receipt: AccountLifecycleReceiptWrite | null = isMailEnabled(env)
+        ? {
+          outboxId: randomUUID(),
+          eventKey: accountLifecycleEventKey(auditId),
+          payload: { purpose: "account_deactivated", auditId, subjectId: userId, occurredAt },
+        }
+        : null;
       const result = await store.setIdentityAccountStatus({
-        userId, status: "deactivated", deactivatedAt: new Date().toISOString(),
+        userId, status: "deactivated", deactivatedAt: occurredAt,
+        audit: { id: auditId, actorId: userId, action: "deactivated", occurredAt },
+        receipt,
       });
       if (!result.updated) throw new IdentityAuthenticationError();
-      return { ok: true, revokedSessions: result.revokedSessions };
+      return { ok: true, revokedSessions: result.revokedSessions, receiptQueued: receipt !== null };
     },
     /**
-     * Switch a deactivated account back on (ADR 0070 §7).
+     * Switch a deactivated account back on (ADR 0070 §7, ADR 0071 §3).
      *
      * The password is required again, because deactivation ended every
      * session: without that proof, whoever happened to hold a session at the
      * moment of deactivation could keep the account alive forever — and a
      * deactivated account is exactly the one an attacker wants to keep.
+     *
+     * The status change, the new session and the lifecycle audit row are one
+     * transaction. There is no window in which the account is active but has
+     * no session, and no window in which the account was restored without a
+     * record saying so. Two restores racing each other produce one restored
+     * account, one session and one audit row.
      */
     async reactivate(body: Record<string, unknown>, ip: string) {
       requireOnly(body, ["email", "password"]);
@@ -669,13 +718,18 @@ export function createIdentityService({ store, env, onMailDelivery = null }: {
       const valid = await verifyPassword(password, account?.passwordHash ?? null);
       if (!account || !valid) throw new IdentityAuthenticationError();
       if (account.status !== "deactivated") throw new IdentityConflictError();
-      const restored = await store.setIdentityAccountStatus({ userId: account.userId, status: "active", deactivatedAt: null });
-      if (!restored.updated) throw new IdentityAuthenticationError();
       const prepared = prepareSession(account.userId, config);
       const response = tokens({ userId: account.userId, sessionId: prepared.session.sessionId, accessTokenId: prepared.session.accessTokenId,
         issuedAt: prepared.issuedAt, accessExpiresAt: prepared.session.accessExpiresAt, refreshExpiresAt: prepared.session.expiresAt, refreshToken: prepared.refreshToken });
-      const created = await store.createIdentitySession(prepared.session, { email, passwordHash: account.passwordHash });
-      if (created !== true) throw new IdentityAuthenticationError();
+      const occurredAt = new Date().toISOString();
+      const restored = await store.setIdentityAccountStatus({
+        userId: account.userId, status: "active", deactivatedAt: null,
+        proof: { email, passwordHash: account.passwordHash },
+        session: prepared.session,
+        audit: { id: randomUUID(), actorId: account.userId, action: "reactivated", occurredAt },
+        receipt: null,
+      });
+      if (!restored.updated) throw new IdentityAuthenticationError();
       return response;
     },
   });

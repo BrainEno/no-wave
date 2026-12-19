@@ -29,6 +29,10 @@ test("SQLite domain migration creates the complete set of domain tables", async 
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
     ).all().map((row) => row.name);
     assert.deepEqual(tables, [
+      // ADR 0071: the account lifecycle audit is a table of its own — it has
+      // no foreign key, because a record of what happened to an account must
+      // outlive the account.
+      "account_lifecycle_audit",
       "api_schema_migrations", "article_comments", "article_likes", "article_media_refs", "article_taxonomies",
       "article_translations", "articles", "auth_access_tokens", "auth_accounts", "auth_identity_tokens",
       "auth_rate_limits", "auth_refresh_tokens", "auth_sessions", "conversation_participants", "conversations",
@@ -58,6 +62,10 @@ test("SQLite domain migration creates the complete set of domain tables", async 
       // every public read depends on.
       "moderation_cases_queue_idx", "moderation_cases_open_target_idx",
       "moderation_holds_active_idx", "moderation_reports_case_idx",
+      // The administrator's read of the lifecycle audit: one index per
+      // question the read actually asks.
+      "account_lifecycle_audit_subject_idx", "account_lifecycle_audit_time_idx",
+      "account_lifecycle_audit_receipt_idx",
     ]) assert.ok(indexes.includes(required), `missing SQLite index: ${required}`);
   } finally {
     db.close();

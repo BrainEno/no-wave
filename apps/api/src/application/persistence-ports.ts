@@ -17,6 +17,12 @@ import type { CommitNotionImportWorkInput, CommittedNotionImportEdition } from "
  * `RateLimitStore` and `MediaMetadataStore` consumers stay precise.
  */
 import type { IdentityStore } from "./identity.ts";
+import type {
+  AccountLifecyclePurgeResult,
+  AccountLifecycleReceiptRecord,
+  AccountLifecycleReceiptStatus,
+  StoredAccountLifecycleAuditEntry,
+} from "./account-lifecycle.ts";
 import type { MediaAsset, MediaScanRow } from "./media-assets.ts";
 import type { MessageReceivingMode } from "../domain/message-semantics.ts";
 
@@ -79,6 +85,14 @@ export const persistencePortMethods = Object.freeze({
     "listIdentitySessions", "revokeIdentitySession", "revokeIdentitySessions",
     "issueIdentityToken", "findIdentityMailDelivery", "consumeIdentityToken",
     "pruneExpiredIdentityState",
+  ] as const),
+  // ADR 0071: the lifecycle audit is its own group, so the transport never
+  // sees the raw reads and the raw receipt bookkeeping. The methods live in
+  // the identity slice — the audit row is written in the same transaction as
+  // the account status change — but they are not part of the identity
+  // *service*, and only the lifecycle service may reach them.
+  accountLifecycle: Object.freeze([
+    "listAccountLifecycleAudit", "findAccountLifecycleReceipt", "markAccountLifecycleReceipt", "purgeExpiredAccountLifecycleAudit",
   ] as const),
   imports: Object.freeze(["getExternalContentLink", "upsertExternalContentLink", "listExternalContentLinks", "getImportPlanGeneration", "commitNotionImportWork"] as const),
   notionJobs: Object.freeze(["findMyNotionImportJobRequest", "readNextNotionImportJobInput", "enqueueNotionImportJob", "getMyNotionImportJob", "listMyNotionImportJobs", "cancelNotionImportJob", "claimNotionImportJob", "heartbeatNotionImportJob", "finishNotionImportJob", "sweepNotionImportJobs", "notionImportJobBacklog"] as const),
@@ -922,6 +936,53 @@ export type RateLimitsPersistencePort = {
   consumeRateLimit: IdentityStore["consumeRateLimit"];
 };
 
+/**
+ * The account lifecycle audit (ADR 0071 §1).
+ *
+ * Its own group, not part of the identity group: the read is an administrator
+ * surface and the bookkeeping belongs to the worker, so neither belongs in
+ * the facade the transport sees.
+ */
+export type AccountLifecyclePersistencePort = {
+  /**
+   * The lifecycle audit, newest first.
+   *
+   * `subjectId` narrows the answer to one account; without it the answer is
+   * the whole timeline. The rows carry no address, so this is a record of
+   * what happened rather than a directory of who exists.
+   */
+  listAccountLifecycleAudit(input: {
+    limit: number;
+    offset: number;
+    subjectId?: string | null;
+  }): PersistenceResult<StoredAccountLifecycleAuditEntry[]>;
+  /**
+   * The receipt state of one audit row, or `null` when there is no such row.
+   *
+   * The worker reads it **before** SMTP. The outbox delivers at least once
+   * (ADR 0038), so the same receipt can be handed to the worker twice; a
+   * second letter in a mailbox that already holds the first one is a real
+   * harm, and the audit row is the only place that can say the letter is
+   * already there (ADR 0071 §4).
+   */
+  findAccountLifecycleReceipt(input: { auditId: string }): PersistenceResult<AccountLifecycleReceiptRecord | null>;
+  /**
+   * Record what happened to a receipt.
+   *
+   * `sent` is terminal: a redelivery that arrives after the letter was
+   * already delivered may count another attempt, but it must not report the
+   * receipt as failed — the inbox has the letter in it.
+   */
+  markAccountLifecycleReceipt(input: {
+    auditId: string;
+    status: AccountLifecycleReceiptStatus;
+    /** When the letter was delivered; `null` unless the status is `sent`. */
+    sentAt?: string | null;
+  }): PersistenceResult<boolean>;
+  /** The retention sweep for the lifecycle audit. */
+  purgeExpiredAccountLifecycleAudit(input: { now: string }): PersistenceResult<AccountLifecyclePurgeResult>;
+};
+
 /** Transactional outbox leasing, acknowledgement and backlog metrics. */
 export type OutboxPersistencePort = {
   claimOutboxEvents(input?: ClaimOutboxEventsInput): PersistenceResult<StoredOutboxEvent[]>;
@@ -997,6 +1058,7 @@ export type TypedPersistenceAdapterContract =
   & NotionJobsPersistencePort
   & SessionsPersistencePort
   & IdentityPersistencePort
+  & AccountLifecyclePersistencePort
   & RateLimitsPersistencePort
   & OutboxPersistencePort
   & OperationsPersistencePort

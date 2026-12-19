@@ -162,7 +162,33 @@ by the scheduler, never by replaying the authentication request.
 The distinct article-write opportunistic sweep remains unchanged. This amendment
 does not move article purging, loosen its predicates or install any cron job.
 
-## 6. What this run does not do
+## 6. The sweeps added since
+
+Two more sweeps run in the same one-shot process, each with its own clock and
+its own counts. They are listed here because an operator reading the summary
+line needs to know what the numbers mean.
+
+| Sweep | Removes | When |
+| --- | --- | --- |
+| `purgeExpiredModerationRecords` | moderation evidence past its retention | Only while `MODERATION_ENABLED` is on — see [moderation review](moderation-review.md) §6 |
+| `purgeExpiredAccountLifecycleAudit` | account lifecycle audit rows older than 365 days | **Always** — see [ADR 0071](../architecture/decisions/0071-account-lifecycle-receipt-and-audit.md) §6 |
+
+The account lifecycle sweep is not tied to the moderation switch on purpose. A
+lifecycle audit row is written on **every** deactivation, so its retention has to
+run on every instance; an audit that disappears together with another feature is
+an audit that is gone exactly when somebody asks for it.
+
+The summary line carries the count under its own key:
+
+```json
+{ "removed": { "accountLifecycleAuditEntries": 12 } }
+```
+
+A non-zero count means rows whose year had run were deleted. The rows carry no
+address, no IP address and no token, so what is lost is the record of *that*
+account's transitions and nothing else.
+
+## 7. What this run does not do
 
 - **No object storage.** Deleting a work's rows leaves its uploaded images where
   they are; media deletion is an explicit call with its own reference check
@@ -178,7 +204,7 @@ does not move article purging, loosen its predicates or install any cron job.
   execute and *what happens to a failure*.
 - **Nothing about the provider cutover.** ADR 0010's planning gates are untouched.
 
-## 7. Verifying it
+## 8. Verifying it
 
 ```
 # A real database, seeded by hand, keeps nothing after the run:
