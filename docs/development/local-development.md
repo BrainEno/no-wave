@@ -138,6 +138,15 @@ it also tests the production path.
 - invalid `DEV_RECOVERY_TIMEOUT_MS` (1000–120000 ms, default 15000);
 - `API_BASE_URL` pointing somewhere other than the API it is about to start.
 
+The chain also refuses the one runtime/platform combination this repository does
+not run — Bun on Windows — **in the API's own scope**. The API's gate lives
+inside the SQLite provider, so the chain refuses that combination only when it
+is about to start the API or the worker *and* the provider is SQLite. A
+PostgreSQL run and a `--web-only` run are allowed: neither opens a SQLite
+file, so neither is the combination the API refuses (see
+[ADR 0061](../architecture/decisions/0061-runtime-migration-phase-6-data-layer-web-tier-and-install-integrity.md)
+and [§3.2](#32-choosing-the-runtime)).
+
 Startup failures, unexpected child exit (even exit 0) and crashed applications behind Node watch mode stop all peers with a nonzero command status. Startup HTTP gates verify API/worker role identity, cap JSON at 8 KiB and bound both headers and body reads. After readiness, an observed gap is reported immediately; hot reload or transient failures have `DEV_RECOVERY_TIMEOUT_MS` to recover, otherwise the whole chain stops. A requested stop waits for durable cleanup, then force-terminates any remaining process tree within its bounded budget. Vite's observed CLI shutdown exit 143 is accepted only for that child, not for unsuccessful API/worker cleanup. Each API/worker also has `SERVICE_STARTUP_TIMEOUT_MS` (30000 by default), so a wedged initial database acquisition fails and tears down the chain instead of waiting forever.
 
 ### 2.5 Writes are explicit
