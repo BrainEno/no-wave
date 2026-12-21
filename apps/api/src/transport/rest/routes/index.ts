@@ -5,6 +5,7 @@ import { handleMediaRoutes } from "./media.ts";
 import { handleHealthRoute } from "./health.ts";
 import { handleOpenApiRoute } from "./openapi.ts";
 import { handleIdentityRoutes } from "./identity.ts";
+import { handleInteractionRoutes } from "./interactions.ts";
 import { handleNotificationRoutes } from "./notifications.ts";
 import { handleConversationRoutes } from "./conversations.ts";
 import { handleMessagingRoutes } from "./messaging.ts";
@@ -36,6 +37,7 @@ export const REST_ROUTE_GROUPS: readonly RestRouteGroup[] = Object.freeze([
   handleHealthRoute,
   handleOpenApiRoute,
   handleIdentityRoutes,
+  handleInteractionRoutes,
   handleNotificationRoutes,
   handleConversationRoutes,
   handleMessagingRoutes,

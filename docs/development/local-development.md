@@ -243,6 +243,8 @@ The Bun pilot covers two things, and both are gates since 2026-12-04: the **test
 | `bun scripts/test-bun.ts api-unit` | The API unit group under Bun (121 files, 899 cases). |
 | `pnpm runtime:parity` | Start the API under Node and Bun side by side, send the same 12 requests to both, and compare the answers. |
 | `pnpm runtime:parity --provider=postgres` | The same comparison on the PostgreSQL path. Each runtime gets its own schema. |
+| `pnpm runtime:business-parity` | Run the same **business journey** (follow, comment, private message, read back, withdraw, unfollow) against both runtimes and compare the state each one leaves behind. |
+| `pnpm runtime:business-parity --provider=postgres` | The same journey on the PostgreSQL path. Each runtime gets its own schema. |
 
 Three rules govern the pilot:
 
@@ -251,6 +253,8 @@ Three rules govern the pilot:
 3. **Tests that assert Node's own behaviour ask for Node.** A handful of tests check `node --test`'s discovery rules, `node --watch`'s crash handling, or the Node version requirement in `preflight`. Those spawn a child with `process.execPath` — which is *Bun* under Bun — so they would be asserting Bun's behaviour against Node's contract. They now ask for Node explicitly (`scripts/lib/node-binary.ts`), and fail loudly when no Node is available rather than skipping.
 
 `pnpm runtime:parity` is the other half: it starts the API twice — once under Node, once under Bun — and sends the same twelve requests (the successful paths plus 401, 404, 405 and a rejected body) to both. It compares status codes, response bodies, the headers that matter and the structured log events. Generated ids, timestamps and durations are normalised away first, because those differ in any two processes and are not behaviour. Latency is printed but never used as a verdict: two runs on two machines have different clocks and different loads, and a threshold there would be a red light that means nothing. Use `pnpm perf:baseline` for performance.
+
+`pnpm runtime:business-parity` asks the other half of the question. `runtime:parity` sends a string of **independent** requests, so it cannot see anything that only exists because of **order**: that following somebody puts them in "accounts you follow", that unfollowing empties that list again, that a withdrawn work keeps the comment, that reading a message drops the unread count. Those are the product's actual promises, and they hold only inside one process, one database and one sequence of requests. So this command starts the API twice — once under Node, once under Bun — gives each its own SQLite file, and walks both through the **same plan**: follow, comment, send a private message, read back, mark read, withdraw the comment, unfollow, and finish with an anonymous reader being refused. It compares the **state each run leaves behind** — the shape of every answer (status, list lengths, key sets, booleans and counts) and the plan's own assertions — rather than the bytes, because tokens, timestamps and ids differ in any two processes. Counts keep their values on purpose: an unread count of 1 on one side and 0 on the other is exactly the difference this command exists to catch.
 
 Bun is not yet the package manager: `bun install` can consume the pnpm lockfile (and applies the three repository patches), but it cannot resolve this repository's dependencies on its own, so pnpm keeps publishing the lockfile and CI still installs with pnpm.
 
@@ -521,7 +525,13 @@ is invisible to the test suite. It was invisible for long enough to reach a
 developer's terminal.
 
 The `bun-pilot` job runs the test suite under Bun's runner, with the same
-file list as Node's, so the two runners cannot disagree about what runs.
+file list as Node's, so the two runners cannot disagree about what runs. It
+also runs `pnpm runtime:business-parity` — once on SQLite and once on
+PostgreSQL — so the **business** layer is compared under both runtimes in CI
+and not only on someone's laptop. The other comparisons in that job
+(`runtime:parity`, `runtime:web-parity`, `runtime:api-wire-parity`) compare
+**answers**; this one compares the **state** each runtime leaves behind, which
+is the only way to see a difference that only exists because of order.
 
 The `windows-capabilities` job measures the two runtimes **on Windows**,
 where the platform's own limits change the answer — a signal cannot be

@@ -8,6 +8,7 @@ import {
   validateStoredCommentContent,
 } from "../domain/comment-content.ts";
 import { isUuid, requiredText } from "../domain/validation.ts";
+import { MY_COMMENTS_LIMIT_DEFAULT, MY_COMMENTS_LIMIT_MAX } from "../domain/interactions.ts";
 import type { TypedPersistenceAdapterContract } from "../application/persistence-ports.ts";
 import { isoDate } from "./sqlite.ts";
 import type { SqliteRow, SqliteRunner } from "./sqlite.ts";
@@ -187,6 +188,62 @@ export function createSqliteEngagementStore(db: SqliteRunner) {
       }
       return roots;
     },
+    /**
+     * The account's own comments, newest first.
+     *
+     * The list is **not** filtered by locale. A comment belongs to the account
+     * that wrote it, not to one edition of the work; the locale only chooses
+     * the title shown next to it, and the title falls back to whatever edition
+     * the work does have so a reader is never left with a blank line where a
+     * work's name should be.
+     *
+     * The cursor is the same sort key every newest-first list in this API uses:
+     * `(created_at, id)` of the last row already shown. It is compared with
+     * `<` and `<=` in the newest-first direction — the opposite of the comment
+     * thread's ascending walk, because this list starts at the newest.
+     */
+    listMyComments({ actorId, locale = "zh-CN", limit = MY_COMMENTS_LIMIT_DEFAULT, cursor = null }) {
+      validateActor(actorId);
+      validateArticleLocale(locale);
+      if (!Number.isInteger(limit) || limit < 1 || limit > MY_COMMENTS_LIMIT_MAX) {
+        throw new ArticleInputError(`limit must be an integer between 1 and ${MY_COMMENTS_LIMIT_MAX}.`);
+      }
+      const at = cursor === null || cursor === undefined ? null : cursor.at;
+      const afterId = cursor === null || cursor === undefined ? null : cursor.id;
+      if ((at !== null && typeof at !== "string") || (afterId !== null && typeof afterId !== "string")) {
+        throw new ArticleInputError("cursor must be {at, id} or null.");
+      }
+      const rows = all(
+        `SELECT c.id, c.article_id, c.parent_comment_id, c.content, c.created_at, c.edited_at,
+                a.slug AS article_slug,
+                CASE WHEN a.deleted_at IS NOT NULL THEN 'deleted' ELSE a.status END AS article_status,
+                COALESCE(preferred.title, fallback.title, '') AS article_title
+           FROM article_comments c
+           JOIN articles a ON a.id = c.article_id
+           LEFT JOIN article_translations preferred
+             ON preferred.article_id = a.id AND preferred.locale = ?
+           LEFT JOIN article_translations fallback
+             ON fallback.article_id = a.id
+            AND fallback.locale = (SELECT MIN(t2.locale) FROM article_translations t2 WHERE t2.article_id = a.id)
+          WHERE c.author_id = ?
+            AND ((? IS NULL) OR c.created_at < ? OR (c.created_at = ? AND c.id < ?))
+          ORDER BY c.created_at DESC, c.id DESC
+          LIMIT ?`,
+        locale, actorId, at, at, at, afterId, limit,
+      );
+      return rows.map((row) => ({
+        id: row.id,
+        articleId: row.article_id,
+        articleSlug: row.article_slug,
+        articleTitle: row.article_title,
+        articleStatus: row.article_status,
+        parentCommentId: row.parent_comment_id ?? null,
+        content: row.content,
+        createdAt: isoDate(row.created_at),
+        editedAt: row.edited_at == null ? null : isoDate(row.edited_at),
+        locale,
+      }));
+    },
     createArticleComment({ slug, locale = "zh-CN", actorId, content, contentBlocks = null, contentBlocksVersion = 0, parentCommentId = null, idempotencyKey = null }) {
       validateActor(actorId); validateArticleSlug(slug); validateArticleLocale(locale);
       const normalizedContent = validateStoredCommentContent({ content, contentBlocks, contentBlocksVersion });
@@ -313,5 +370,5 @@ export function createSqliteEngagementStore(db: SqliteRunner) {
         articleId, limit,
       ).map((row) => String(row.authorId));
     },
-  }) satisfies Pick<TypedPersistenceAdapterContract, "getArticleLikeInfo" | "toggleArticleLike" | "setArticleLike" | "listArticleComments" | "createArticleComment" | "updateArticleComment" | "deleteArticleComment" | "listArticleCommentAuthorIds">;
+  }) satisfies Pick<TypedPersistenceAdapterContract, "getArticleLikeInfo" | "toggleArticleLike" | "setArticleLike" | "listArticleComments" | "listMyComments" | "createArticleComment" | "updateArticleComment" | "deleteArticleComment" | "listArticleCommentAuthorIds">;
 }

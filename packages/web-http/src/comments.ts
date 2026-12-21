@@ -176,3 +176,39 @@ export async function handleCommentUpdateRequest(
     body.text,
   );
 }
+
+/**
+ * Proxy `DELETE /api/comments/:id` — withdrawing a comment (ADR 0072).
+ *
+ * The API has answered `DELETE /api/v1/comments/:id` for a long time, and no
+ * Web surface called it: a reader could correct a comment but never take it
+ * back. The API refuses somebody else's comment with the same answer it gives
+ * for a comment that does not exist, so the withdrawal right is the authorship
+ * and it is not a thing to probe with.
+ *
+ * The body is empty — the verb *is* the withdrawal — and sending one would
+ * suggest the payload carries meaning the API does not read.
+ */
+export async function handleCommentDeleteRequest(
+  request: Request,
+  params: { id: string; locale?: string | null },
+  config: ApiProxyConfig = {},
+): Promise<Response> {
+  if (request.method !== "DELETE") {
+    return errorResponse("METHOD_NOT_ALLOWED", "Only DELETE is supported for a comment.", 405);
+  }
+  const sameOrigin = isSameOriginRequest(request);
+  if (!sameOrigin) {
+    return errorResponse("ORIGIN_REJECTED", "The request origin was rejected.", 403);
+  }
+  const locale = params.locale?.trim() || COMMENT_DEFAULT_LOCALE;
+  if (!COMMENT_ID_PATTERN.test(params.id) || !isCommentLocale(locale)) {
+    return errorResponse("BAD_USER_INPUT", "Invalid comment id or locale.", 400);
+  }
+  return forwardAuthoringRequest(
+    request,
+    "api/v1/comments/" + encodeURIComponent(params.id) + "?locale=" + encodeURIComponent(locale),
+    "DELETE",
+    config,
+  );
+}

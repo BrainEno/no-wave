@@ -3,6 +3,11 @@ import { MAX_QUERY_LENGTH, authenticatedActorId, authenticatedUser, authenticate
 import { normalizeProfileWriteBody, normalizeRoleWriteBody } from "../bodies.ts";
 import { heldTargetIds, maskHeldProfile } from "../moderation-holds.ts";
 import { directoryReadOptions } from "../directory-read.ts";
+import {
+  FOLLOW_GRAPH_LIMIT_DEFAULT,
+  FOLLOW_GRAPH_LIMIT_MAX,
+  isInteractionRelation,
+} from "../../../domain/interactions.ts";
 
 /** Current-user, profile, session and follow-graph endpoints
  * (`me`, `me.profile`, `me.session`, `users*`). */
@@ -400,7 +405,18 @@ const IDENTITY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
     const userId = decodeUserId(routeParams.userId);
     const relation = routeParams.relation;
     const locale = parseLocale(url);
-    const limit = parseInteger(url.searchParams, "limit", 50, 1, 100);
+    // The page size is the follow graph's own limit, the same one the
+    // account's own graph uses (`/api/v1/me/following`). One number, so the
+    // two answers cannot disagree about how long a page is.
+    const limit = parseInteger(url.searchParams, "limit", FOLLOW_GRAPH_LIMIT_DEFAULT, 1, FOLLOW_GRAPH_LIMIT_MAX);
+    // The relation is a name, not a hint. A name outside the vocabulary is
+    // refused rather than answered as the *other* relation — an unknown
+    // relation that fell through to `following` would look like an answer
+    // about somebody's followers.
+    if (!isInteractionRelation(relation)) {
+      sendBadInput(response, "Invalid follow relation.");
+      return;
+    }
     if (!userId || !locale || limit === null) {
       sendBadInput(response, "Invalid user ID, locale, or limit query parameter.");
       return;

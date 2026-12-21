@@ -566,6 +566,35 @@ export const SCHEMAS: Readonly<Record<string, JsonSchema>> = Object.freeze({
     },
   },
 
+  /**
+   * One of the authenticated account's own comments.
+   *
+   * The work's slug and status travel with the comment so a client can show
+   * where the comment is and whether the work is still there without a second
+   * request per row. A comment whose work was withdrawn keeps its place in the
+   * list — the comment is not lost with the work — and says so through
+   * `articleStatus`.
+   */
+  MyComment: {
+    type: "object",
+    required: ["id", "articleId", "articleSlug", "articleTitle", "articleStatus", "content", "createdAt", "editedAt", "locale"],
+    properties: {
+      id: TEXT,
+      articleId: TEXT,
+      articleSlug: TEXT,
+      articleTitle: TEXT,
+      articleStatus: { type: "string", enum: ["draft", "published", "deleted"] },
+      parentCommentId: nullable(TEXT),
+      content: { type: "string", description: "Plain-text rendering that matches the versioned blocks." },
+      createdAt: TIMESTAMP,
+      editedAt: {
+        ...NULLABLE_TIMESTAMP,
+        description: "When the author last corrected the text, or `null` for a comment as written.",
+      },
+      locale: { type: "string", enum: LOCALES },
+    },
+  },
+
   Taxonomy: {
     type: "object",
     required: ["id", "kind", "slug", "name", "locale"],

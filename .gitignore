@@ -45,3 +45,6 @@ packages/web-ui/src/styles/.font-staging-*/
 # and removes them; an interrupted run must not leave one to be committed.
 **/lint-fixture-*.ts
 **/lint-fixture-*.tsx
+
+# Local sandbox toolchain (Node 24 / Bun) provisioned for offline verification.
+.toolchain/

@@ -1,7 +1,7 @@
 import { homePath, type Locale } from "./content.ts";
 import { localeQuery } from "./locale-query.ts";
 
-export type LocalePage = "home" | "article" | "tag" | "archive" | "authors" | "author" | "categories" | "category" | "tags" | "search" | "feed" | "messages" | "conversation" | "notifications" | "reading-list";
+export type LocalePage = "home" | "article" | "tag" | "archive" | "authors" | "author" | "categories" | "category" | "tags" | "search" | "feed" | "interactions" | "messages" | "conversation" | "notifications" | "reading-list";
 export type LocaleDestination = Readonly<{ href: string; page: LocalePage; exact: boolean }>;
 const LOCAL_ORIGIN = "https://navigation.no-wave.invalid";
 const SEGMENT_LIMIT = 300;
@@ -12,6 +12,16 @@ export function localeOf(pathname: string): Locale {
 
 export function notificationInboxPath(locale: Locale): string {
   return locale === "en" ? "/en/notifications" : "/notifications";
+}
+
+/**
+ * 我的互动 — the account's own side of 关注 and 评论 (ADR 0072).
+ *
+ * The page is private and locale-addressed like every other page on the site,
+ * so the English edition lives under `/en/`.
+ */
+export function interactionsPath(locale: Locale): string {
+  return locale === "en" ? "/en/interactions" : "/interactions";
 }
 
 function localAddress(value: string): URL | null {
@@ -44,6 +54,9 @@ function pageFor(parts: readonly string[], sameLocale: boolean): { page: LocaleP
       case "tags": return { page: "tags", bare, exact: true };
       case "search": return { page: "search", bare, exact: true };
       case "feed": return { page: "feed", bare, exact: true };
+      // 我的互动 — the account's own side of 关注 and 评论. A private page
+      // like every other one, so the English edition lives under `/en/`.
+      case "interactions": return { page: "interactions", bare, exact: true };
       case "messages": return { page: "messages", bare, exact: true };
       case "notifications": return { page: "notifications", bare, exact: true };
       case "reading-list": return { page: "reading-list", bare, exact: true };

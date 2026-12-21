@@ -45,6 +45,7 @@ const PRIVATE_PAGES = [
   "admin.featured",
   "feed",
   "forgot-password",
+  "interactions",
   "messages",
   "messages.$id",
   "notifications",

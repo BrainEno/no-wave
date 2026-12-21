@@ -228,8 +228,10 @@ test("the route table is the API's own, and the scan reaches it", () => {
   // the messaging semantics (ADR 0070) added their five: withdrawing a
   // message, the block list, one block, the receiving preferences and the
   // account's own deactivation — and the account lifecycle audit (ADR 0071)
-  // added the operator's read of it.
-  assert.equal(REST_ROUTES.length, 76);
+  // added the operator's read of it. The account's own interaction lists
+  // (ADR 0072) added three more: who this account follows, who follows it,
+  // and the comments it wrote.
+  assert.equal(REST_ROUTES.length, 79);
   const scan = scanUpstream(REPOSITORY_ROOT, UPSTREAM_SOURCE_ROOTS);
   const matched = new Set<string>();
   for (const call of scan.calls) {

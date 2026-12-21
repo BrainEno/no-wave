@@ -1,4 +1,5 @@
 import { assertReadRateLimitsCoverRoutes, assertWriteRateLimitsCoverRoutes } from "../../application/rate-limit.ts";
+import { INTERACTION_RELATIONS } from "../../domain/interactions.ts";
 
 /**
  * Declarative REST route table.
@@ -49,7 +50,11 @@ const param = (name: string, values?: readonly string[]): RouteSegment =>
   values ? { kind: "param", name, values } : { kind: "param", name };
 
 const AUTH_ACTIONS = ["register", "login", "refresh", "logout", "forgot-password", "reset-password", "verify-email", "reactivate"] as const;
-const RELATIONS = ["followers", "following"] as const;
+// The two directions of a follow relationship. The vocabulary lives in the
+// domain (`domain/interactions.ts`) because the same two words name the same
+// two relations in the account's own graph (`/api/v1/me/following` and
+// `/api/v1/me/followers`) and in the public one — one definition, not two.
+const RELATIONS = INTERACTION_RELATIONS;
 
 export const REST_ROUTES: readonly RestRoute[] = Object.freeze([
   { id: "health", methods: ["GET"], segments: [literal("health")] },
@@ -69,6 +74,13 @@ export const REST_ROUTES: readonly RestRoute[] = Object.freeze([
   { id: "me.password", methods: ["PUT"], segments: [literal("me"), literal("password")] },
   { id: "me.email", methods: ["PUT"], segments: [literal("me"), literal("email")] },
   { id: "me.liked-articles", methods: ["GET"], segments: [literal("me"), literal("liked-articles")] },
+  // 我的互动 — the account's own side of 关注 and 评论. The account is the
+  // server's answer: every route here takes the actor from the verified
+  // session, so a client cannot ask for somebody else's graph by naming an
+  // id (ADR 0072).
+  { id: "me.following", methods: ["GET"], segments: [literal("me"), literal("following")] },
+  { id: "me.followers", methods: ["GET"], segments: [literal("me"), literal("followers")] },
+  { id: "me.comments", methods: ["GET"], segments: [literal("me"), literal("comments")] },
   { id: "me.articles", methods: ["GET"], segments: [literal("me"), literal("articles")] },
   { id: "me.article-catalogue", methods: ["GET"], segments: [literal("me"), literal("article-catalogue")] },
   { id: "me.article-catalogue-item", methods: ["GET"], segments: [literal("me"), literal("article-catalogue"), param("id")] },

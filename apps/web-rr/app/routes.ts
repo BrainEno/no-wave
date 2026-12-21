@@ -57,6 +57,11 @@ export default [
   route("en/messages", "routes/messages.tsx", { id: "en-messages" }),
   route("messages/:id", "routes/messages.$id.tsx"),
   route("en/messages/:id", "routes/messages.$id.tsx", { id: "en-message-thread" }),
+  // 我的互动（ADR 0072）：关注与评论的「我的」一面。和 /feed、/messages 一样的
+  // 私有页模式——loader 只按 session marker 决定是否重定向，内容由浏览器带着
+  // 自己的 cookie 去取。
+  route("interactions", "routes/interactions.tsx"),
+  route("en/interactions", "routes/interactions.tsx", { id: "en-interactions" }),
   route("articles/:slug", "routes/article.tsx"),
   route("en/articles/:slug", "routes/article.tsx", { id: "en-article" }),
   route("sign-in", "routes/sign-in.tsx"),
@@ -168,6 +173,11 @@ route("api/authoring/notifications/:id/read", "routes/api.authoring.notification
   route("api/authoring/blocks/:userId", "routes/api.blocks.$userId.ts", { id: "authoring-block-item" }),
   route("api/authoring/message-preferences", "routes/api.message-preferences.ts", { id: "authoring-message-preferences" }),
   route("api/authoring/me/deactivation", "routes/api.me.deactivation.ts", { id: "authoring-me-deactivation" }),
+  // 我的互动（ADR 0072）：账户自己的关注图与评论。必须登记，否则模块只是躺在
+  // routes/ 下的普通文件——#201 的收藏正是这样漏掉的。
+  route("api/authoring/interactions/following", "routes/api.interactions.following.ts"),
+  route("api/authoring/interactions/followers", "routes/api.interactions.followers.ts"),
+  route("api/authoring/interactions/comments", "routes/api.interactions.comments.ts"),
   route("api/media/:id", "routes/api.media.ts"),
   route("api/authoring/media", "routes/api.authoring.media.ts"),
   // One asset is deleted by id; the collection is both the upload target and the

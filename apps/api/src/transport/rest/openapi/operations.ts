@@ -707,6 +707,47 @@ export const OPERATIONS: Readonly<Record<string, OperationMetadata>> = Object.fr
     response: { description: "Published work from followed authors.", data: "Article", array: true },
   },
 
+  /* ----- 我的互动: the account's own side of 关注 and 评论 ----------------- */
+
+  "GET me.following": {
+    summary: "The accounts the signed-in account follows",
+    description:
+      "The account's own follow graph. The account is the server's answer: the caller cannot name somebody else's graph, because the endpoint takes no id. Following nobody returns an empty list.",
+    security: "session",
+    tags: ["identity"],
+    query: [localeParameter(), limitParameter(50)],
+    response: { description: "Complete profiles of the accounts the actor follows.", data: "AuthorProfile", array: true },
+  },
+
+  "GET me.followers": {
+    summary: "The accounts that follow the signed-in account",
+    description:
+      "The other direction of the same graph. `isFollowing` on each row is the viewer's state *towards* that account — whether the viewer follows them back — not whether they follow the viewer.",
+    security: "session",
+    tags: ["identity"],
+    query: [localeParameter(), limitParameter(50)],
+    response: { description: "Complete profiles of the accounts that follow the actor.", data: "AuthorProfile", array: true },
+  },
+
+  "GET me.comments": {
+    summary: "The comments the signed-in account wrote",
+    description:
+      "The account's own comments, newest first. The work's slug and status travel with each row, so a client can show where a comment is and whether the work is still there without a second request per row. The `locale` chooses the edition the title is read in; it does not filter the list.",
+    security: "session",
+    tags: ["articles"],
+    query: [
+      localeParameter(),
+      limitParameter(20),
+      {
+        name: "cursor",
+        description:
+          "Opaque `base64url(\"<createdAt>|<id>\")` of the last comment already seen, in the newest-first order. An empty page is the end of the list.",
+        schema: { type: "string" },
+      },
+    ],
+    response: { description: "The actor's own comments.", data: "MyComment", array: true },
+  },
+
   "GET featured": {
     summary: "The editorial shelf",
     security: "optional-session",

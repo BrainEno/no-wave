@@ -1,5 +1,5 @@
 import { useChromeOverlays } from "@/lib/use-chrome-overlays.ts";
-import { alternatePath, localeDestination, localeOf, notificationInboxPath } from "@/lib/locale-navigation.ts";
+import { alternatePath, interactionsPath, localeDestination, localeOf, notificationInboxPath } from "@/lib/locale-navigation.ts";
 import { NotificationProvider, useNotifications } from "./notification-provider.tsx";
 import { notificationEntries } from "@/lib/notification-controller.ts";
 import { notificationProblemText, notificationSummary } from "@/lib/notification-feedback.ts";
@@ -405,6 +405,8 @@ function SiteChromeContent({ children }: { children: ReactNode }) {
         <Link href={navTopics}>{ui.nav.topics}</Link>
         <Link href="/write">{ui.nav.write}</Link>
         <Link href="/account">{ui.nav.account}</Link>
+        {/* 我的互动（ADR 0072）：关注图与「我写的评论」在同一页。 */}
+        <Link href={interactionsPath(locale)}>{ui.interactions.eyebrow}</Link>
         <Link href={readingListPath(locale)}>{readingShelfCopy(locale).title}</Link>
         <Link href={searchHref}>{ui.nav.search}</Link>
         {/* The accessible name has to contain the visible text (WCAG 2.5.3):

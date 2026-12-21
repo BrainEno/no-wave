@@ -121,6 +121,7 @@ export {
   COMMENT_SLUG_PATTERN,
   commentsRequestPath,
   handleArticleCommentsRequest,
+  handleCommentDeleteRequest,
   handleCommentUpdateRequest,
   isCommentLocale,
 } from "./comments.ts";
@@ -159,6 +160,22 @@ export {
   isFeedLocale,
   parseFeedInteger,
 } from "./feed.ts";
+export {
+  INTERACTION_COMMENTS_DEFAULT_LIMIT,
+  INTERACTION_COMMENTS_MAX_LIMIT,
+  INTERACTION_CURSOR_PATTERN,
+  INTERACTION_DEFAULT_LOCALE,
+  INTERACTION_EXPECTED_ACTOR_HEADER,
+  INTERACTION_GRAPH_DEFAULT_LIMIT,
+  INTERACTION_GRAPH_MAX_LIMIT,
+  INTERACTION_LOCALES,
+  INTERACTION_RELATIONS,
+  handleMyCommentsRequest,
+  handleMyFollowGraphRequest,
+  interactionGraphPath,
+  myCommentsPath,
+  parseInteractionLimit,
+} from "./interactions.ts";
 export {
   CONVERSATIONS_MAX_LIMIT,
   CONVERSATION_ID_PATTERN,

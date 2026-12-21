@@ -43,6 +43,7 @@
     "test:bun": "bun scripts/test-bun.ts web-http",
     "test:bun:full": "bun scripts/test-bun.ts root",
     "runtime:parity": "node scripts/runtime-parity.ts",
+    "runtime:business-parity": "node scripts/runtime-business-parity.ts",
     "runtime:web-parity": "node scripts/runtime-web-parity.ts",
     "runtime:api-wire-parity": "node scripts/runtime-api-wire-parity.ts",
     "runtime:web-wire-parity": "node scripts/runtime-web-wire-parity.ts",
