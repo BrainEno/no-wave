@@ -490,6 +490,32 @@ jobs:
         run: pnpm runtime:parity --provider=postgres
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/no_wave_test
+      # The **business** layer under both runtimes: one real scenario — an
+      # author publishes, a reader follows, comments and sends a private
+      # message, the comment is withdrawn, the conversation is read — driven
+      # against two live API processes, one per runtime, and the **final
+      # state** is compared rather than the individual answers (ADR 0072).
+      #
+      # The checks above compare *answers*: the same request into two
+      # processes, and the two replies have to match. That cannot see a bug
+      # where both runtimes answer correctly but leave the database in a
+      # different shape — a write that lands in one runtime and not the
+      # other, or a withdrawal that hides the row in one and not the other.
+      # The business layer is where such a bug lives, so it has to be
+      # compared where it lives: by reading the state back after the whole
+      # scenario, not by reading the answers as they arrive.
+      - name: Compare the business layer under Node and Bun
+        run: pnpm runtime:business-parity
+      # The same business scenario on the PostgreSQL path. The two providers
+      # have to agree on the same semantics — the withdrawn comment, the
+      # withdrawn work, the cursor — and the only way to see that is to run
+      # the identical scenario against both and compare what is left behind.
+      # Each runtime gets its own schema, so the data is the same and only
+      # the runtime and the provider differ.
+      - name: Compare the business layer under Node and Bun on PostgreSQL
+        run: pnpm runtime:business-parity --provider=postgres
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/no_wave_test
       # The **capability table** under both runtimes: every claim in
       # `scripts/lib/runtime-capabilities.ts` is measured again and compared
       # against what the table says. The table used to be prose — "measured on

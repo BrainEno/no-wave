@@ -12,8 +12,9 @@ import {
 } from "../domain/comment-content.ts";
 import { ArticleAuthorizationError, ArticleInputError, ArticleNotFoundError, IdempotencyConflictError } from "../domain/errors.ts";
 import { isUuid, requiredText } from "../domain/validation.ts";
+import { MY_COMMENTS_LIMIT_DEFAULT, MY_COMMENTS_LIMIT_MAX } from "../domain/interactions.ts";
 import { migrationEntityKey, type CapturedChange } from "./postgres-provider-migration-capture.ts";
-import { mapArticleComment, readArticleLikeInfo, requestHash } from "./postgres-shared.ts";
+import { mapArticleComment, isoDate, isoDateOrNull, readArticleLikeInfo, requestHash } from "./postgres-shared.ts";
 import { createMigrationTransactionId } from "./provider-migration-journal.ts";
 import type { PostgresStoreContext } from "./postgres-shared.ts";
 import type { TypedPersistenceAdapterContract } from "../application/persistence-ports.ts";
@@ -200,6 +201,65 @@ export function createPostgresEngagementStore(ctx: PostgresStoreContext) {
         }
       }
       return roots;
+    },
+
+    /**
+     * The account's own comments, newest first.
+     *
+     * The list is **not** filtered by locale. A comment belongs to the account
+     * that wrote it, not to one edition of the work; the locale only chooses
+     * the title shown next to it, and the title falls back to whatever edition
+     * the work does have so a reader is never left with a blank line where a
+     * work's name should be.
+     *
+     * The cursor names the last row already shown and the next page starts
+     * strictly before it, with `id` breaking a tie inside one millisecond.
+     * `date_trunc('milliseconds', …)` keeps "the place the cursor names" and
+     * "the value compared" the same value, the way the comment thread does.
+     */
+    async listMyComments({ actorId, locale = "zh-CN", limit = MY_COMMENTS_LIMIT_DEFAULT, cursor = null }) {
+      requiredText("actorId", actorId, 300);
+      validateArticleLocale(locale);
+      if (!Number.isInteger(limit) || limit < 1 || limit > MY_COMMENTS_LIMIT_MAX) {
+        throw new ArticleInputError(`limit must be an integer between 1 and ${MY_COMMENTS_LIMIT_MAX}.`);
+      }
+      const at = cursor === null || cursor === undefined ? null : cursor.at;
+      const afterId = cursor === null || cursor === undefined ? null : cursor.id;
+      if ((at !== null && typeof at !== "string") || (afterId !== null && typeof afterId !== "string")) {
+        throw new ArticleInputError("cursor must be {at, id} or null.");
+      }
+      const rows = await sql.unsafe(
+        `SELECT c.id, c.article_id, c.parent_comment_id, c.content, c.created_at, c.edited_at,
+                a.slug AS article_slug,
+                CASE WHEN a.deleted_at IS NOT NULL THEN 'deleted' ELSE a.status END AS article_status,
+                COALESCE(preferred.title, fallback.title, '') AS article_title
+           FROM article_comments AS c
+           JOIN articles AS a ON a.id = c.article_id
+           LEFT JOIN article_translations AS preferred
+             ON preferred.article_id = a.id AND preferred.locale = $1
+           LEFT JOIN article_translations AS fallback
+             ON fallback.article_id = a.id
+            AND fallback.locale = (SELECT MIN(t2.locale) FROM article_translations AS t2 WHERE t2.article_id = a.id)
+          WHERE c.author_id = $2
+            AND ($3::timestamptz IS NULL
+              OR c.created_at < date_trunc('milliseconds', $3::timestamptz)
+              OR (c.created_at = date_trunc('milliseconds', $3::timestamptz) AND c.id < $4::uuid))
+          ORDER BY c.created_at DESC, c.id DESC
+          LIMIT $5`,
+        [locale, actorId, at, afterId, limit],
+      );
+      return rows.map((row) => ({
+        id: row.id,
+        articleId: row.article_id,
+        articleSlug: row.article_slug,
+        articleTitle: row.article_title,
+        articleStatus: row.article_status,
+        parentCommentId: row.parent_comment_id ?? null,
+        content: row.content,
+        createdAt: isoDate(row.created_at),
+        editedAt: isoDateOrNull(row.edited_at),
+        locale,
+      }));
     },
 
     async createArticleComment({ slug, locale = "zh-CN", actorId, content, contentBlocks = null, contentBlocksVersion = 0, parentCommentId = null, idempotencyKey = null }) {
@@ -391,5 +451,5 @@ export function createPostgresEngagementStore(ctx: PostgresStoreContext) {
       return rows.map((row) => String(row.author_id));
     },
 
-  }) satisfies Pick<TypedPersistenceAdapterContract, "getArticleLikeInfo" | "toggleArticleLike" | "setArticleLike" | "listArticleComments" | "createArticleComment" | "updateArticleComment" | "deleteArticleComment" | "listArticleCommentAuthorIds">;
+  }) satisfies Pick<TypedPersistenceAdapterContract, "getArticleLikeInfo" | "toggleArticleLike" | "setArticleLike" | "listArticleComments" | "listMyComments" | "createArticleComment" | "updateArticleComment" | "deleteArticleComment" | "listArticleCommentAuthorIds">;
 }

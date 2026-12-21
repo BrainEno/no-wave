@@ -10,7 +10,7 @@ Status: active
 **结论（摘要）**：
 
 - **路由级覆盖 30/30**：Flutter 客户端调用的 30 个 `client.*Json` 调用点，每一个都能在 `apps/api/src/transport/rest/routes.ts` 的路由表里找到对应项，且请求/响应字段与 `apps/api` 的序列化器一致。
-- **当前前端无缺口**：两个前端通过 `packages/web-http` 只使用 9 个接口族，全部已实现。
+- **当前前端无缺口**：两个前端通过 `packages/web-http` 使用 16 个接口族，全部已实现。
 - **真实缺口 4 项 + 2 项观察**：见下方「缺口清单」。P1（登录状态下修改密码）、P2（修改邮箱）、P3（媒体 `src` 语义 + API 侧别名）、P5（路径位寻址的命名与文档）**均已关闭**；只剩 P4（孤儿媒体回收）需要你先定策略。
 
 **检查方法（以及没有做什么）**：静态交叉核对。把 Flutter 客户端 `lib/core/nowave/nowave_api_client.dart` 与 5 个 remote data source 里的全部调用点逐一列出，再对照 `routes.ts`（43 个 route id）、对应 handler、`bodies.ts` 的字段级校验、以及 `http.ts` 的分页与长度上限。**沙箱内没有 Flutter/Dart 工具链，因此没有运行客户端，也没有做客户端与服务端的联调**；下面每条结论都对应到具体文件与行号，凡是没跑过的检查都会明确标注。
@@ -72,7 +72,13 @@ Status: active
 
 ## 当前前端（apps/web-rr + packages/web-ui）的需求覆盖
 
-两个前端只通过 `packages/web-http` 访问 15 个接口族：`me`、`me/feed`、`me/email-verification`、`me/media`、`me/notifications*`、`me/sessions*`、`articles*`、`articles/:slug/comments`、`articles/:slug/like`、`users/:userId/follow`、`authors/:userId`、`conversations*`（收件箱、会话、消息分页及发送）、`auth/*`。全部已实现，**没有缺口**。唯一的共同注意事项是 P3。
+两个前端只通过 `packages/web-http` 访问 16 个接口族：`me`、`me/feed`、`me/email-verification`、`me/media`、`me/notifications*`、`me/sessions*`、`me/following`、`me/followers`、`me/comments`、`articles*`、`articles/:slug/comments`、`articles/:slug/like`、`users/:userId/follow`、`authors/:userId`、`conversations*`（收件箱、会话、消息分页及发送）、`auth/*`。全部已实现，**没有缺口**。唯一的共同注意事项是 P3。
+
+**`me/following`、`me/followers`、`me/comments`（我的互动）已接入**（ADR 0072）：服务端这三个端点**不接受账户 id**，账户来自已验证的会话——与 `me.feed` 同一条规则、同一个理由：读者自己的关系图只属于那个读者。共享行为在 `packages/web-http/src/interactions.ts`（`handleMyFollowGraphRequest` / `handleMyCommentsRequest`：只收 GET、locale/limit/cursor 在边缘校验、cookie 转 Bearer 转发），`apps/web-rr` 侧是三个资源路由。页面是 `/interactions` 与 `/en/interactions`，走和 `/account`、`/feed` 相同的私有页模式——loader 只决定渲染外壳还是跳登录，列表由浏览器带 cookie 取。
+
+代理会带一个**钉住的账户**前置条件头（`x-expected-interaction-actor`），BFF 用**同一个**令牌对着 `/me` 核对；不匹配时回答 `409 ACCOUNT_CHANGED`，而不是把另一个账户的行显示出来。信箱那一套用的是同一个前置条件的另一个名字（`x-expected-messaging-actor`），两者现在共用 `packages/web-http/src/expected-actor.ts` 里的同一个实现。
+
+`me.comments` 的每一行带着作品的 `articleSlug`、`articleTitle` 与 `articleStatus`：客户端能显示「这条评论在哪里」与「那篇作品还在不在」，不必为每一行再发一次请求。**作品被撤回时评论仍在，`articleStatus` 是 `deleted`**——撤回的是作品的公开地址，不是读者写的字。
 
 **`conversations*`（私信）读写已接入**（#198）：共享行为在 `packages/web-http/src/messages.ts`。读侧提供收件箱、会话头和消息分页，写侧提供 `POST /conversations` 与 `POST /conversations/:id/messages`；会话 ID、分页参数、参与者及消息正文在边缘校验。页面为 `/messages` 与 `/messages/:id`，作者主页也提供预填收件人的入口。目前页面只发起一对一对话，API 和代理仍支持最多 20 个传入参与者。输入用户 ID 时需要核对：现有 API 不验证 ID 一定对应已存在的用户。
 

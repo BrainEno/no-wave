@@ -5496,6 +5496,101 @@
         ]
       }
     },
+    "/api/v1/me/comments": {
+      "get": {
+        "tags": [
+          "articles"
+        ],
+        "summary": "The comments the signed-in account wrote",
+        "operationId": "me.comments.get",
+        "responses": {
+          "200": {
+            "description": "The actor's own comments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MyComment"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "The account's own comments, newest first. The work's slug and status travel with each row, so a client can show where a comment is and whether the work is still there without a second request per row. The `locale` chooses the edition the title is read in; it does not filter the list.",
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "description": "Language edition to read. Defaults to `zh-CN` when absent.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "zh-CN",
+                "zh-TW",
+                "en"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size, 1–100. Defaults to 20.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Opaque `base64url(\"<createdAt>|<id>\")` of the last comment already seen, in the newest-first order. An empty page is the end of the list.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/me/deactivation": {
       "post": {
         "tags": [
@@ -5784,6 +5879,178 @@
               "minimum": 0,
               "maximum": 100000,
               "default": 0
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/me/followers": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "The accounts that follow the signed-in account",
+        "operationId": "me.followers.get",
+        "responses": {
+          "200": {
+            "description": "Complete profiles of the accounts that follow the actor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AuthorProfile"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "The other direction of the same graph. `isFollowing` on each row is the viewer's state *towards* that account — whether the viewer follows them back — not whether they follow the viewer.",
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "description": "Language edition to read. Defaults to `zh-CN` when absent.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "zh-CN",
+                "zh-TW",
+                "en"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size, 1–100. Defaults to 50.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/me/following": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "The accounts the signed-in account follows",
+        "operationId": "me.following.get",
+        "responses": {
+          "200": {
+            "description": "Complete profiles of the accounts the actor follows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AuthorProfile"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "The account's own follow graph. The account is the server's answer: the caller cannot name somebody else's graph, because the endpoint takes no id. Following nobody returns an empty list.",
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "description": "Language edition to read. Defaults to `zh-CN` when absent.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "zh-CN",
+                "zh-TW",
+                "en"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size, 1–100. Defaults to 50.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
             }
           }
         ]
@@ -10241,6 +10508,80 @@
             "items": {
               "$ref": "#/components/schemas/Comment"
             }
+          }
+        }
+      },
+      "MyComment": {
+        "type": "object",
+        "required": [
+          "id",
+          "articleId",
+          "articleSlug",
+          "articleTitle",
+          "articleStatus",
+          "content",
+          "createdAt",
+          "editedAt",
+          "locale"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "articleId": {
+            "type": "string"
+          },
+          "articleSlug": {
+            "type": "string"
+          },
+          "articleTitle": {
+            "type": "string"
+          },
+          "articleStatus": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "deleted"
+            ]
+          },
+          "parentCommentId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "content": {
+            "type": "string",
+            "description": "Plain-text rendering that matches the versioned blocks."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "editedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the author last corrected the text, or `null` for a comment as written."
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "zh-CN",
+              "zh-TW",
+              "en"
+            ]
           }
         }
       },

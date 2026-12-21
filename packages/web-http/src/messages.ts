@@ -3,6 +3,7 @@ import { readLimitedJson } from "./body.ts";
 import { errorResponse } from "./http.ts";
 import { clearedTokenCookieHeaders } from "./cookies.ts";
 import { forwardAuthoringRequest } from "./forward.ts";
+import { expectedActorFrom } from "./expected-actor.ts";
 import { isSameOriginRequest } from "./policy.ts";
 
 /** Browser-facing conversation reads and writes. The API remains responsible
@@ -26,18 +27,15 @@ export const CONVERSATION_ID_PATTERN =
 /** A restrictive same-origin precondition, never a source of authenticated identity. */
 export const MESSAGING_EXPECTED_ACTOR_HEADER = "x-expected-messaging-actor";
 
+/**
+ * The pinned account of a private messaging page.
+ *
+ * The parsing itself lives in `./expected-actor.ts`, because the interaction
+ * surface pins the same account for a different page and the two must not
+ * drift apart; only the header name is this surface's own.
+ */
 function expectedMessagingActor(request: Request): { actorId?: string; response?: Response } {
-  const raw = request.headers.get(MESSAGING_EXPECTED_ACTOR_HEADER);
-  if (raw === null) return {};
-  const invalid = () => ({ response: errorResponse("BAD_USER_INPUT", "Invalid expected messaging account.", 400) });
-  // Encode IDs as one URI component, just as the article actor precondition
-  // does. This preserves Unicode/percent/space IDs without accepting a comma-
-  // coalesced duplicate header or silently dropping a malformed precondition.
-  if (raw.length > 3600 || !/^(?:[A-Za-z0-9_.!~*'()-]|%[0-9a-f]{2})+$/i.test(raw)) return invalid();
-  let actorId: string;
-  try { actorId = decodeURIComponent(raw); } catch { return invalid(); }
-  if (!actorId || actorId.length > 300 || actorId.trim() !== actorId || /[\u0000-\u001f\u007f]/u.test(actorId)) return invalid();
-  return { actorId };
+  return expectedActorFrom(request, MESSAGING_EXPECTED_ACTOR_HEADER, "Invalid expected messaging account.");
 }
 
 /** The inbox page size the API defaults to, and its ceiling. */

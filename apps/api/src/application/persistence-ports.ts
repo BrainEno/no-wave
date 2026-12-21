@@ -54,7 +54,7 @@ export const persistencePortMethods = Object.freeze({
   engagement: Object.freeze([
     "getArticleLikeInfo", "toggleArticleLike", "setArticleLike",
     "listArticleComments", "createArticleComment", "updateArticleComment", "deleteArticleComment",
-    "listArticleCommentAuthorIds",
+    "listArticleCommentAuthorIds", "listMyComments",
   ] as const),
   moderation: Object.freeze([
     "createModerationReport", "getModerationReport", "listModerationCases", "getModerationCase",
@@ -169,6 +169,32 @@ export type StoredArticleComment = {
   /** When the author last corrected the text, or `null` for a comment as written. */
   editedAt: string | null;
   locale: string; replies: StoredArticleComment[];
+};
+/**
+ * One of the account's own comments, with the work it belongs to.
+ *
+ * The work's **slug and status** travel with the comment because a list of
+ * comments without them cannot be acted on: the reader needs to know where the
+ * comment is, and whether the work is still there. A deleted work keeps its
+ * slug — the comment is not lost with it — but its status says the page it
+ * pointed at is no longer there.
+ *
+ * `articleTitle` is the title in the requested locale when the work has one,
+ * and the title in whatever locale it does have otherwise. An empty string
+ * means the work has no title at all, which is not the same as "no title in
+ * this locale".
+ */
+export type StoredMyComment = {
+  id: string;
+  articleId: string;
+  articleSlug: string;
+  articleTitle: string;
+  articleStatus: string;
+  parentCommentId: string | null;
+  content: string;
+  createdAt: string;
+  editedAt: string | null;
+  locale: string;
 };
 export type StoredMessage = {
   id: string; conversationId: string; senderId: string; body: string;
@@ -389,6 +415,20 @@ export type UpdateArticleCommentInput = {
 };
 export type DeleteArticleCommentInput = { commentId: string; actorId: string };
 export type ArticleCommentAuthorIdsInput = { articleId: string; limit?: number };
+/**
+ * The account's own comments, newest first.
+ *
+ * `locale` chooses the edition of the work the comment belongs to; it does
+ * not filter the list. A reader's comment is their comment whatever language
+ * the work they wrote it on is read in, so the list keeps every comment and
+ * only uses the locale to pick the title it shows next to it.
+ */
+export type ListMyCommentsInput = {
+  actorId: string;
+  locale?: string;
+  limit?: number;
+  cursor?: { at: string; id: string } | null;
+};
 export type CreateConversationInput = {
   actorId: string; participantIds: string[]; idempotencyKey?: string | null;
 };
@@ -566,6 +606,14 @@ export type EngagementPersistencePort = {
   updateArticleComment(input: UpdateArticleCommentInput): PersistenceResult<StoredArticleComment | null>;
   deleteArticleComment(input: DeleteArticleCommentInput): PersistenceResult<boolean>;
   listArticleCommentAuthorIds(input: ArticleCommentAuthorIdsInput): PersistenceResult<string[]>;
+  /**
+   * The account's own comments, newest first.
+   *
+   * This is the **account's** list, not a work's: the caller is the author of
+   * every row it gets back, and the store answers nothing about anybody
+   * else's comments.
+   */
+  listMyComments(input: ListMyCommentsInput): PersistenceResult<StoredMyComment[]>;
 };
 
 /** The kinds of target a report can name. */

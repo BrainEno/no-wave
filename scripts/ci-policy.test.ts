@@ -204,6 +204,37 @@ test("the Bun gate runs the Web group, so a Web-only incompatibility cannot hide
   assert.match(job, /runtime:web-parity/);
 });
 
+test("the Bun gate compares the business layer under both runtimes", () => {
+  // The other comparisons in this job compare **answers**: the same request
+  // into two processes, and the two replies have to match. That cannot see a
+  // bug where both runtimes answer correctly but leave the database in a
+  // different shape — a write that lands under one runtime and not the
+  // other, or a withdrawal that hides the row under one and not the other.
+  // The business layer is where such a bug lives, so it has to be compared
+  // where it lives: by reading the state back after the whole scenario.
+  //
+  // Both providers, because the two providers have to agree on the same
+  // semantics — the withdrawn comment, the withdrawn work, the cursor — and
+  // the only way to see that is to run the identical scenario against both.
+  const job = workflow.slice(
+    workflow.indexOf("  bun-pilot:"),
+    workflow.indexOf("^  [a-z-]+:$", workflow.indexOf("  bun-pilot:") + 20),
+  );
+  assert.ok(job.length > 0, "the bun-pilot job must exist");
+  assert.match(job, /pnpm runtime:business-parity\s*$/m);
+  assert.match(job, /pnpm runtime:business-parity --provider=postgres/);
+  // And the comparison itself has to exist as a command, not only as a
+  // step: a step that names a script nobody wrote fails at run time, in
+  // the job that was supposed to prove the two runtimes agree.
+  const manifest = JSON.parse(
+    readFileSync(new URL("package.json", root), "utf8"),
+  ) as { scripts: Record<string, string> };
+  assert.equal(
+    manifest.scripts["runtime:business-parity"],
+    "node scripts/runtime-business-parity.ts",
+  );
+});
+
 test("the Bun install path is a gate of its own", () => {
   // Bun is a **second package manager** here, not only a second runtime. The
   // claim is only worth something if something checks it, and the three
