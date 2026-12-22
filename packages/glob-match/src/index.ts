@@ -3,13 +3,44 @@ import type { GlobApi, GlobMatcher, GlobOptions, GlobPredicate, GlobResult, Glob
 const { Minimatch } = require("minimatch") as typeof import("minimatch");
 const { Matcher } = require("@isaacs/nonrecursive-glob-match") as typeof import("@isaacs/nonrecursive-glob-match");
 
+/**
+ * Is this a compiled matcher, whatever class the upstream built it with?
+ *
+ * The check is by **shape**, not by class identity, and it has to be.
+ *
+ * `minimatch` used to compile a negated extglob (`!(...)`) into its own
+ * `InstanceOf` matcher and applied the dot rule itself, inverted. It now
+ * compiles it into the non-recursive engine's `Matcher`, and the dot rule
+ * becomes the ordinary one — a `*` does not match a leading dot — so a
+ * pattern like a globstar followed by `!(*.test).ts` stopped matching
+ * `src/.private.ts`.
+ *
+ * The adapter answers that by rebuilding the *segment* with `dot: true`,
+ * which is what picomatch does. To do that it has to recognise the compiled
+ * segment, and recognising it by `instanceof` does not work: **minimatch
+ * 11.0.18 ships a self-contained bundle** that inlines the matching engine
+ * instead of requiring it, so the class it builds is not the class this
+ * package requires — the same file, loaded twice, with two identities.
+ *
+ * A shape check survives that, and survives the next bundling change too.
+ */
+function isCompiledMatcher(
+  value: unknown,
+): value is { pattern: string; options: Record<string, unknown> } {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as { pattern?: unknown; options?: unknown };
+  return typeof candidate.pattern === "string"
+    && typeof candidate.options === "object"
+    && candidate.options !== null;
+}
+
 class ToolMinimatch extends Minimatch {
   override parse(pattern: string): ReturnType<InstanceType<typeof Minimatch>["parse"]> {
     validateClassConstruction(pattern);
     const compiled = super.parse(pattern);
     // Preserve the existing leading-negated-extglob dot behavior per segment,
     // without allowing globstars to traverse hidden parent directories.
-    return compiled instanceof Matcher && !this.options.dot && compiled.pattern.startsWith("!(")
+    return isCompiledMatcher(compiled) && !this.options.dot && compiled.pattern.startsWith("!(")
       ? new Matcher(compiled.pattern, { ...compiled.options, dot: true })
       : compiled;
   }
