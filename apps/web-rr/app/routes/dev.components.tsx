@@ -3,10 +3,8 @@ import devGalleryCssUrl from "../../../../packages/web-ui/src/components/dev/com
 import moderationCssUrl from "../../../../packages/web-ui/src/components/moderation/moderation.css?url";
 import { ComponentGallery } from "@/components/dev/component-gallery.tsx";
 
-import {
-  DEV_GALLERY_HEADERS,
-  assertDevGalleryAccess,
-} from "../lib/dev-gallery-guard.ts";
+import { assertDevGalleryAccess } from "../lib/dev-gallery-guard.ts";
+import { PRIVATE_PAGE_HEADERS } from "../lib/http-policy.ts";
 
 export const links: LinksFunction = () => [
   { rel: "stylesheet", href: devGalleryCssUrl },
@@ -18,7 +16,7 @@ export const meta: MetaFunction = () => [
   { name: "robots", content: "noindex, nofollow" },
 ];
 
-export const headers: HeadersFunction = () => ({ ...DEV_GALLERY_HEADERS });
+export const headers: HeadersFunction = () => PRIVATE_PAGE_HEADERS;
 
 export async function loader({ request }: LoaderFunctionArgs) {
   assertDevGalleryAccess();
