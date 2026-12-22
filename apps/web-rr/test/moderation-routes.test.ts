@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+
+import {
+  action as reportsAction,
+  loader as reportsLoader,
+} from "../app/routes/api.moderation.reports.ts";
+import { loader as reportItemLoader } from "../app/routes/api.moderation.reports.$id.ts";
+import { loader as decisionItemLoader } from "../app/routes/api.moderation.decisions.$id.ts";
+import { action as appealAction } from "../app/routes/api.moderation.decisions.$id.appeals.ts";
+import { loader as adminCasesLoader } from "../app/routes/api.admin.moderation.cases.ts";
+import { loader as adminCaseItemLoader } from "../app/routes/api.admin.moderation.cases.$id.ts";
+import { action as adminDecisionAction } from "../app/routes/api.admin.moderation.cases.$id.decisions.ts";
+import { action as adminAppealResolveAction } from "../app/routes/api.admin.moderation.appeals.$id.resolutions.ts";
+
+const MOCK_ARGS = {
+  params: {},
+  context: {},
+  unstable_pattern: "",
+} as const;
+
+test("moderation BFF resource routes reject invalid methods and missing idempotency with no-store", async () => {
+  const getReports = await reportsLoader({
+    ...MOCK_ARGS,
+    request: new Request("https://nowave.example/api/authoring/moderation/reports"),
+  } as never);
+  assert.equal(getReports.status, 405);
+  assert.match(getReports.headers.get("cache-control") ?? "", /no-store/);
+
+  const postNoKey = await reportsAction({
+    ...MOCK_ARGS,
+    request: new Request("https://nowave.example/api/authoring/moderation/reports", {
+      method: "POST",
+      headers: {
+        origin: "https://nowave.example",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ targetType: "article", targetId: "art_1", reason: "spam" }),
+    }),
+  } as never);
+  assert.equal(postNoKey.status, 400);
+  assert.match(postNoKey.headers.get("cache-control") ?? "", /no-store/);
+
+  const badReportId = await reportItemLoader({
+    ...MOCK_ARGS,
+    params: { id: "../bad" },
+    request: new Request("https://nowave.example/api/authoring/moderation/reports/bad"),
+  } as never);
+  assert.equal(badReportId.status, 400);
+
+  const badDecisionId = await decisionItemLoader({
+    ...MOCK_ARGS,
+    params: { id: "bad/id" },
+    request: new Request("https://nowave.example/api/authoring/moderation/decisions/bad"),
+  } as never);
+  assert.equal(badDecisionId.status, 400);
+
+  const badAppeal = await appealAction({
+    ...MOCK_ARGS,
+    params: { id: "dec_1" },
+    request: new Request(
+      "https://nowave.example/api/authoring/moderation/decisions/dec_1/appeals",
+      {
+        method: "POST",
+        headers: { origin: "https://nowave.example" },
+        body: JSON.stringify({ note: "test" }),
+      },
+    ),
+  } as never);
+  assert.equal(badAppeal.status, 400);
+
+  const badQueue = await adminCasesLoader({
+    ...MOCK_ARGS,
+    request: new Request(
+      "https://nowave.example/api/authoring/admin/moderation/cases?status=bogus",
+    ),
+  } as never);
+  assert.equal(badQueue.status, 400);
+
+  const badCaseId = await adminCaseItemLoader({
+    ...MOCK_ARGS,
+    params: { id: "../bad" },
+    request: new Request("https://nowave.example/api/authoring/admin/moderation/cases/bad"),
+  } as never);
+  assert.equal(badCaseId.status, 400);
+
+  const badAdminDecision = await adminDecisionAction({
+    ...MOCK_ARGS,
+    params: { id: "case_1" },
+    request: new Request(
+      "https://nowave.example/api/authoring/admin/moderation/cases/case_1/decisions",
+      {
+        method: "POST",
+        headers: { origin: "https://nowave.example" },
+      },
+    ),
+  } as never);
+  assert.equal(badAdminDecision.status, 400);
+
+  const badResolve = await adminAppealResolveAction({
+    ...MOCK_ARGS,
+    params: { id: "app_1" },
+    request: new Request(
+      "https://nowave.example/api/authoring/admin/moderation/appeals/app_1/resolutions",
+      {
+        method: "POST",
+        headers: { origin: "https://nowave.example" },
+      },
+    ),
+  } as never);
+  assert.equal(badResolve.status, 400);
+});
+
+test("routes.ts registers all moderation page and authoring-scoped BFF routes", () => {
+  const routesSource = readFileSync(
+    fileURLToPath(new URL("../app/routes.ts", import.meta.url)),
+    "utf8",
+  );
+  for (const expected of [
+    'route("moderation/decisions", "routes/moderation.decisions.tsx")',
+    'route("admin/moderation", "routes/admin.moderation.tsx")',
+    'route("api/authoring/moderation/reports", "routes/api.moderation.reports.ts")',
+    'route("api/authoring/moderation/decisions/:id/appeals", "routes/api.moderation.decisions.$id.appeals.ts")',
+    'route("api/authoring/admin/moderation/cases", "routes/api.admin.moderation.cases.ts")',
+    'route("api/authoring/admin/moderation/appeals/:id/resolutions", "routes/api.admin.moderation.appeals.$id.resolutions.ts")',
+  ]) {
+    assert.ok(routesSource.includes(expected), `Missing route registration: ${expected}`);
+  }
+});
