@@ -69,7 +69,8 @@ process reads has to be in it, commented or not.
 | `AUTH_JWT_ISSUER` | runtime | — | yes | `apps/api/src/security/authentication.ts` | The issuer claim of every access token. |
 | `AUTH_JWT_AUDIENCE` | runtime | — | yes | `apps/api/src/security/authentication.ts` | The audience claim of every access token. |
 | `AUTH_JWT_MAX_TTL_SECONDS` | runtime | `900` | no | `apps/api/src/security/authentication.ts` | The longest access token this instance issues, between 60 and 86400 seconds. |
-| `AUTH_REGISTER_IP_LIMIT` | runtime | `20` | no | `apps/api/src/application/identity.ts` | How many accounts one address may create in an hour. A value that does not parse falls back to the default rather than switching the throttle off. |
+| `AUTH_REGISTER_IP_LIMIT` | runtime | `20` | no | `apps/api/src/application/identity-rate-limit.ts` | How many accounts one address may create in an hour. A value that does not parse falls back to the default rather than switching the throttle off. |
+| `NO_WAVE_BUILD_VERSION` | runtime | `apps/api/package.json` `version` | no | `apps/api/src/infrastructure/service-version.ts` | Optional build/release version token reported by `GET /api/health` when overriding the API package version. Malformed values fall back to the package version. |
 | `AUTH_IDENTITY_BASE_URL` | runtime | empty | no | `apps/api/src/application/identity-mailer.ts` | The public origin of the identity pages, used to build recovery and verification links before they are encrypted into the outbox. |
 | `AUTH_IDENTITY_MAIL_ENCRYPTION_KEY` | runtime | derived from `AUTH_JWT_SECRET` | no | `apps/api/src/security/identity-mail-link.ts` | Optional dedicated 32+ byte secret for encrypting bearer links in the outbox and provider-migration journal; API and worker/drain must share it, and pending events must be drained before rotation. |
 

@@ -4,6 +4,7 @@ import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createHttpObservability } from "./infrastructure/http-observability.ts";
+import { API_PACKAGE_VERSION } from "./infrastructure/service-version.ts";
 import { authEnv, withServer } from "./test-support/rest-server-harness.ts";
 
 test("health endpoint is explicit and not cacheable", async () => {
@@ -174,7 +175,20 @@ test("REST health endpoint is available independently of business routes", async
     assert.equal(response.status, 200);
     assert.match(response.headers.get("content-type") ?? "", /application\/json/);
     assert.deepEqual(await response.json(), {
-      status: "ok", service: "api", version: "0.1.0",
+      status: "ok", service: "api", version: API_PACKAGE_VERSION,
     });
   });
+});
+
+test("REST health endpoint reflects NO_WAVE_BUILD_VERSION when configured", async () => {
+  await withServer(
+    async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/api/v1/health`);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), {
+        status: "ok", service: "api", version: "0.1.0+build.smoke",
+      });
+    },
+    { env: { NO_WAVE_BUILD_VERSION: "0.1.0+build.smoke" } },
+  );
 });

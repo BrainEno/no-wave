@@ -76,23 +76,87 @@ function verify(bytes: Buffer, expected: string): Buffer {
   return bytes;
 }
 
+const TLS_ERROR_CODES = new Set([
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "CERT_HAS_EXPIRED",
+  "CERT_NOT_YET_VALID",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+]);
+
+function extractErrorCode(error: unknown): string | null {
+  let current: unknown = error;
+  for (
+    let depth = 0;
+    depth < 5 && current && typeof current === "object";
+    depth += 1
+  ) {
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === "string" && code.length > 0) return code;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return null;
+}
+
+/** Detects TLS/CA chain verification errors surfaced by Node/Undici `fetch`. */
+export function isTlsCertificateError(error: unknown): boolean {
+  const code = extractErrorCode(error);
+  if (code && TLS_ERROR_CODES.has(code)) return true;
+  const text =
+    error instanceof Error
+      ? `${error.message} ${String(error.cause ?? "")}`
+      : String(error);
+  return /UNABLE_TO_VERIFY_LEAF_SIGNATURE|SELF_SIGNED_CERT_IN_CHAIN|DEPTH_ZERO_SELF_SIGNED_CERT|unable to verify the first certificate/i.test(
+    text,
+  );
+}
+
+/**
+ * Wraps a font download failure with actionable TLS/CA guidance when the
+ * failure is caused by an untrusted corporate/proxy certificate chain (#445),
+ * preserving the original error as `cause`.
+ */
+export function diagnoseFontDownloadError(
+  error: unknown,
+  endpoint: string,
+): Error {
+  if (isTlsCertificateError(error)) {
+    const code = extractErrorCode(error) ?? "TLS_CERT_ERROR";
+    return new Error(
+      `Font source download from ${endpoint} failed due to TLS certificate verification (${code}). ` +
+        `If you are behind a corporate proxy or custom CA, retry with NODE_OPTIONS=--use-system-ca ` +
+        `or NODE_EXTRA_CA_CERTS=/path/to/ca.pem (see docs/development/local-development.md).`,
+      { cause: error },
+    );
+  }
+  return error instanceof Error ? error : new Error(String(error));
+}
+
 async function gitBlob(
   blob: string,
   expected: string,
   request: FontSourceFetch,
 ): Promise<Buffer> {
-  const response = await request(
-    `https://api.github.com/repos/google/fonts/git/blobs/${blob}`,
-    {
-      redirect: "error",
-      credentials: "omit",
-      signal: AbortSignal.timeout(60_000),
-      headers: {
-        Accept: "application/vnd.github+json",
-        "User-Agent": "no-wave-font-builder",
+  let response: Response;
+  try {
+    response = await request(
+      `https://api.github.com/repos/google/fonts/git/blobs/${blob}`,
+      {
+        redirect: "error",
+        credentials: "omit",
+        signal: AbortSignal.timeout(60_000),
+        headers: {
+          Accept: "application/vnd.github+json",
+          "User-Agent": "no-wave-font-builder",
+        },
       },
-    },
-  );
+    );
+  } catch (error) {
+    throw diagnoseFontDownloadError(error, "api.github.com");
+  }
   if (!response.ok) {
     await response.body?.cancel();
     throw new Error(

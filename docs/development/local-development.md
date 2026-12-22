@@ -403,7 +403,7 @@ is now called `runtime`, and the emulated version is kept beside it as
 
 Environment knobs: `HOST`, `PORT`, `WEB_HOST`, `WEB_PORT`, `DATABASE_PROVIDER`,
 `DATABASE_URL`, `DATABASE_PATH`, `DATABASE_AUTO_MIGRATE`, `AUTH_JWT_*`,
-`AUTH_REGISTER_IP_LIMIT`, `ARTICLE_TOMBSTONE_RETENTION_DAYS`, `API_BASE_URL`,
+`AUTH_REGISTER_IP_LIMIT`, `NO_WAVE_BUILD_VERSION`, `ARTICLE_TOMBSTONE_RETENTION_DAYS`, `API_BASE_URL`,
 `OUTBOX_HEALTH_HOST`, `OUTBOX_HEALTH_PORT`, `DEV_RECOVERY_TIMEOUT_MS`,
 `SHUTDOWN_GRACE_MS`, `SHUTDOWN_CLEANUP_MS`, `API_TIMEOUT_MS` (see
 [upstream timeouts](../architecture/web-upstream-timeouts.md)),
@@ -604,3 +604,29 @@ not point it at production. Container CI uses the same HTTP probe, not a fake
 in-process drain. [ADR 0040](../architecture/decisions/0040-notification-service-operations.md)
 and the [worker runbook](../operations/notification-worker.md) define health,
 backlog thresholds, bounded shutdown and same-image role dispatch.
+
+## 10. Restricted networks and custom CA certificates
+
+`pnpm test` starts by running `pnpm fonts:prepare`, which restores the pinned
+font subset from the local cache (`scripts/fonts/` / `.cache/`) when present,
+and otherwise downloads pinned Google Fonts blobs from `raw.githubusercontent.com`
+(falling back to `api.github.com`) with strict SHA-256 verification.
+
+If your environment sits behind a TLS-inspecting corporate proxy or uses a
+custom root CA, Node's bundled trust store may reject the upstream certificate
+with `UNABLE_TO_VERIFY_LEAF_SIGNATURE` or `SELF_SIGNED_CERT_IN_CHAIN`:
+
+- **Use the operating system trust store** (Node 22.15+ / 24+):
+
+  ```sh
+  NODE_OPTIONS=--use-system-ca pnpm fonts:prepare
+  ```
+
+- **Or supply an explicit PEM bundle**:
+
+  ```sh
+  NODE_EXTRA_CA_CERTS=/path/to/corporate-ca.pem pnpm fonts:prepare
+  ```
+
+Once the local font cache is populated, subsequent `pnpm fonts:prepare` and
+`pnpm test` runs verify the cached files offline without contacting GitHub.

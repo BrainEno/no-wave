@@ -16,34 +16,11 @@ import { resolve } from "node:path";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { pathToFileURL } from "node:url";
 import sharp from "sharp";
+import { COVER_PALETTES, type Palette } from "./cover-palette.ts";
 
-export type Palette = "ember" | "oxblood" | "bone" | "night";
+export type { Palette };
 
-type PaletteDefinition = {
-  /** 第 0 色为底色；第 4 色（cream）用于画框线。 */
-  colors: readonly string[];
-  /** 各色作为色块出现的权重，与 colors 一一对应。 */
-  weights: readonly number[];
-};
-
-export const PALETTES: Record<Palette, PaletteDefinition> = {
-  ember: {
-    colors: ["#D8541F", "#0F0D0C", "#8B1A10", "#E9A98F", "#F2EEE6", "#B13A12"],
-    weights: [0.28, 0.22, 0.18, 0.12, 0.08, 0.12],
-  },
-  oxblood: {
-    colors: ["#8B1A10", "#0F0D0C", "#D8541F", "#F2EEE6", "#E9A98F", "#5A0E08"],
-    weights: [0.3, 0.25, 0.15, 0.08, 0.1, 0.12],
-  },
-  bone: {
-    colors: ["#F2EEE6", "#0F0D0C", "#D8541F", "#E9A98F", "#8B1A10", "#CFC6B6"],
-    weights: [0.3, 0.2, 0.2, 0.1, 0.08, 0.12],
-  },
-  night: {
-    colors: ["#0F0D0C", "#D8541F", "#E9A98F", "#8B1A10", "#F2EEE6", "#2A1410"],
-    weights: [0.35, 0.2, 0.12, 0.12, 0.06, 0.15],
-  },
-};
+export const PALETTES = COVER_PALETTES;
 
 const PALETTE_NAMES = Object.keys(PALETTES) as Palette[];
 

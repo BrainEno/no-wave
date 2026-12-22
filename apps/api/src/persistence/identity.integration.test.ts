@@ -262,7 +262,10 @@ async function cleanupPostgresIdentityRows({ f, userIds, resetEmails, verificati
     await sql.unsafe("DELETE FROM auth_accounts WHERE user_id = ANY($1::text[])", [allUserIds]);
   }
   const subjects: string[][] = [["password-reset:ip", "127.0.0.1"], ["email-verification:ip", "127.0.0.1"]];
-  for (const email of resetEmails) subjects.push(["password-reset:email", email]);
+  for (const email of resetEmails) {
+    subjects.push(["password-reset:email", email]);
+    subjects.push(["password-reset:ip-email", `127.0.0.1\0${email}`]);
+  }
   for (const email of verificationEmails) subjects.push(["register:email", email]);
   for (const userId of allUserIds) subjects.push(["email-verification:user", userId]);
   const rateSecret = createHmac("sha256", f.env.AUTH_JWT_SECRET!).update("bot-thk:identity-rate-limit:v1").digest();
