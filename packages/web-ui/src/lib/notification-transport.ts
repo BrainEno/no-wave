@@ -1,4 +1,5 @@
-import { NOTIFICATION_EXPECTED_ACTOR_HEADER, readLimitedStream, resolveUpstreamTimeoutMs, UpstreamTimeoutError, withUpstreamDeadline } from "@no-wave/web-http";
+import { NOTIFICATION_EXPECTED_ACTOR_HEADER } from "@no-wave/web-http";
+import { BoundedJsonFetchError, createBoundedJsonFetcher } from "./bounded-json-fetch.ts";
 import { isNotificationItem, type NotificationItem } from "./chrome.ts";
 import { parseNotificationPage, type NotificationPage } from "./notification-pages.ts";
 
@@ -33,63 +34,45 @@ function item(value: unknown): value is NotificationItem {
     instant(value.createdAt) && (value.readAt === null || instant(value.readAt));
 }
 
+function mapNotificationHttpError(status: number, errorCode: string | null): NotificationRequestError {
+  if (status === 409) {
+    return new NotificationRequestError(errorCode === "ACCOUNT_CHANGED" ? "account-changed" : "unavailable");
+  }
+  return new NotificationRequestError(status === 401 ? "unauthenticated" : "unavailable");
+}
+
 /** A strict browser boundary, not a replacement for the API's authorization or read-state rules. */
 export function createNotificationTransport({ fetchImpl = fetch, timeoutMs = 8000 }: {
   fetchImpl?: NotificationFetch; timeoutMs?: number;
 } = {}): NotificationTransport {
-  const timeout = resolveUpstreamTimeoutMs(timeoutMs);
+  const fetcher = createBoundedJsonFetcher({
+    fetchImpl,
+    timeoutMs,
+    maxBytes: NOTIFICATION_BODY_LIMIT,
+  });
+
   async function request(path: string, method: "GET" | "PUT" | "POST", parent: AbortSignal, actorId?: string): Promise<unknown> {
+    const headers = new Headers({ accept: "application/json" });
+    if (actorId !== undefined) headers.set(NOTIFICATION_EXPECTED_ACTOR_HEADER, encodeURIComponent(actorId));
     try {
-      parent.throwIfAborted();
-      return await withUpstreamDeadline(timeout, async (deadline) => {
-        const signal = AbortSignal.any([parent, deadline]);
-        signal.throwIfAborted();
-        let onAbort!: () => void;
-        const aborted = new Promise<never>((_resolve, reject) => {
-          onAbort = () => reject(new NotificationRequestError("cancelled"));
-          signal.addEventListener("abort", onAbort, { once: true });
-        });
-        const operation = (async () => {
-          const headers = new Headers({ accept: "application/json" });
-          if (actorId !== undefined) headers.set(NOTIFICATION_EXPECTED_ACTOR_HEADER, encodeURIComponent(actorId));
-          const response = await fetchImpl(path, { method, credentials: "same-origin", cache: "no-store", redirect: "error", headers, signal });
-          if (signal.aborted || !response.ok && response.status !== 409) {
-            void response.body?.cancel().catch(() => {});
-            signal.throwIfAborted();
-            throw new NotificationRequestError(response.status === 401 ? "unauthenticated" : "unavailable");
-          }
-          const length = response.headers.get("content-length");
-          if (!/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "") || !response.body ||
-              (length !== null && (!/^\d+$/.test(length) || Number(length) > NOTIFICATION_BODY_LIMIT))) {
-            void response.body?.cancel().catch(() => {});
-            throw invalid();
-          }
-          // Reuse the shared byte ceiling; the signal-aware pipe also cancels
-          // a reader waiting for a body chunk, not just the initial fetch.
-          const stream = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>(), { signal });
-          const body = await readLimitedStream(stream, NOTIFICATION_BODY_LIMIT);
-          signal.throwIfAborted();
-          if (!body.ok) throw invalid();
-          let decoded: unknown;
-          try { decoded = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body.bytes)) as unknown; }
-          catch { throw invalid(); }
-          if (!record(decoded)) throw invalid();
-          if (response.status === 409) {
-            throw new NotificationRequestError(record(decoded.error) && decoded.error.code === "ACCOUNT_CHANGED" ? "account-changed" : "unavailable");
-          }
-          if (!("data" in decoded) || decoded.error !== null && decoded.error !== undefined) throw invalid();
-          return decoded.data;
-        })();
-        try { return await Promise.race([operation, aborted]); }
-        finally { signal.removeEventListener("abort", onAbort); }
+      const result = await fetcher.request({
+        url: path,
+        method,
+        headers,
+        signal: parent,
+        parseErrorStatuses: [409],
       });
-    } catch (error) {
-      if (parent.aborted) throw new NotificationRequestError("cancelled");
-      if (error instanceof UpstreamTimeoutError) throw new NotificationRequestError("timeout");
+      if (result.kind === "http-error") {
+        throw mapNotificationHttpError(result.status, result.errorCode);
+      }
+      return result.data;
+    } catch (error: unknown) {
       if (error instanceof NotificationRequestError) throw error;
+      if (error instanceof BoundedJsonFetchError) throw new NotificationRequestError(error.code);
       throw new NotificationRequestError("unavailable");
     }
   }
+
   return Object.freeze({
     async actor(signal: AbortSignal) {
       const value = await request("/api/authoring/session", "GET", signal);

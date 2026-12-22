@@ -53,11 +53,11 @@ no SMTP service and no `.env.local` — run:
 pnpm verify:publish
 ```
 
-It starts a disposable stack, creates the author profile that public pages
-require, publishes through the Web writing-desk proxy, reads the article
-anonymously, and prints the article and archive links. Use
-`pnpm verify:publish --keep` to leave the stack running, or `--api-url` /
-`--web-url` to check an existing chain. See
+It starts a disposable stack, verifies that registration created the default
+author profile that public pages require, publishes through the Web
+writing-desk proxy, reads the article anonymously, and prints the article and
+archive links. Use `pnpm verify:publish --keep` to leave the stack running, or
+`--api-url` / `--web-url` to check an existing chain. See
 [Publishing visibility without mail](docs/development/local-development.md#41-publishing-visibility-without-mail).
 
 `pnpm dev` prints a safe database summary, for example:

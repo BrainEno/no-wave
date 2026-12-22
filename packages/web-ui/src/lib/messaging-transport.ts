@@ -1,4 +1,5 @@
-import { CONVERSATION_ID_PATTERN, MESSAGE_BODY_MAX_CHARS, MESSAGING_EXPECTED_ACTOR_HEADER, isUsableIdempotencyKey, readLimitedStream, resolveUpstreamTimeoutMs, UpstreamTimeoutError, withUpstreamDeadline } from "@no-wave/web-http";
+import { CONVERSATION_ID_PATTERN, MESSAGE_BODY_MAX_CHARS, MESSAGING_EXPECTED_ACTOR_HEADER, isUsableIdempotencyKey } from "@no-wave/web-http";
+import { BoundedJsonFetchError, createBoundedJsonFetcher } from "./bounded-json-fetch.ts";
 
 export type MessagingProblem = "unverified" | "unauthenticated" | "account-changed" | "conflict" | "invalid" | "too-long" | "changed" | "missing" | "unavailable" | "invalid-response" | "timeout" | "cancelled";
 export class MessagingRequestError extends Error {
@@ -70,65 +71,51 @@ function receiptFor(intent: MessagingIntent, value: unknown): MessagingReceipt {
     senderId: intent.actorId, body: intent.value, createdAt: value.createdAt, revokedAt }) });
 }
 
+function mapMessagingHttpError(status: number, errorCode: string | null): MessagingRequestError {
+  if (status === 409) {
+    return new MessagingRequestError(errorCode === "ACCOUNT_CHANGED" ? "account-changed" : "conflict");
+  }
+  if (status === 401) return new MessagingRequestError("unauthenticated");
+  if (status === 403 || status === 404) return new MessagingRequestError("missing");
+  if (status === 400) return new MessagingRequestError("invalid");
+  return new MessagingRequestError("unavailable");
+}
+
 /** Bounded private JSON, with no automatic write retries and no durable client cache. */
 export function createMessagingTransport({ fetchImpl = fetch, timeoutMs = 8000 }: { fetchImpl?: MessagingFetch; timeoutMs?: number } = {}): MessagingTransport {
-  const timeout = resolveUpstreamTimeoutMs(timeoutMs);
+  const fetcher = createBoundedJsonFetcher({
+    fetchImpl,
+    timeoutMs,
+    maxBytes: MESSAGING_RESPONSE_MAX_BYTES,
+  });
+
   async function request(path: string, parent: AbortSignal, intent?: MessagingIntent): Promise<unknown> {
+    const headers = new Headers({ accept: "application/json" });
+    if (intent) {
+      headers.set(MESSAGING_EXPECTED_ACTOR_HEADER, encodeURIComponent(intent.actorId));
+      if (intent.key !== null) headers.set("idempotency-key", intent.key);
+      if (intent.payload !== undefined) headers.set("content-type", "application/json");
+    }
     try {
-      parent.throwIfAborted();
-      return await withUpstreamDeadline(timeout, async (deadline) => {
-        const signal = AbortSignal.any([parent, deadline]);
-        signal.throwIfAborted();
-        let onAbort!: () => void;
-        const aborted = new Promise<never>((_resolve, reject) => {
-          onAbort = () => reject(new MessagingRequestError("cancelled"));
-          signal.addEventListener("abort", onAbort, { once: true });
-        });
-        const operation = (async () => {
-          const headers = new Headers({ accept: "application/json" });
-          if (intent) {
-            headers.set(MESSAGING_EXPECTED_ACTOR_HEADER, encodeURIComponent(intent.actorId));
-            if (intent.key !== null) headers.set("idempotency-key", intent.key);
-            if (intent.payload !== undefined) headers.set("content-type", "application/json");
-          }
-          const response = await fetchImpl(path, { method: intent ? intent.target.kind === "read" ? "PUT" : "POST" : "GET",
-            headers, credentials: "same-origin", cache: "no-store", redirect: "error", signal,
-            ...(intent?.payload === undefined ? {} : { body: intent.payload }) });
-          if (signal.aborted || !response.ok && response.status !== 409) {
-            void response.body?.cancel().catch(() => {});
-            signal.throwIfAborted();
-            throw new MessagingRequestError(response.status === 401 ? "unauthenticated" : response.status === 403 || response.status === 404 ? "missing" : response.status === 400 ? "invalid" : "unavailable");
-          }
-          const length = response.headers.get("content-length");
-          if (!/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "") || !response.body ||
-              length !== null && (!/^\d+$/.test(length) || Number(length) > MESSAGING_RESPONSE_MAX_BYTES)) {
-            void response.body?.cancel().catch(() => {});
-            throw invalidResponse();
-          }
-          const stream = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>(), { signal });
-          const body = await readLimitedStream(stream, MESSAGING_RESPONSE_MAX_BYTES);
-          signal.throwIfAborted();
-          if (!body.ok) throw invalidResponse();
-          let envelope: unknown;
-          try { envelope = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body.bytes)) as unknown; }
-          catch { throw invalidResponse(); }
-          if (!record(envelope)) throw invalidResponse();
-          if (response.status === 409) {
-            throw new MessagingRequestError(record(envelope.error) && envelope.error.code === "ACCOUNT_CHANGED" ? "account-changed" : "conflict");
-          }
-          if (!("data" in envelope) || envelope.error !== null && envelope.error !== undefined) throw invalidResponse();
-          return envelope.data;
-        })();
-        try { return await Promise.race([operation, aborted]); }
-        finally { signal.removeEventListener("abort", onAbort); }
+      const result = await fetcher.request({
+        url: path,
+        method: intent ? (intent.target.kind === "read" ? "PUT" : "POST") : "GET",
+        headers,
+        body: intent?.payload,
+        signal: parent,
+        parseErrorStatuses: [409],
       });
+      if (result.kind === "http-error") {
+        throw mapMessagingHttpError(result.status, result.errorCode);
+      }
+      return result.data;
     } catch (error: unknown) {
-      if (parent.aborted) throw new MessagingRequestError("cancelled");
-      if (error instanceof UpstreamTimeoutError) throw new MessagingRequestError("timeout");
       if (error instanceof MessagingRequestError) throw error;
+      if (error instanceof BoundedJsonFetchError) throw new MessagingRequestError(error.code);
       throw new MessagingRequestError("unavailable");
     }
   }
+
   return Object.freeze({
     async actor(signal: AbortSignal) {
       const data = await request("/api/authoring/session", signal);
