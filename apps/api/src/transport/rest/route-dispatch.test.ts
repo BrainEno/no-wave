@@ -9,6 +9,7 @@ import { AUTHOR_ROUTE_IDS } from "./routes/authors.ts";
 import { CONVERSATION_ROUTE_IDS } from "./routes/conversations.ts";
 import { MESSAGING_ROUTE_IDS } from "./routes/messaging.ts";
 import { HEALTH_ROUTE_IDS } from "./routes/health.ts";
+import { MAIL_ROUTE_IDS } from "./routes/mail.ts";
 import { OPENAPI_ROUTE_IDS } from "./routes/openapi.ts";
 import { IDENTITY_ROUTE_IDS } from "./routes/identity.ts";
 import { MEDIA_ROUTE_IDS } from "./routes/media.ts";
@@ -35,6 +36,7 @@ const GROUPS: readonly { name: string; ids: readonly string[] }[] = [
   { name: "catalogue", ids: CATALOGUE_ROUTE_IDS },
   { name: "media", ids: MEDIA_ROUTE_IDS },
   { name: "health", ids: HEALTH_ROUTE_IDS },
+  { name: "mail", ids: MAIL_ROUTE_IDS },
   { name: "openapi", ids: OPENAPI_ROUTE_IDS },
   { name: "identity", ids: IDENTITY_ROUTE_IDS },
   { name: "notifications", ids: NOTIFICATION_ROUTE_IDS },

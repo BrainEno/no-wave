@@ -23,6 +23,11 @@ export const authEnv = {
   AUTH_JWT_ISSUER: "https://auth.example.test",
   AUTH_JWT_AUDIENCE: "no-wave-api",
   MAIL_ENABLED: "true",
+  // The switch and a working transport go together: a request that asks for a
+  // letter is refused when the deployment cannot send one, so a fixture that
+  // claims mail is on has to have somewhere for the letter to go.
+  MAIL_SMTP_HOST: "relay.example.test",
+  MAIL_FROM: "no-reply@example.test",
   // Media deletion is off by default since #156; these tests exercise the delete
   // path itself, so they opt in. The default and the rejection have their own
   // test below — opting in everywhere without one would leave the switch

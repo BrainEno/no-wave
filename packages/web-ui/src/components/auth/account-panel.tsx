@@ -5,6 +5,8 @@ import { useRouter } from "@/lib/framework/navigation.ts";
 import { getUi } from "@/lib/ui-copy.ts";
 import type { Locale } from "@/lib/content.ts";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import type { MailNotReadyReason } from "@/lib/mail-capability.ts";
+import { mailStateCopy } from "@/lib/mail-capability-copy.ts";
 
 /**
  * The signed-in account page.
@@ -45,6 +47,13 @@ function errorMessage(payload: unknown, fallback: string): string {
   if (typeof payload !== "object" || payload === null || !("error" in payload)) return fallback;
   const error = (payload as ApiErrorPayload).error;
   return error && typeof error.message === "string" ? error.message : fallback;
+}
+
+/** The API's own code, when it sent one. */
+function errorCodeOf(payload: unknown): string | null {
+  if (typeof payload !== "object" || payload === null || !("error" in payload)) return null;
+  const code = (payload as { error?: { code?: unknown } }).error?.code;
+  return typeof code === "string" ? code : null;
 }
 
 /** A date is rendered in the reader's own locale, so it never needs a timezone. */
@@ -120,7 +129,28 @@ function revokedCount(payload: unknown): number {
   return typeof count === "number" && Number.isFinite(count) ? count : 0;
 }
 
-export function AccountPanel({ mailEnabled, locale }: { mailEnabled: boolean; locale: Locale }) {
+/**
+ * The account panel.
+ *
+ * `mailEnabled` is the operator's switch, and it is what the panel needs to
+ * decide the coarse thing: whether the mail-dependent affordances exist at
+ * all. `mailReason` refines it: a deployment whose switch is on but whose
+ * delivery service is not configured is **not** the same as one that has not
+ * enabled mail, and the panel says so instead of offering a button that would
+ * produce a promise it cannot keep.
+ *
+ * `mailReason` is optional and defaults to "off", so a caller that only knows
+ * the switch keeps working.
+ */
+export function AccountPanel({
+  mailEnabled,
+  mailReason = mailEnabled ? null : "MAIL_DISABLED",
+  locale,
+}: {
+  mailEnabled: boolean;
+  mailReason?: MailNotReadyReason | null;
+  locale: Locale;
+}) {
   const router = useRouter();
   const notifications = useNotificationActions();
   const ui = getUi(locale);
@@ -247,9 +277,12 @@ export function AccountPanel({ mailEnabled, locale }: { mailEnabled: boolean; lo
         return;
       }
       if (response.status === 409) {
-        // The switch is off on this deployment: not a failure to retry, and not
-        // something the visitor can fix. Say what it is.
-        setError(a.errors.mailNotEnabled);
+        // The switch is off on this deployment, or it is on and the delivery
+        // service is not configured. Two different facts, and the visitor
+        // deserves to be told which one: neither is a failure to retry, and
+        // neither is something the visitor can fix.
+        const code = errorCodeOf(payload);
+        setError(code === "MAIL_PROVIDER_NOT_READY" ? a.errors.mailProviderNotReady : a.errors.mailNotEnabled);
         return;
       }
       if (!response.ok) {
@@ -556,6 +589,15 @@ export function AccountPanel({ mailEnabled, locale }: { mailEnabled: boolean; lo
   }
 
   const verified = Boolean(account?.emailVerifiedAt);
+  // The switch is on but the delivery service is not configured: the form is
+  // there and the letter would never arrive. The panel says which of the two
+  // it is, because "this site has not enabled mail" and "this site has not
+  // finished setting mail up" are different facts with different causes.
+  const mailReady = mailEnabled && mailReason === null;
+  // The notice has to be in the reader's own language: an English reader who
+  // is told (in Chinese) that this site cannot send mail learns nothing.
+  const mailCopy = mailReason ? mailStateCopy(mailReason) : null;
+  const mailNotice = mailCopy === null ? null : locale === "en" ? mailCopy.bodyEn : mailCopy.body;
 
   return (
     <section className="nw-auth-panel nw-acct" aria-labelledby="nw-account-title">
@@ -566,7 +608,7 @@ export function AccountPanel({ mailEnabled, locale }: { mailEnabled: boolean; lo
           <h1 id="nw-account-title"><span className="nw-zh">{a.checking.title}</span> <i>Account</i></h1>
           <p className="nw-acct-sub">
             <span>{account?.isEditor ? a.role.editor : a.role.author}</span>
-            <span className={verified ? "nw-desk-ok" : "nw-desk-warn"}>{verified ? a.email.verified : mailEnabled ? a.email.unverified : a.email.mailOff}</span>
+            <span className={verified ? "nw-desk-ok" : "nw-desk-warn"}>{verified ? a.email.verified : mailReady ? a.email.unverified : a.email.mailOff}</span>
           </p>
         </div>
         <div className="nw-acct-head-actions">
@@ -590,9 +632,9 @@ export function AccountPanel({ mailEnabled, locale }: { mailEnabled: boolean; lo
       <p className="nw-ep">
         {a.identity.intro}
       </p>
-      {mailEnabled ? null : (
+      {mailReady ? null : (
         <p className="nw-ep" data-mail-state="disabled">
-          {a.identity.mailOffNote}
+          {mailReason && mailReason !== "MAIL_DISABLED" ? mailNotice : a.identity.mailOffNote}
         </p>
       )}
       <dl className="nw-account-fields">
@@ -600,7 +642,7 @@ export function AccountPanel({ mailEnabled, locale }: { mailEnabled: boolean; lo
         <dd data-account-email>{account?.email ?? a.identity.emailEmpty}</dd>
         <dt>{a.identity.verifiedLabel}</dt>
         <dd data-account-verification>
-          {verified ? a.identity.verifiedYes(localDate(String(account?.emailVerifiedAt), a.unknownTime)) : mailEnabled ? a.identity.verifiedNo : a.identity.verifiedMailOff}
+          {verified ? a.identity.verifiedYes(localDate(String(account?.emailVerifiedAt), a.unknownTime)) : mailReady ? a.identity.verifiedNo : a.identity.verifiedMailOff}
         </dd>
         <dt>{a.identity.roleLabel}</dt>
         <dd data-account-role>{account?.isEditor ? a.role.editor : a.role.author}</dd>
@@ -610,7 +652,7 @@ export function AccountPanel({ mailEnabled, locale }: { mailEnabled: boolean; lo
           {a.identity.editorIntro}<Link href="/admin/featured" data-account-curate-link>{a.identity.curateLink}</Link>{a.identity.curateTail}
         </p>
       ) : null}
-      {mailEnabled === false || verified ? null : (
+      {mailReady === false || verified ? null : (
         <div className="nw-acct-verify">
           <p className="nw-ep">{a.identity.unverifiedNote}</p>
           <button className="nw-btn" type="button" disabled={busy !== null} onClick={() => void requestVerification()}>

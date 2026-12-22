@@ -3,6 +3,7 @@ import type { RestRouteGroup } from "./context.ts";
 import { handleAuthRoutes } from "./auth.ts";
 import { handleMediaRoutes } from "./media.ts";
 import { handleHealthRoute } from "./health.ts";
+import { handleMailRoute } from "./mail.ts";
 import { handleOpenApiRoute } from "./openapi.ts";
 import { handleIdentityRoutes } from "./identity.ts";
 import { handleInteractionRoutes } from "./interactions.ts";
@@ -35,6 +36,7 @@ export const REST_ROUTE_GROUPS: readonly RestRouteGroup[] = Object.freeze([
   enforceReadRateLimit,
   handleMediaRoutes,
   handleHealthRoute,
+  handleMailRoute,
   handleOpenApiRoute,
   handleIdentityRoutes,
   handleInteractionRoutes,

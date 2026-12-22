@@ -1,6 +1,6 @@
 import { Link } from "@/lib/framework/link.tsx";
 import { useState, type FormEvent } from "react";
-import { MAIL_DISABLED_FORM_ERROR } from "@/lib/mail-copy.ts";
+import { mailFormError } from "@/lib/mail-capability-copy.ts";
 import { getUi } from "@/lib/ui-copy.ts";
 import type { Locale } from "@/lib/content.ts";
 
@@ -10,6 +10,13 @@ function errorMessage(payload: unknown, fallback: string): string {
   if (typeof payload !== "object" || payload === null || !("error" in payload)) return fallback;
   const error = (payload as ApiErrorPayload).error;
   return error && typeof error.message === "string" ? error.message : fallback;
+}
+
+/** The API's own code, when it sent one. */
+function errorCodeOf(payload: unknown): string | null {
+  if (typeof payload !== "object" || payload === null || !("error" in payload)) return null;
+  const code = (payload as { error?: { code?: unknown } }).error?.code;
+  return typeof code === "string" ? code : null;
 }
 
 export function ForgotPasswordForm({ locale = "zh-CN" }: { locale?: Locale }) {
@@ -33,9 +40,11 @@ export function ForgotPasswordForm({ locale = "zh-CN" }: { locale?: Locale }) {
       });
       const payload: unknown = await response.json().catch(() => null);
       if (response.status === 409) {
-        // The Web switch says on, the API's says off: answer in the visitor's
-        // language rather than echoing the API's English message.
-        throw new Error(MAIL_DISABLED_FORM_ERROR);
+        // The Web switch says on, the API's says off — or on but with no
+        // delivery service configured. Two different facts, two different
+        // sentences: answer in the visitor's language rather than echoing the
+        // API's English message.
+        throw new Error(mailFormError(errorCodeOf(payload), locale));
       }
       if (!response.ok) throw new Error(errorMessage(payload, a.failed));
       // `202` is the only answer the API gives, and it means the same thing in

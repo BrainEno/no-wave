@@ -58,6 +58,10 @@ const RELATIONS = INTERACTION_RELATIONS;
 
 export const REST_ROUTES: readonly RestRoute[] = Object.freeze([
   { id: "health", methods: ["GET"], segments: [literal("health")] },
+  // What this deployment can do about account mail: the switch, the chosen
+  // provider and whether a letter would actually be sent. Public, because the
+  // sign-in and recovery pages need it before a visitor has an account.
+  { id: "mail", methods: ["GET"], segments: [literal("mail")] },
   // The contract endpoint. It is a route like any other on purpose: the document
   // is generated from this table, so serving it from the table keeps the answer
   // and the API's own idea of itself in one place (`./openapi/`).

@@ -80,6 +80,7 @@ which of two `0011`s meant what.
 | [0070](0070-production-messaging-semantics.md) | 生产级消息语义（参与者级删除、屏蔽、接收偏好、投递与已读、回复引用、撤回、账号停用） | Accepted | Done | 2026-12-16 |
 | [0071](0071-account-lifecycle-receipt-and-audit.md) | 账号生命周期回执与运营审计 | Accepted | Done | 2026-12-04 |
 | [0072](0072-account-interactions-read-side.md) | 账户互动的读侧——我关注的人、关注我的人、我写的评论 | Accepted | Done | 2026-12-20 |
+| [0073](0073-pluggable-transactional-mail-providers.md) | 可插拔的事务邮件提供商 | Accepted | Done | 2026-12-22 |
 
 The status column carries the leading word of each file's `- Status:` line —
 read the file for the qualifier ("Superseded by ADR 0012", "Accepted as the

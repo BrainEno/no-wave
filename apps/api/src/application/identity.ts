@@ -4,11 +4,13 @@ import {
   IdentityAuthenticationError, IdentityConflictError, IdentityInputError,
   IdentityRateLimitError, IdentitySessionNotFoundError, IdentityUnavailableError,
   MailDisabledError,
+  MailProviderNotReadyError,
 } from "../domain/errors.ts";
 import { DEFAULT_AUTHOR_DISPLAY_NAME } from "../domain/profile.ts";
 import { accessIssuerConfiguration, signAccessToken } from "../security/authentication.ts";
 import { hashPassword, verifyPassword } from "../security/passwords.ts";
 import { identityLink, isMailEnabled } from "./identity-mailer.ts";
+import { resolveMailCapability } from "../infrastructure/mail/mail-provider-resolver.ts";
 import {
   accountLifecycleEventKey,
   type AccountLifecycleAuditWrite,
@@ -72,9 +74,20 @@ const DEFAULT_REGISTER_IP_LIMIT = 20;
  * retrying will fix.
  */
 function requireMail(env: NodeJS.ProcessEnv, purpose: IdentityTokenPurpose, onMailDelivery: MailDeliveryObserver | null): void {
-  if (isMailEnabled(env)) return;
-  onMailDelivery?.({ purpose, outcome: "skipped", durationMs: 0, code: "MAIL_DISABLED" });
-  throw new MailDisabledError();
+  if (isMailEnabled(env) === false) {
+    onMailDelivery?.({ purpose, outcome: "skipped", durationMs: 0, code: "MAIL_DISABLED" });
+    throw new MailDisabledError();
+  }
+  // The switch is on but the delivery service is not configured. Refusing here
+  // is the honest answer: accepting the request would issue a token nobody can
+  // redeem and tell the visitor "check your mailbox" about a letter that was
+  // never going to be sent. The provider's own absence is a fact about the
+  // deployment, not about the visitor's account, so the refusal carries a
+  // different code from the switched-off one.
+  const capability = resolveMailCapability(env);
+  if (capability.ready) return;
+  onMailDelivery?.({ purpose, outcome: "skipped", durationMs: 0, code: capability.reason ?? "MAIL_PROVIDER_NOT_READY" });
+  throw new MailProviderNotReadyError();
 }
 
 /** Validate before looking up an address so an invalid key cannot enumerate accounts. */

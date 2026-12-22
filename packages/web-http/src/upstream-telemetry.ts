@@ -4,7 +4,7 @@ import { ADMISSION_WAIT_BUCKETS_MS, type AdmissionSnapshot } from "./upstream-ad
 import type { CircuitSnapshot } from "./upstream-circuit.ts";
 import { UpstreamBusyError, UpstreamCancelledError, UpstreamResponseError } from "./upstream-errors.ts";
 
-export const UPSTREAM_KINDS = ["api", "auth", "media", "content", "crawl", "export"] as const;
+export const UPSTREAM_KINDS = ["api", "auth", "media", "content", "crawl", "export", "mail"] as const;
 export const UPSTREAM_OUTCOMES = ["ok", "http_error", "timeout", "cancelled", "too_large", "invalid_response", "network", "capacity", "queue_timeout", "closing", "circuit_open"] as const;
 export type UpstreamKind = (typeof UPSTREAM_KINDS)[number];
 export type UpstreamOutcome = (typeof UPSTREAM_OUTCOMES)[number];

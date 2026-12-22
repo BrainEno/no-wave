@@ -827,6 +827,10 @@ function registerIdentityContracts(provider, options = {}) {
     const mailEncryptionKey = `identity-mail-replacement-key-${randomUUID()}-at-least-32-bytes`;
     const f = await fixture(provider, {
       MAIL_ENABLED: "true",
+      // The switch and a working transport go together: a request that asks
+      // for a letter is refused when the deployment cannot send one.
+      MAIL_SMTP_HOST: "relay.example.test",
+      MAIL_FROM: "no-reply@example.test",
       AUTH_IDENTITY_MAIL_ENCRYPTION_KEY: mailEncryptionKey,
       AUTH_IDENTITY_BASE_URL: "https://identity.integration.test",
     });

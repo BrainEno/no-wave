@@ -88,6 +88,9 @@ export default [
   route("sitemap.xml", "routes/sitemap.xml.ts"),
   route("robots.txt", "routes/robots.txt.ts"),
   route("api/auth/:action", "routes/api.auth.ts"),
+  // The deployment's account-mail capability: a public read, because the
+  // recovery pages need it before a visitor has an account.
+  route("api/mail", "routes/api.mail.ts"),
   route("api/authoring/session", "routes/api.authoring.session.ts"),
   route("api/authoring/profile", "routes/api.authoring.profile.ts"),
   // Devices: the collection is a read (list) and a write (end the others);

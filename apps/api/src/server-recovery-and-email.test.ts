@@ -165,6 +165,37 @@ test("recovery and verification answer 503 while mail is switched off", async ()
   }, { env: disabled, store });
 });
 
+/**
+ * The switch is on but the delivery service is not configured.
+ *
+ * A different fact from "mail is off", and it gets a different code, because
+ * the advice is different: an operator can fix a missing key in a minute.
+ * What both share is that a request which asks for a letter must not answer
+ * 202 while nothing would be sent.
+ */
+test("recovery and verification answer 409 while the provider is not configured", async () => {
+  const store = recoveryStore();
+  // The switch is on, but the sender is missing: a letter has no "from".
+  const notReady = { ...authEnv, MAIL_FROM: undefined };
+  await withServer(async (baseUrl) => {
+    const post = (path: string, body: unknown, headers: Record<string, string> = {}) => fetch(baseUrl + path, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    });
+
+    const reset = await post("/api/v1/auth/forgot-password", { email: "owner@example.test" });
+    assert.equal(reset.status, 409);
+    assert.equal((await reset.json()).error.code, "MAIL_PROVIDER_NOT_READY");
+    assert.ok(!store.calls.some((call) => call.method === "issueIdentityToken"), "no token is issued for a mail that cannot be sent");
+
+    const authorization = "Bearer " + signedToken("owner-user");
+    const verification = await post("/api/v1/me/email-verification", {}, { authorization });
+    assert.equal(verification.status, 409);
+    assert.equal((await verification.json()).error.code, "MAIL_PROVIDER_NOT_READY");
+  }, { env: notReady, store });
+});
+
 test("the same endpoints work the moment the switch is on", async () => {
   const store = recoveryStore();
   await withServer(async (baseUrl) => {

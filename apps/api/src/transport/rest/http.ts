@@ -190,6 +190,10 @@ export const DOMAIN_ERROR_RESPONSES: Record<string, RestErrorResponse> = {
   // operator flips a switch. Being a 4xx also means the Web proxy passes the
   // code and message through instead of replacing a 5xx body wholesale.
   MAIL_DISABLED: { status: 409, code: "MAIL_DISABLED", message: "Account mail is not enabled on this instance." },
+  // The switch is on but the delivery service is not configured. A different
+  // fact from "off", so it gets its own code: the client can tell the visitor
+  // that the site is not set up to mail, rather than that it will never mail.
+  MAIL_PROVIDER_NOT_READY: { status: 409, code: "MAIL_PROVIDER_NOT_READY", message: "Account mail is enabled but the delivery service is not configured." },
   MEDIA_DELETE_DISABLED: { status: 409, code: "MEDIA_DELETE_DISABLED", message: "Deleting images is not enabled on this instance." },
   // Its own code, because the generic 503 says "identity is not configured",
   // which would send an operator looking at the wrong subsystem.

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -76,13 +77,42 @@ async function withMailEnabledServer(
   });
   await new Promise<void>((resolve) => probe.close(() => resolve()));
 
+  // With a pluggable mail provider, MAIL_ENABLED=true alone without an API
+  // honestly reports MAIL_PROVIDER_UNSET. Serve a minimal /api/v1/mail stub so
+  // the smoke check verifies the same build offering recovery forms when mail
+  // is both switched on and ready.
+  const mailApi = createHttpServer((request, response) => {
+    if (request.method === "GET" && request.url === "/api/v1/mail") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(
+        JSON.stringify({
+          data: { enabled: true, provider: "smtp", ready: true, reason: null },
+        }),
+      );
+      return;
+    }
+    response.writeHead(404, { "content-type": "application/json" });
+    response.end(JSON.stringify({ error: { code: "NOT_FOUND" } }));
+  });
+  const apiPort = await new Promise<number>((resolve, reject) => {
+    mailApi.once("error", reject);
+    mailApi.listen(0, "127.0.0.1", () => {
+      const address = mailApi.address();
+      if (address === null || typeof address === "string") {
+        reject(new Error("Could not bind mail capability stub."));
+        return;
+      }
+      resolve(address.port);
+    });
+  });
+
   const mailServer = spawn("pnpm", ["--filter", "@no-wave/web-rr", "start"], {
     env: {
       ...process.env,
       HOSTNAME: "127.0.0.1",
       PORT: String(port),
       MAIL_ENABLED: "true",
-      API_BASE_URL: "",
+      API_BASE_URL: `http://127.0.0.1:${apiPort}`,
     },
     stdio: ["ignore", "pipe", "pipe"],
     detached: process.platform !== "win32",
@@ -123,6 +153,7 @@ async function withMailEnabledServer(
         mailServer.kill("SIGTERM");
       }
     }
+    await new Promise<void>((resolve) => mailApi.close(() => resolve()));
   }
 }
 
