@@ -122,7 +122,7 @@ test("the comment editor answers the keyboard alone", async ({
     .toBe(SENTENCE);
   await page.getByRole("button", { name: "斜体 I", exact: true }).focus();
   await page.keyboard.press("Enter");
-  await expect(editor.locator("em")).toHaveText(SENTENCE);
+  await expect(editor.locator(".nw-lexical-italic")).toHaveText(SENTENCE);
 
   await page.getByRole("button", { name: "提交评论" }).click();
   await expect(page.getByText("评论已发布。", { exact: true })).toBeVisible({
