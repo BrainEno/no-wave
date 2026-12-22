@@ -6,7 +6,7 @@ import { requestUpstreamTransport } from "@no-wave/web-http/upstream-runtime";
 import { createApiSitemapSource, createFixtureSitemapSource } from "@no-wave/web-ui/src/lib/sitemap-catalog.ts";
 import { configuredSiteUrl, loadSitemapEntries } from "@no-wave/web-ui/src/lib/site-metadata.ts";
 import { isMailEnabled as resolveMailEnabled } from "@no-wave/web-ui/src/lib/mail-feature.ts";
-import { readMailCapability, unknownMailCapability, type MailCapability } from "@no-wave/web-ui/src/lib/mail-capability.ts";
+import { disabledMailCapability, readMailCapability, unknownMailCapability, type MailCapability } from "@no-wave/web-ui/src/lib/mail-capability.ts";
 import { upstreamJsonPayload } from "@no-wave/web-http";
 import { createWebUpstreamRuntime } from "../../upstream/runtime.ts";
 
@@ -132,12 +132,15 @@ export function mailEnabled(): boolean {
  * transport's name, whether it is configured, and nothing else.
  */
 export async function mailCapability(signal?: AbortSignal): Promise<MailCapability> {
+  // Respect the Web tier's own runtime switch first: flipping MAIL_ENABLED off
+  // hides recovery forms immediately without a rebuild or an upstream round-trip.
+  if (!mailEnabled()) {
+    return disabledMailCapability();
+  }
   const endpoint = optionalApiBaseUrl();
   if (!endpoint) {
-    // No API: the switch is the whole story.
-    return mailEnabled()
-      ? { enabled: true, provider: null, ready: false, reason: "MAIL_PROVIDER_UNSET" }
-      : { enabled: false, provider: null, ready: false, reason: "MAIL_DISABLED" };
+    // No API: the switch is on, but there is no deployment to deliver mail.
+    return { enabled: true, provider: null, ready: false, reason: "MAIL_PROVIDER_UNSET" };
   }
   try {
     const response = await upstreamTransport().request(
