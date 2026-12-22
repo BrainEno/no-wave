@@ -211,7 +211,7 @@
             }
           },
           "409": {
-            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
             "content": {
               "application/json": {
                 "schema": {
@@ -462,7 +462,7 @@
             }
           },
           "409": {
-            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
             "content": {
               "application/json": {
                 "schema": {
@@ -696,7 +696,7 @@
             }
           },
           "409": {
-            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1267,7 +1267,7 @@
             }
           },
           "409": {
-            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1744,7 +1744,7 @@
             }
           },
           "409": {
-            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1755,7 +1755,7 @@
           }
         },
         "security": [],
-        "description": "One path, eight actions, chosen by the `action` path parameter. Bodies are action-specific: `register`, `login` and `reactivate` take `{email, password}`; `refresh` and `logout` take `{refreshToken}`; `forgot-password` takes `{email}`; `reset-password` takes `{token, password}`; `verify-email` takes `{token}`. `register` answers `201`, a recovery request answers `202` whether or not the address has an account (an account-enumeration oracle is not an error message), and `forgot-password` / `verify-email` answer `409 MAIL_DISABLED` while mail is switched off. `reactivate` switches a deactivated account back on and answers a new session; it asks for the password again because deactivating ended every session (ADR 0070 §7).",
+        "description": "One path, eight actions, chosen by the `action` path parameter. Bodies are action-specific: `register`, `login` and `reactivate` take `{email, password}`; `refresh` and `logout` take `{refreshToken}`; `forgot-password` takes `{email}`; `reset-password` takes `{token, password}`; `verify-email` takes `{token}`. `register` answers `201`, a recovery request answers `202` whether or not the address has an account (an account-enumeration oracle is not an error message), and `forgot-password` / `verify-email` answer `409 MAIL_DISABLED` while mail is switched off, and `409 MAIL_PROVIDER_NOT_READY` while it is switched on but the chosen delivery service is not configured — a request that asks for a letter is never answered as though a letter were on its way. `reactivate` switches a deactivated account back on and answers a new session; it asks for the password again because deactivating ended every session (ADR 0070 §7).",
         "parameters": [
           {
             "name": "action",
@@ -2972,7 +2972,7 @@
             }
           },
           "409": {
-            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3332,7 +3332,7 @@
             }
           },
           "409": {
-            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3452,7 +3452,7 @@
             }
           },
           "409": {
-            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3948,7 +3948,7 @@
             }
           },
           "409": {
-            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4110,7 +4110,7 @@
             }
           },
           "409": {
-            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4328,7 +4328,7 @@
             }
           },
           "409": {
-            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4720,7 +4720,7 @@
             }
           },
           "409": {
-            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4846,7 +4846,7 @@
             }
           },
           "409": {
-            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4872,6 +4872,47 @@
           }
         ],
         "description": "Returns Notion's authorize URL and a `state` signed for this session and valid once for 10 minutes (ADR 0053). Nothing is stored. `NOTION_OAUTH_DISABLED` (409) when OAuth is not configured. Rate limited to 10 per author and 20 per IP per 10 minutes."
+      }
+    },
+    "/api/v1/mail": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "What this deployment can do about account mail",
+        "operationId": "mail.get",
+        "responses": {
+          "200": {
+            "description": "The deployment's account-mail capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MailCapability"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "description": "The switch, the chosen transport and whether a letter would actually be sent right now. `enabled` says the operator switched account mail on; `provider` names the transport (`smtp`, `sendgrid`, `resend`, `brevo`); `ready` says whether a letter would be sent; `reason` explains a `ready` of false (`MAIL_DISABLED`, `MAIL_PROVIDER_UNSET`, `MAIL_PROVIDER_INCOMPLETE`). The provider's name is not a credential and no key, host or address is in this answer, so it is served publicly — the recovery and sign-in pages need it before a visitor has an account."
       }
     },
     "/api/v1/me": {
@@ -5693,7 +5734,7 @@
             }
           },
           "409": {
-            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5769,7 +5810,7 @@
             }
           },
           "409": {
-            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6360,7 +6401,7 @@
             }
           },
           "409": {
-            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7807,7 +7848,7 @@
             }
           },
           "409": {
-            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8091,7 +8132,7 @@
             }
           },
           "409": {
-            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9684,6 +9725,58 @@
           },
           "version": {
             "type": "string"
+          }
+        }
+      },
+      "MailCapability": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "provider",
+          "ready",
+          "reason"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the operator switched account mail on."
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "smtp",
+                  "sendgrid",
+                  "resend",
+                  "brevo"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The transport this deployment would use, or null when none is chosen."
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "Whether a letter would actually be sent right now."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "MAIL_DISABLED",
+                  "MAIL_PROVIDER_UNSET",
+                  "MAIL_PROVIDER_INCOMPLETE"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a letter would not be sent, when it would not be."
           }
         }
       },

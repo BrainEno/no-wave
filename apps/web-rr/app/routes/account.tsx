@@ -2,7 +2,8 @@ import { redirect, useLoaderData, type LoaderFunctionArgs } from "react-router";
 import type { HeadersFunction, MetaFunction } from "react-router";
 import { AccountPanel } from "@/components/auth/account-panel.tsx";
 import { SESSION_MARKER_COOKIE, hasUsableSession, sessionMarkerFrom } from "@no-wave/web-http";
-import { mailEnabled } from "../lib/runtime.ts";
+import { mailCapability } from "../lib/runtime.ts";
+import { mailBlockReason } from "@no-wave/web-ui/src/lib/mail-capability.ts";
 import { localeFor } from "../lib/locale.ts";
 import { PRIVATE_PAGE_HEADERS } from "../lib/http-policy.ts";
 
@@ -31,7 +32,13 @@ export async function loader({ request, url }: LoaderFunctionArgs) {
   if (!hasUsableSession(sessionMarkerFrom(request))) {
     throw redirect("/sign-in?next=%2Faccount", { headers: PRIVATE_HEADERS });
   }
-  return { mailEnabled: mailEnabled(), locale: localeFor(url) };
+  // The panel needs both: the switch (does the mail-dependent interface exist
+  // at all?) and the reason (is this site off, or is its delivery service
+  // simply not configured?). The capability answers the second, and the first
+  // falls out of it.
+  const capability = await mailCapability(request.signal);
+  const reason = mailBlockReason(capability);
+  return { mailEnabled: reason === null, mailReason: reason, locale: localeFor(url) };
 }
 
 export const headers: HeadersFunction = () => PRIVATE_HEADERS;
@@ -42,10 +49,10 @@ export const meta: MetaFunction = () => [
 ];
 
 export default function AccountRoute() {
-  const { mailEnabled, locale } = useLoaderData<typeof loader>();
+  const { mailEnabled, mailReason, locale } = useLoaderData<typeof loader>();
   return (
     <main id="top" tabIndex={-1} className="nw-w nw-head nw-private-page" data-route="account">
-      <AccountPanel mailEnabled={mailEnabled} locale={locale} />
+      <AccountPanel mailEnabled={mailEnabled} mailReason={mailReason} locale={locale} />
     </main>
   );
 }

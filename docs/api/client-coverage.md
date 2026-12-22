@@ -72,7 +72,11 @@ Status: active
 
 ## 当前前端（apps/web-rr + packages/web-ui）的需求覆盖
 
-两个前端只通过 `packages/web-http` 访问 16 个接口族：`me`、`me/feed`、`me/email-verification`、`me/media`、`me/notifications*`、`me/sessions*`、`me/following`、`me/followers`、`me/comments`、`articles*`、`articles/:slug/comments`、`articles/:slug/like`、`users/:userId/follow`、`authors/:userId`、`conversations*`（收件箱、会话、消息分页及发送）、`auth/*`。全部已实现，**没有缺口**。唯一的共同注意事项是 P3。
+两个前端只通过 `packages/web-http` 访问 17 个接口族：`me`、`me/feed`、`me/email-verification`、`me/media`、`me/notifications*`、`me/sessions*`、`me/following`、`me/followers`、`me/comments`、`articles*`、`articles/:slug/comments`、`articles/:slug/like`、`users/:userId/follow`、`authors/:userId`、`conversations*`（收件箱、会话、消息分页及发送）、`auth/*`、`mail`。全部已实现，**没有缺口**。唯一的共同注意事项是 P3。
+
+**`mail`（账户邮件能力）已接入**（ADR 0073）：服务端新增 `GET /api/v1/mail`，公开回答 `{ enabled, provider, ready, reason }`——运维是否打开了开关、选了哪一种出口、**现在**真的能发信吗、不能的话为什么。共享行为在 `packages/web-http/src/mail.ts`（`handleMailCapabilityRequest`：只收 GET、不带会话、API 不可达或答案不可解析时一律回答"发不了"而不是"大概能发"），`apps/web-rr` 侧是 `/api/mail` 资源路由；三个恢复页与 `/account` 的 loader 读这个能力，而不是只读 `MAIL_ENABLED` 这个布尔值。
+
+这一项是给**访客**用的：有了它，页面能在访客还没有账号时就说明"本站已启用邮件但发送服务还没配好"，而不是显示"请查收邮箱"然后什么都没有。
 
 **`me/following`、`me/followers`、`me/comments`（我的互动）已接入**（ADR 0072）：服务端这三个端点**不接受账户 id**，账户来自已验证的会话——与 `me.feed` 同一条规则、同一个理由：读者自己的关系图只属于那个读者。共享行为在 `packages/web-http/src/interactions.ts`（`handleMyFollowGraphRequest` / `handleMyCommentsRequest`：只收 GET、locale/limit/cursor 在边缘校验、cookie 转 Bearer 转发），`apps/web-rr` 侧是三个资源路由。页面是 `/interactions` 与 `/en/interactions`，走和 `/account`、`/feed` 相同的私有页模式——loader 只决定渲染外壳还是跳登录，列表由浏览器带 cookie 取。
 

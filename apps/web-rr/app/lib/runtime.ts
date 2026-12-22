@@ -1,11 +1,13 @@
 import { createApiContentClient, createPublicContentSource, resolveApiBaseUrl } from "@no-wave/web-ui/src/lib/api-content.ts";
-import { resolveUpstreamTimeoutMs, type ApiProxyConfig } from "@no-wave/web-http";
+import { apiUrl, resolveUpstreamTimeoutMs, type ApiProxyConfig } from "@no-wave/web-http";
 import { upstreamClientAddressHeaders } from "@no-wave/web-http/client-address";
 import { requestRefreshCoordinator } from "@no-wave/web-http/refresh-runtime";
 import { requestUpstreamTransport } from "@no-wave/web-http/upstream-runtime";
 import { createApiSitemapSource, createFixtureSitemapSource } from "@no-wave/web-ui/src/lib/sitemap-catalog.ts";
 import { configuredSiteUrl, loadSitemapEntries } from "@no-wave/web-ui/src/lib/site-metadata.ts";
 import { isMailEnabled as resolveMailEnabled } from "@no-wave/web-ui/src/lib/mail-feature.ts";
+import { readMailCapability, unknownMailCapability, type MailCapability } from "@no-wave/web-ui/src/lib/mail-capability.ts";
+import { upstreamJsonPayload } from "@no-wave/web-http";
 import { createWebUpstreamRuntime } from "../../upstream/runtime.ts";
 
 // Native scripts may call a loader without ingress; keep their capacity bounded
@@ -107,4 +109,46 @@ export function loadPublicSitemap(siteUrl: string, request?: Request) {
 
 export function mailEnabled(): boolean {
   return resolveMailEnabled({ MAIL_ENABLED: process.env.MAIL_ENABLED });
+}
+
+/**
+ * What the deployment can do about account mail.
+ *
+ * The switch (`MAIL_ENABLED`) says the operator turned account mail on. This
+ * says whether a letter would **actually** be sent — which is a fact about
+ * the API's configuration, not about this process's environment, so it is
+ * read from the API (`GET /api/v1/mail`) rather than guessed here.
+ *
+ * Two fallbacks, both conservative:
+ *
+ *   - **No API origin configured.** There is no deployment to ask, so the
+ *     switch alone decides. A site with no API has no accounts either, so
+ *     there is nothing to mail.
+ *   - **The API cannot be reached.** The capability is unknown, and an
+ *     unknown capability is treated as "not ready". The interface must never
+ *     offer a recovery form it cannot honour.
+ *
+ * The answer is a fact about a deployment and carries no credential: the
+ * transport's name, whether it is configured, and nothing else.
+ */
+export async function mailCapability(signal?: AbortSignal): Promise<MailCapability> {
+  const endpoint = optionalApiBaseUrl();
+  if (!endpoint) {
+    // No API: the switch is the whole story.
+    return mailEnabled()
+      ? { enabled: true, provider: null, ready: false, reason: "MAIL_PROVIDER_UNSET" }
+      : { enabled: false, provider: null, ready: false, reason: "MAIL_DISABLED" };
+  }
+  try {
+    const response = await upstreamTransport().request(
+      apiUrl(endpoint, "api/v1/mail"),
+      { method: "GET", headers: { accept: "application/json" }, credentials: "omit" },
+      { kind: "mail", timeoutMs: apiTimeoutMs(), signal, responseType: "json" },
+    );
+    if (response.status < 200 || response.status > 299) return unknownMailCapability();
+    const capability = readMailCapability(upstreamJsonPayload(response));
+    return capability ?? unknownMailCapability();
+  } catch {
+    return unknownMailCapability();
+  }
 }

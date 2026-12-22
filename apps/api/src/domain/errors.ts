@@ -92,6 +92,26 @@ export class MailDisabledError extends DomainError {
 }
 
 /**
+ * A feature that would deliver mail was asked for while mail is switched on
+ * but the chosen delivery service is not configured.
+ *
+ * A different fact from `MailDisabledError`, and it needs a different answer.
+ * "Mail is off" is a decision the operator made and will not change by
+ * waiting; "the provider is not configured" is a mistake in the configuration
+ * that an operator may fix in a minute. The client can say that difference to
+ * a visitor, and it should: "this site cannot mail" and "this site is not set
+ * up to mail" are different sentences with different advice.
+ *
+ * It still answers 409 rather than 503: the request was refused on purpose,
+ * and a client that retries immediately will be refused the same way.
+ */
+export class MailProviderNotReadyError extends DomainError {
+  constructor() {
+    super("MailProviderNotReadyError", "MAIL_PROVIDER_NOT_READY", "Account mail is enabled but the delivery service is not configured.");
+  }
+}
+
+/**
  * Media deletion is switched off on this deployment (#156).
  *
  * The delete route scans every work's body to decide whether an image is still

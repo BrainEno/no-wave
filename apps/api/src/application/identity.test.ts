@@ -10,7 +10,7 @@ import { createIdentityMailDelivery } from "../persistence/identity-mail-deliver
 import type { StoredOutboxEvent } from "./persistence-ports.ts";
 import {
   IdentityAuthenticationError, IdentityConflictError, IdentityInputError,
-  IdentitySessionNotFoundError, MailDisabledError,
+  IdentitySessionNotFoundError, MailDisabledError, MailProviderNotReadyError,
 } from "../domain/errors.ts";
 import { hashPassword, verifyPassword } from "../security/passwords.ts";
 
@@ -118,6 +118,11 @@ const identityEnv = {
   AUTH_JWT_AUDIENCE: "test",
   AUTH_IDENTITY_BASE_URL: "https://example.test",
   MAIL_ENABLED: "true",
+  // The switch and a working transport go together: a request that asks for a
+  // letter is refused when the deployment cannot send one, so a fixture that
+  // claims mail is on has to have somewhere for the letter to go.
+  MAIL_SMTP_HOST: "relay.example.test",
+  MAIL_FROM: "no-reply@example.test",
 };
 
 function fakeIdentityStore({ accounts = [] as Array<{ userId: string; email: string; passwordHash: string }>, limits = null as number[] | null } = {}) {
@@ -804,6 +809,47 @@ test("a recovery request while mail is off is refused, and no token is issued", 
   );
   assert.equal(store.tokens.size, 0, "no token is issued for a mail that cannot be sent");
   assert.deepEqual(observations, [{ purpose: "password_reset", outcome: "skipped", durationMs: 0, code: "MAIL_DISABLED" }]);
+});
+
+/**
+ * The switch is on but there is nowhere to send.
+ *
+ * A different fact from "mail is off", and it needs a different answer: the
+ * operator can fix a missing key in a minute, and the visitor deserves to be
+ * told "this site is not set up to mail" rather than "this site will never
+ * mail". What must not happen either way is a request that looks accepted and
+ * produces a letter nobody receives.
+ */
+test("a recovery request while the provider is not configured is refused, and no token is issued", async () => {
+  const store = fakeIdentityStore({ accounts: [{ userId: "user-1", email: "owner@example.test", passwordHash: "hash-1" }] });
+  const observations: Array<{ purpose: string; outcome: string; code?: string }> = [];
+  const service = createIdentityService({
+    // The switch is on, but the sender is missing: a letter has no "from".
+    env: { ...identityEnv, MAIL_FROM: undefined },
+    store,
+    onMailDelivery: (sample) => { observations.push(sample); },
+  });
+
+  await assert.rejects(
+    service.requestPasswordReset({ email: "owner@example.test" }, "192.0.2.10"),
+    (error: unknown) => error instanceof MailProviderNotReadyError && error.code === "MAIL_PROVIDER_NOT_READY",
+    "a recovery that cannot be delivered must not look accepted",
+  );
+  assert.equal(store.tokens.size, 0, "no token is issued for a mail that cannot be sent");
+  assert.deepEqual(observations, [{ purpose: "password_reset", outcome: "skipped", durationMs: 0, code: "MAIL_PROVIDER_INCOMPLETE" }]);
+});
+
+test("a verification request while the provider is not configured is refused the same way", async () => {
+  const store = fakeIdentityStore({ accounts: [{ userId: "user-1", email: "owner@example.test", passwordHash: "hash-1" }] });
+  const service = createIdentityService({
+    env: { ...identityEnv, MAIL_SMTP_HOST: undefined },
+    store,
+  });
+  await assert.rejects(
+    service.requestEmailVerification("user-1", "192.0.2.10"),
+    (error: unknown) => error instanceof MailProviderNotReadyError,
+  );
+  assert.equal(store.tokens.size, 0, "no token is issued for a mail that cannot be sent");
 });
 
 test("a verification request while mail is off is refused the same way", async () => {

@@ -2,10 +2,11 @@ import { useLoaderData } from "react-router";
 import type { HeadersFunction, LoaderFunctionArgs, MetaFunction } from "react-router";
 import { ResetPasswordForm } from "@/components/auth/reset-password-form.tsx";
 import { MailDisabledNotice } from "@/components/auth/mail-disabled-notice.tsx";
-import { mailEnabled } from "../lib/runtime.ts";
+import { mailCapability } from "../lib/runtime.ts";
 import { localeFor } from "../lib/locale.ts";
 import { titleWithSite } from "../lib/meta.ts";
 import { PRIVATE_PAGE_HEADERS } from "../lib/http-policy.ts";
+import { mailBlockReason } from "@no-wave/web-ui/src/lib/mail-capability.ts";
 
 /**
  * Where a recovery link lands.
@@ -19,12 +20,18 @@ import { PRIVATE_PAGE_HEADERS } from "../lib/http-policy.ts";
  * An absent token is *not* an error the loader throws: the shared component
  * already renders "链接不完整" for it, and that wording is the same in both
  * applications.
+ *
+ * The capability is read here for the same reason as on the recovery page: a
+ * reset link can only have arrived by mail, so a deployment that cannot send
+ * a letter has no token to redeem and the form would only ever answer "invalid
+ * link". The notice names which of the two it is — off, or on but not
+ * configured — so the visitor is not told "this site has no mail" when the
+ * truth is "this site has not finished setting it up".
  */
-export async function loader({ url }: LoaderFunctionArgs) {
+export async function loader({ url, request }: LoaderFunctionArgs) {
   const token = url.searchParams.get("token")?.trim() ?? "";
-  // A reset link can only have arrived by mail, so with mail off there is no
-  // token to redeem and the form would only ever answer "invalid link".
-  return { token, mailEnabled: mailEnabled(), locale: localeFor(url) };
+  const capability = await mailCapability(request.signal);
+  return { token, reason: mailBlockReason(capability), locale: localeFor(url) };
 }
 
 /**
@@ -40,10 +47,10 @@ export const meta: MetaFunction = () => [
 ];
 
 export default function ResetPasswordRoute() {
-  const { token, mailEnabled, locale } = useLoaderData<typeof loader>();
+  const { token, reason, locale } = useLoaderData<typeof loader>();
   return (
     <main id="top" tabIndex={-1} className="nw-w nw-head nw-auth-page" data-route="reset-password">
-      {mailEnabled ? <ResetPasswordForm token={token} locale={locale} /> : <MailDisabledNotice locale={locale} />}
+      {reason ? <MailDisabledNotice locale={locale} reason={reason} /> : <ResetPasswordForm token={token} locale={locale} />}
     </main>
   );
 }

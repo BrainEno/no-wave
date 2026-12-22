@@ -473,6 +473,16 @@ function handle(request: IncomingMessage, response: ServerResponse, body: Record
   }
 
 
+  // `GET /api/v1/mail` — what the deployment can do about account mail.
+  //
+  // The mock answers the "ready" state, because that is the state the Web
+  // tier's recovery pages are exercised in: the switch is on and a transport
+  // is configured, so the forms are offered.
+  if (method === "GET" && path === "/api/v1/mail") {
+    send(response, 200, { data: { enabled: true, provider: "smtp", ready: true, reason: null } });
+    return;
+  }
+
   if (method === "GET" && path === "/api/v1/articles") {
     const query = url.searchParams.get("query") ?? "";
     const sort = url.searchParams.get("sort") ?? "latest";

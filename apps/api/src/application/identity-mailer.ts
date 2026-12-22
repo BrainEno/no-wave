@@ -11,7 +11,11 @@ import { sendSmtpMessage, SmtpError, type SmtpConfig, type SmtpDependencies, typ
 import { MailDisabledError } from "../domain/errors.ts";
 import type { IdentityTokenPurpose } from "./identity-mail-contract.ts";
 import type { AccountMailPurpose } from "./account-lifecycle.ts";
+import { createProviderMailer } from "./mail-provider-mailer.ts";
+import { isMailEnabled } from "./mail-switch.ts";
+import { resolveMailFrom, resolveMailFromName, resolveMailProvider, resolveMailProviderKind } from "../infrastructure/mail/mail-provider-resolver.ts";
 export type { IdentityTokenPurpose } from "./identity-mail-contract.ts";
+export { isMailEnabled } from "./mail-switch.ts";
 
 export type IdentityMailMessage = {
   readonly to: string;
@@ -265,34 +269,26 @@ function defaultSleep(milliseconds: number): Promise<void> {
 }
 
 /**
- * The switch for every feature that would put mail in somebody's inbox.
+ * The delivery mailer.
  *
- * Off by default, and off means off: an instance that has not enabled mail does
- * not send, does not queue and does not pretend. A configured relay is not
- * enough on its own — this is the operator's decision, not a side effect of
- * having filled in `MAIL_SMTP_HOST`, so a deployment can hold working
- * credentials while keeping recovery switched off.
+ * Which transport carries the letter is an operator's choice
+ * (`MAIL_PROVIDER`): an HTTP provider such as SendGrid, Resend or Brevo, or
+ * the generic SMTP submission relay this repository has used since ADR 0015.
+ * The choice is made here, in one place, so no business rule ever names a
+ * provider.
  *
- * The variable is read at request time by both tiers (the API here, the Web app
- * for what it shows), so it can be changed without a rebuild. Unset, empty and
- * unrecognised values all mean "off": a typo must not switch mail on.
- */
-export function isMailEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  const raw = typeof env.MAIL_ENABLED === "string" ? env.MAIL_ENABLED.trim().toLowerCase() : "";
-  return raw === "true" || raw === "1" || raw === "yes" || raw === "on";
-}
-
-/**
- * The delivery mailer: a relay when one is configured, and an explicit
- * configuration failure when mail is enabled without a complete relay. A
- * log-only sink is available for tests/local diagnostics, but must never make a
- * durable production outbox event look delivered. Nothing is sent while mail
- * is switched off.
+ * What every branch has in common:
  *
- * The disabled mailer throws rather than dropping a message: reaching it means
- * some path tried to deliver without checking the switch, and the one thing a
- * switched-off instance must never do is look like it sent something. Callers
- * check {@link isMailEnabled} first and answer 409.
+ *   - **Nothing is sent while mail is switched off.** The disabled mailer
+ *     throws rather than dropping a message: reaching it means some path tried
+ *     to deliver without checking the switch, and the one thing a switched-off
+ *     instance must never do is look like it sent something. Callers check
+ *     {@link isMailEnabled} first and answer 409.
+ *   - **An incomplete configuration fails closed.** A log-only sink is
+ *     available for tests/local diagnostics, but it is never selected here and
+ *     it must never make a durable production outbox event look delivered. The
+ *     outbox records the failure, retries it durably and eventually
+ *     dead-letters it.
  */
 export function resolveIdentityMailer(env: NodeJS.ProcessEnv = process.env): IdentityMailer {
   if (isMailEnabled(env) === false) {
@@ -300,13 +296,24 @@ export function resolveIdentityMailer(env: NodeJS.ProcessEnv = process.env): Ide
       async send() { throw new MailDisabledError(); },
     };
   }
+  const provider = resolveMailProvider(env);
+  if (provider) {
+    const from = resolveMailFrom(env);
+    const fromName = resolveMailFromName(env);
+    return createProviderMailer({ provider, sender: { from, ...(fromName ? { fromName } : {}) } });
+  }
+  // No HTTP provider was selected (or the SMTP relay is the chosen one): the
+  // relay path is the default and the one this repository has always used.
   const config = resolveSmtpMailerConfig(env);
   if (config) return createSmtpMailer({ config });
+  const kind = resolveMailProviderKind(env);
   return {
     async send() {
       throw new SmtpError(
-        "MAIL_RELAY_NOT_CONFIGURED",
-        "Account mail is enabled but the SMTP relay configuration is incomplete.",
+        kind === null ? "MAIL_PROVIDER_UNKNOWN" : "MAIL_RELAY_NOT_CONFIGURED",
+        kind === null
+          ? "Account mail is enabled but the configured mail provider is not one this service knows."
+          : "Account mail is enabled but the SMTP relay configuration is incomplete.",
       );
     },
   };

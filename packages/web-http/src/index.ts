@@ -16,6 +16,12 @@ export {
   type IdentityAction,
 } from "./auth.ts";
 export {
+  handleMailCapabilityRequest,
+  readMailCapability,
+  unavailableMailCapability,
+  type MailCapability,
+} from "./mail.ts";
+export {
   handleAccountEmailChangeRequest,
   handleAccountEmailVerificationRequest,
   handleAccountPasswordChangeRequest,

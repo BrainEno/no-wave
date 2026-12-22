@@ -86,16 +86,23 @@ process reads has to be in it, commented or not.
 
 | Variable | Scope | Default | Required | Read by | Purpose |
 | --- | --- | --- | --- | --- | --- |
-| `MAIL_ENABLED` | runtime | off | no | `apps/api/src/application/identity-mailer.ts`, `apps/web-rr/app/lib/runtime.ts`, `packages/web-ui/src/lib/mail-feature.ts` | The switch for every feature that would put mail in somebody's inbox. Only `true`, `1`, `yes` and `on` switch it on; anything else means off. |
-| `MAIL_SMTP_HOST` | runtime | unset | conditional | `apps/api/src/application/identity-mailer.ts` | The submission relay. Together with `MAIL_FROM` it is what makes a relay configuration exist at all. |
+| `MAIL_ENABLED` | runtime | off | no | `apps/api/src/application/mail-switch.ts`, `apps/web-rr/app/lib/runtime.ts`, `packages/web-ui/src/lib/mail-feature.ts` | The switch for every feature that would put mail in somebody's inbox. Only `true`, `1`, `yes` and `on` switch it on; anything else means off. |
+| `MAIL_SMTP_HOST` | runtime | unset | conditional | `apps/api/src/application/identity-mailer.ts`, `apps/api/src/infrastructure/mail/mail-provider-resolver.ts` | The submission relay. Together with `MAIL_FROM` it is what makes a relay configuration exist at all. |
 | `MAIL_SMTP_PORT` | runtime | `465` for `implicit`, otherwise `587` | no | `apps/api/src/application/identity-mailer.ts` | The relay port. |
 | `MAIL_SMTP_SECURITY` | runtime | `starttls` | no | `apps/api/src/application/identity-mailer.ts` | `starttls`, `implicit` or `none`. An unknown value falls back to `starttls`, because a typo must not quietly turn TLS off. |
 | `MAIL_SMTP_USER` | runtime | unset | no | `apps/api/src/application/identity-mailer.ts` | The relay account name. |
 | `MAIL_SMTP_PASSWORD` | runtime | unset | no | `apps/api/src/application/identity-mailer.ts` | The relay account password. |
 | `MAIL_SMTP_TIMEOUT_MS` | runtime | the transport's own default | no | `apps/api/src/application/identity-mailer.ts` | How long one SMTP exchange may take. Capped at 60000 ms. |
 | `MAIL_SMTP_DELIVERY_DEADLINE_MS` | runtime | the transport's own default | no | `apps/api/src/application/identity-mailer.ts` | The whole-delivery deadline for one message. Capped at 10000 ms. |
-| `MAIL_FROM` | runtime | unset | conditional | `apps/api/src/application/identity-mailer.ts` | The sender address. Without it no relay configuration exists. |
-| `MAIL_FROM_NAME` | runtime | unset | no | `apps/api/src/application/identity-mailer.ts` | The sender display name. |
+| `MAIL_FROM` | runtime | unset | conditional | `apps/api/src/application/identity-mailer.ts`, `apps/api/src/infrastructure/mail/mail-provider-resolver.ts` | The sender address. Without it no relay configuration exists. |
+| `MAIL_FROM_NAME` | runtime | unset | no | `apps/api/src/application/identity-mailer.ts`, `apps/api/src/infrastructure/mail/mail-provider-resolver.ts` | The sender display name. |
+| `MAIL_PROVIDER` | runtime | `smtp` | no | `apps/api/src/infrastructure/mail/mail-provider-resolver.ts` | Which transport carries the letter: `smtp`, `sendgrid`, `resend` or `brevo`. Unset means `smtp`, so an existing deployment keeps working unchanged. Trimmed and case-insensitive; a name this service does not know is refused rather than guessed. |
+| `MAIL_SENDGRID_API_KEY` | runtime | unset | conditional | `apps/api/src/infrastructure/mail/mail-provider-resolver.ts` | The SendGrid key, read only when `MAIL_PROVIDER=sendgrid`. Must be `SG.`-shaped. Never logged, never in a URL, never in the database. |
+| `MAIL_RESEND_API_KEY` | runtime | unset | conditional | `apps/api/src/infrastructure/mail/mail-provider-resolver.ts` | The Resend key, read only when `MAIL_PROVIDER=resend`. Must be `re_`-shaped. |
+| `MAIL_BREVO_API_KEY` | runtime | unset | conditional | `apps/api/src/infrastructure/mail/mail-provider-resolver.ts` | The Brevo key, read only when `MAIL_PROVIDER=brevo`. Brevo's keys have no documented prefix, so only presence is checked. |
+| `MAIL_BREVO_KEY_STYLE` | runtime | `api-key` | no | `apps/api/src/infrastructure/mail/mail-provider-resolver.ts` | How Brevo's key is presented: `api-key` or `bearer`. An unknown value falls back to `api-key`. |
+| `MAIL_PROVIDER_TIMEOUT_MS` | runtime | the transport's own default | no | `apps/api/src/infrastructure/mail/mail-provider-resolver.ts` | How long one provider request may take. A value that is not a whole number of milliseconds is ignored rather than passed on. Capped at 60000 ms. |
+| `MAIL_PROVIDER_ENDPOINT` | runtime | the provider's own endpoint | no | `apps/api/src/infrastructure/mail/mail-provider-resolver.ts` | Where the chosen provider's request goes. Needed for SendGrid's EU region (`https://api.eu.sendgrid.com/v3/mail/send`) or a gateway in front of the provider. Must be an absolute `https:` URL; plain `http:` is accepted only on a loopback host, for a local relay. Credentials, a query string and a fragment are refused. |
 
 ## Media storage
 

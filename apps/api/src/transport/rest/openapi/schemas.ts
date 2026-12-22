@@ -370,6 +370,35 @@ export const SCHEMAS: Readonly<Record<string, JsonSchema>> = Object.freeze({
     },
   },
 
+  /**
+   * What the deployment can do about account mail.
+   *
+   * `provider` names the transport, not a credential: the key, the host and
+   * the sender are never in this document.
+   */
+  MailCapability: {
+    type: "object",
+    required: ["enabled", "provider", "ready", "reason"],
+    properties: {
+      enabled: { type: "boolean", description: "Whether the operator switched account mail on." },
+      provider: {
+        anyOf: [
+          { type: "string", enum: ["smtp", "sendgrid", "resend", "brevo"] },
+          { type: "null" },
+        ],
+        description: "The transport this deployment would use, or null when none is chosen.",
+      },
+      ready: { type: "boolean", description: "Whether a letter would actually be sent right now." },
+      reason: {
+        anyOf: [
+          { type: "string", enum: ["MAIL_DISABLED", "MAIL_PROVIDER_UNSET", "MAIL_PROVIDER_INCOMPLETE"] },
+          { type: "null" },
+        ],
+        description: "Why a letter would not be sent, when it would not be.",
+      },
+    },
+  },
+
   CurrentUser: {
     type: "object",
     required: ["id", "status"],

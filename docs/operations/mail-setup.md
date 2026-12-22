@@ -2,7 +2,7 @@
 
 Status: active
 
-Related: [ADR 0014](../architecture/decisions/0014-password-recovery-and-email-verification.md), [ADR 0015](../architecture/decisions/0015-transactional-mail-over-a-generic-smtp-relay.md), [ADR 0059](../architecture/decisions/0059-identity-mail-through-a-private-outbox.md)
+Related: [ADR 0014](../architecture/decisions/0014-password-recovery-and-email-verification.md), [ADR 0015](../architecture/decisions/0015-transactional-mail-over-a-generic-smtp-relay.md), [ADR 0059](../architecture/decisions/0059-identity-mail-through-a-private-outbox.md), [ADR 0073](../architecture/decisions/0073-pluggable-transactional-mail-providers.md)
 
 Password-recovery and email-verification requests do **not** connect to SMTP. With mail enabled, the API writes the token digest and an encrypted link intent to the durable outbox in the same transaction as the token, then returns the same `202` response for known and unknown addresses. The resident notification worker or scheduled `drain:notifications` process performs SMTP delivery later. Mail is still off by default, and this repository has not authorized or observed a production relay deployment.
 
@@ -18,6 +18,7 @@ This page describes the switch, privacy and key contract, required process confi
 | Processes | API, Web and notification worker/one-shot drain must use the same value |
 | Read | from each process's environment at runtime; changing a deployment secret requires restarting/redeploying that process, not rebuilding the Web app |
 | When off | API endpoints return `409 MAIL_DISABLED` before spending a rate limit or issuing a token; Web hides the relevant forms/actions |
+| When the transport is not configured | API endpoints return `409 MAIL_PROVIDER_NOT_READY` on the same terms; the Web tier shows "mail sending is not configured" instead of a form |
 
 `MAIL_ENABLED` is a runtime decision, not a substitute for an SMTP relay. With it on, `POST /api/v1/auth/forgot-password` and `POST /api/v1/me/email-verification` return `202 {"data":{"ok":true}}`. An unknown address receives the same response but creates no token or outbox event. SMTP latency is entirely outside the request path. See [ADR 0059](../architecture/decisions/0059-identity-mail-through-a-private-outbox.md).
 
@@ -38,9 +39,15 @@ Do not put either key in logs, the database, migration journal or client configu
 
 `AUTH_IDENTITY_BASE_URL` is the public origin used by the API to build links before encrypting them. Set the scheme and host without a trailing slash. `AUTH_IDENTITY_MAIL_LOG_LINK` is removed; no configuration can opt into logging a recovery or verification link. Logs intentionally omit the recipient, ciphertext, plaintext link, bearer token and raw SMTP exception text.
 
+## Choose the transport first
+
+Account mail has four transports: the generic SMTP submission relay (the default, and what this repository has always used) and three HTTP providers with free plans — **SendGrid**, **Resend** and **Brevo**. `MAIL_PROVIDER` picks one; unset means `smtp`, so an existing deployment keeps working without touching its configuration.
+
+The comparison, the free allowances, the per-provider gotchas and how to switch are in [Account mail: provider choice](mail-providers.md). What follows is the rest of the contract, which is the same whichever transport is in use.
+
 ## Configure delivery roles
 
-Use the same persistence provider/database and `MAIL_ENABLED=true` on API, Web and the notification worker or scheduled drain. Configure SMTP on every process that can deliver (resident worker and any one-shot drain):
+Use the same persistence provider/database and `MAIL_ENABLED=true` on API, Web and the notification worker or scheduled drain. Configure the transport on every process that can deliver (resident worker and any one-shot drain):
 
 ```dotenv
 MAIL_ENABLED=true
@@ -55,6 +62,8 @@ MAIL_SMTP_PASSWORD=<relay-password>
 MAIL_FROM=no-reply@your-domain.example
 MAIL_FROM_NAME=No Wave
 ```
+
+For an HTTP provider, replace the `MAIL_SMTP_*` block with `MAIL_PROVIDER` and that provider's key variable (`MAIL_SENDGRID_API_KEY`, `MAIL_RESEND_API_KEY` or `MAIL_BREVO_API_KEY`). `MAIL_FROM` is required for every transport: the sender's address is what the provider must be able to verify, and verifying it needs the domain's DNS records — that part is the same whoever delivers the letter.
 
 `MAIL_SMTP_HOST` and `MAIL_FROM` are required for an SMTP relay; `MAIL_SMTP_TIMEOUT_MS` optionally bounds an SMTP exchange (capped at 60 seconds), while `MAIL_SMTP_DELIVERY_DEADLINE_MS` bounds the whole SMTP attempt including its one retry (default 2 seconds, capped at 10 seconds). The other relay settings are described in the [configuration inventory](configuration-inventory.md) and [.env.example](../../.env.example). `starttls` is the secure default; `implicit` is available for implicit TLS, and exact `none` is intended only for a local test relay. Never use a production relay without TLS. Verify the sender with the provider and publish the provider's SPF/DKIM/DMARC instructions before a real send.
 
@@ -84,6 +93,23 @@ Actual identity-mail delivery runs in the worker/drain process. Enable its priva
 Worker log events include `identity_mail_delivered`, `identity_mail_skipped` and `identity_mail_failed`. They include only bounded operational fields such as event ID, purpose, duration, error code and error name; they do not include addresses, tokens, links, payloads or exception text. Restrict `/metrics` to a private monitoring network; it has no authentication.
 
 Use the repository's [finite read-only operational monitor](operational-monitor.md) with a `notification-worker` target. The `mail_delivery_failures` rule evaluates failed-counter increments over a full five-minute window; combine it with `notification_backlog`, `notification_dead_letters`, worker readiness and telemetry freshness rules. A quiet `sent` counter does not prove a failure on a quiet site, and a successful SMTP acknowledgement does not prove inbox delivery. See [API observability](api-observability.md) and [worker operations](notification-worker.md).
+
+## What the deployment can actually do
+
+`GET /api/v1/mail` answers `{ enabled, provider, ready, reason }`: the switch, the transport in use, whether a letter would be sent **right now**, and why not when it would not (`MAIL_DISABLED`, `MAIL_PROVIDER_UNSET`, `MAIL_PROVIDER_INCOMPLETE`).
+
+It exists because `MAIL_ENABLED=true` is not the same as "a letter will arrive". With a provider named but not configured, the request is **refused** with `409 MAIL_PROVIDER_NOT_READY`: no token is issued, no durable intent is written, and the visitor is not sent to an empty mailbox. (This is a change from the earlier behaviour, where the API answered 202 and the letter went nowhere. The two refusals are distinct: `MAIL_DISABLED` means the site has not enabled mail, `MAIL_PROVIDER_NOT_READY` means it has enabled mail but has not finished configuring a delivery service.) The Web tier reads the capability and says the same thing before offering a form: the recovery pages and the account page show **"mail sending is not configured"** rather than a form whose promise cannot be kept.
+
+The answer is public, because it is a fact about the deployment and not about a person — the recovery page needs it before a visitor has an account. It names the transport, and it carries no key, no host, no account and no address.
+
+Check it after configuring a deployment:
+
+```bash
+curl -s https://your-api.example/api/v1/mail
+# {"data":{"enabled":true,"provider":"sendgrid","ready":true,"reason":null}}
+```
+
+`ready` of `false` with `MAIL_PROVIDER_INCOMPLETE` means the key or the sender is missing. `MAIL_PROVIDER_UNSET` means `MAIL_PROVIDER` names a transport this service does not know.
 
 ## Turning mail off
 

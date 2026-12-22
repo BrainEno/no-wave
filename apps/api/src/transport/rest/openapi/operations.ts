@@ -194,6 +194,15 @@ export const OPERATIONS: Readonly<Record<string, OperationMetadata>> = Object.fr
     response: { description: "The service is up.", data: "Health" },
   },
 
+  "GET mail": {
+    summary: "What this deployment can do about account mail",
+    description:
+      "The switch, the chosen transport and whether a letter would actually be sent right now. `enabled` says the operator switched account mail on; `provider` names the transport (`smtp`, `sendgrid`, `resend`, `brevo`); `ready` says whether a letter would be sent; `reason` explains a `ready` of false (`MAIL_DISABLED`, `MAIL_PROVIDER_UNSET`, `MAIL_PROVIDER_INCOMPLETE`). The provider's name is not a credential and no key, host or address is in this answer, so it is served publicly — the recovery and sign-in pages need it before a visitor has an account.",
+    security: "none",
+    tags: ["identity"],
+    response: { description: "The deployment's account-mail capability.", data: "MailCapability" },
+  },
+
   "GET openapi": {
     summary: "This document",
     description: "The OpenAPI 3.1 contract for `/api/v1`, generated from the same route table the dispatcher uses. Regenerated into `docs/api/openapi.json` by `pnpm openapi:write`; `pnpm openapi:check` fails when the checked-in copy has drifted.",
@@ -207,7 +216,7 @@ export const OPERATIONS: Readonly<Record<string, OperationMetadata>> = Object.fr
   "POST auth": {
     summary: "Register, sign in, refresh, sign out, or spend a mailed token",
     description:
-      "One path, eight actions, chosen by the `action` path parameter. Bodies are action-specific: `register`, `login` and `reactivate` take `{email, password}`; `refresh` and `logout` take `{refreshToken}`; `forgot-password` takes `{email}`; `reset-password` takes `{token, password}`; `verify-email` takes `{token}`. `register` answers `201`, a recovery request answers `202` whether or not the address has an account (an account-enumeration oracle is not an error message), and `forgot-password` / `verify-email` answer `409 MAIL_DISABLED` while mail is switched off. `reactivate` switches a deactivated account back on and answers a new session; it asks for the password again because deactivating ended every session (ADR 0070 §7).",
+      "One path, eight actions, chosen by the `action` path parameter. Bodies are action-specific: `register`, `login` and `reactivate` take `{email, password}`; `refresh` and `logout` take `{refreshToken}`; `forgot-password` takes `{email}`; `reset-password` takes `{token, password}`; `verify-email` takes `{token}`. `register` answers `201`, a recovery request answers `202` whether or not the address has an account (an account-enumeration oracle is not an error message), and `forgot-password` / `verify-email` answer `409 MAIL_DISABLED` while mail is switched off, and `409 MAIL_PROVIDER_NOT_READY` while it is switched on but the chosen delivery service is not configured — a request that asks for a letter is never answered as though a letter were on its way. `reactivate` switches a deactivated account back on and answers a new session; it asks for the password again because deactivating ended every session (ADR 0070 §7).",
     security: "none",
     tags: ["identity"],
     requestBody: { schema: "CredentialsRequest", description: "Action-specific body; see the description.", required: true },
@@ -1239,7 +1248,7 @@ export const ERROR_DESCRIPTIONS: Readonly<Record<number, string>> = Object.freez
   401: "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
   403: "The caller is authenticated but not allowed to do this (`FORBIDDEN`); categories and the featured shelf are editorial.",
   404: "The addressed row does not exist, or is not visible to this caller (`NOT_FOUND`).",
-  409: "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+  409: "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
   413: "The request body is larger than this route accepts (`PAYLOAD_TOO_LARGE`).",
   415: "The request body is not `application/json` (`UNSUPPORTED_MEDIA_TYPE`).",
   422: "A third party refused the request on the caller's behalf (`NOTION_TOKEN_INVALID`, `NOTION_NOT_SHARED`).",

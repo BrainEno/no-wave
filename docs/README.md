@@ -64,6 +64,7 @@ Architecture decision records and their Accepted/Superseded status live in the [
 - [Host qualification: does the deployment survive the host?](operations/host-qualification.md) — Status: active
 - [Hosting provisioning — the manual procedure](operations/hosting-provisioning.md) — Status: active
 - [Account mail: off until you switch it on](operations/mail-setup.md) — Status: active
+- [Account mail: provider choice](operations/mail-providers.md) — Status: active
 - [Neon deployment and operations](operations/neon-deployment.md) — Status: active
 - [Moderation：人工审核与申诉处置手册](operations/moderation-review.md) — Status: active
 - [Notification worker — standalone operation contract](operations/notification-worker.md) — Status: active
