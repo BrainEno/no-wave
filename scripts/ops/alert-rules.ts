@@ -1,0 +1,345 @@
+/**
+ * Executable observability alert rules and stateful hysteresis evaluator (issue #331).
+ *
+ * Encodes the alert thresholds and burn-rate semantics for No-Wave API,
+ * persistence, mail delivery, and durable Notion import workers so alert
+ * drills can run deterministically in CI and during pre-release checks.
+ */
+
+export type AlertSeverity = "page" | "ticket" | "info";
+export type AlertState = "ok" | "pending" | "firing" | "resolved";
+
+export type TelemetrySnapshot = {
+  timestampMs: number;
+  http: {
+    totalRequests: number;
+    status5xxCount: number;
+    p95LatencyMs: number;
+  };
+  database: {
+    healthy: boolean;
+    p95QueryMs: number;
+  };
+  outbox: {
+    pendingCount: number;
+    oldestPendingAgeMs: number;
+    deadLetterCount: number;
+  };
+  mail: {
+    attemptedCount: number;
+    failedCount: number;
+  };
+  notionImport: {
+    queuedCount: number;
+    oldestQueuedAgeMs: number;
+    deadLetterCount: number;
+  };
+};
+
+export type AlertRuleEvaluation = {
+  breached: boolean;
+  observedValue: number;
+  threshold: number;
+  unit: string;
+  summary: string;
+};
+
+export type AlertRule = {
+  id: string;
+  title: string;
+  severity: AlertSeverity;
+  /** Number of consecutive breached samples required to transition pending -> firing. */
+  forSamples: number;
+  /** Number of consecutive healthy samples required to clear a firing alert. */
+  resolveSamples: number;
+  runbookRef: string;
+  evaluate: (snapshot: TelemetrySnapshot) => AlertRuleEvaluation;
+};
+
+export type AlertTransition = {
+  ruleId: string;
+  title: string;
+  severity: AlertSeverity;
+  previousState: AlertState;
+  currentState: AlertState;
+  timestampMs: number;
+  observedValue: number;
+  threshold: number;
+  unit: string;
+  summary: string;
+  runbookRef: string;
+};
+
+export type AlertRuleStatus = {
+  ruleId: string;
+  title: string;
+  severity: AlertSeverity;
+  state: AlertState;
+  consecutiveBreaches: number;
+  consecutiveHealthy: number;
+  lastEvaluation: AlertRuleEvaluation | null;
+  lastTransitionAtMs: number | null;
+};
+
+export function createHealthySnapshot(timestampMs: number): TelemetrySnapshot {
+  return {
+    timestampMs,
+    http: { totalRequests: 250, status5xxCount: 0, p95LatencyMs: 85 },
+    database: { healthy: true, p95QueryMs: 12 },
+    outbox: { pendingCount: 2, oldestPendingAgeMs: 5_000, deadLetterCount: 0 },
+    mail: { attemptedCount: 40, failedCount: 0 },
+    notionImport: { queuedCount: 0, oldestQueuedAgeMs: 0, deadLetterCount: 0 },
+  };
+}
+
+export const DEFAULT_ALERT_RULES: readonly AlertRule[] = [
+  {
+    id: "http_5xx_burn_rate",
+    title: "API 5xx Error Rate Exceeds SLO Burn Threshold",
+    severity: "page",
+    forSamples: 2,
+    resolveSamples: 2,
+    runbookRef: "docs/operations/observability.md#http-5xx",
+    evaluate(snapshot) {
+      const rate =
+        snapshot.http.totalRequests >= 20
+          ? snapshot.http.status5xxCount / snapshot.http.totalRequests
+          : 0;
+      const threshold = 0.02;
+      return {
+        breached: rate > threshold,
+        observedValue: Number((rate * 100).toFixed(2)),
+        threshold: threshold * 100,
+        unit: "%",
+        summary: `5xx rate ${(rate * 100).toFixed(2)}% (${snapshot.http.status5xxCount}/${snapshot.http.totalRequests})`,
+      };
+    },
+  },
+  {
+    id: "db_health_down",
+    title: "Primary Database Unreachable",
+    severity: "page",
+    forSamples: 1,
+    resolveSamples: 2,
+    runbookRef: "docs/operations/observability.md#database",
+    evaluate(snapshot) {
+      return {
+        breached: !snapshot.database.healthy,
+        observedValue: snapshot.database.healthy ? 1 : 0,
+        threshold: 1,
+        unit: "bool",
+        summary: snapshot.database.healthy
+          ? "Database healthy"
+          : "Database health check failed",
+      };
+    },
+  },
+  {
+    id: "db_latency_p95_high",
+    title: "Database Query p95 Latency Elevated",
+    severity: "ticket",
+    forSamples: 2,
+    resolveSamples: 2,
+    runbookRef: "docs/operations/observability.md#database-latency",
+    evaluate(snapshot) {
+      const threshold = 250;
+      return {
+        breached: snapshot.database.p95QueryMs > threshold,
+        observedValue: snapshot.database.p95QueryMs,
+        threshold,
+        unit: "ms",
+        summary: `DB p95 query latency ${snapshot.database.p95QueryMs}ms`,
+      };
+    },
+  },
+  {
+    id: "outbox_dead_letters",
+    title: "Transactional Outbox Dead-Letter Accumulation",
+    severity: "page",
+    forSamples: 1,
+    resolveSamples: 1,
+    runbookRef: "docs/operations/observability.md#outbox",
+    evaluate(snapshot) {
+      const threshold = 1;
+      return {
+        breached: snapshot.outbox.deadLetterCount >= threshold,
+        observedValue: snapshot.outbox.deadLetterCount,
+        threshold,
+        unit: "jobs",
+        summary: `${snapshot.outbox.deadLetterCount} outbox dead-letter items`,
+      };
+    },
+  },
+  {
+    id: "outbox_backlog_age",
+    title: "Transactional Outbox Backlog Age Exceeded",
+    severity: "ticket",
+    forSamples: 2,
+    resolveSamples: 1,
+    runbookRef: "docs/operations/observability.md#outbox",
+    evaluate(snapshot) {
+      const threshold = 300_000; // 5 minutes
+      return {
+        breached: snapshot.outbox.oldestPendingAgeMs > threshold,
+        observedValue: snapshot.outbox.oldestPendingAgeMs,
+        threshold,
+        unit: "ms",
+        summary: `Oldest pending outbox item ${Math.round(snapshot.outbox.oldestPendingAgeMs / 1000)}s old`,
+      };
+    },
+  },
+  {
+    id: "mail_failure_rate",
+    title: "Transactional Mail Delivery Failure Rate High",
+    severity: "ticket",
+    forSamples: 2,
+    resolveSamples: 2,
+    runbookRef: "docs/operations/observability.md#mail",
+    evaluate(snapshot) {
+      const rate =
+        snapshot.mail.attemptedCount >= 10
+          ? snapshot.mail.failedCount / snapshot.mail.attemptedCount
+          : 0;
+      const threshold = 0.1;
+      return {
+        breached: rate > threshold,
+        observedValue: Number((rate * 100).toFixed(2)),
+        threshold: threshold * 100,
+        unit: "%",
+        summary: `Mail failure rate ${(rate * 100).toFixed(2)}% (${snapshot.mail.failedCount}/${snapshot.mail.attemptedCount})`,
+      };
+    },
+  },
+  {
+    id: "notion_import_dead_letter",
+    title: "Durable Notion Import Dead-Letter Jobs Present",
+    severity: "ticket",
+    forSamples: 1,
+    resolveSamples: 1,
+    runbookRef: "docs/operations/observability.md#notion-import",
+    evaluate(snapshot) {
+      const threshold = 1;
+      return {
+        breached: snapshot.notionImport.deadLetterCount >= threshold,
+        observedValue: snapshot.notionImport.deadLetterCount,
+        threshold,
+        unit: "jobs",
+        summary: `${snapshot.notionImport.deadLetterCount} Notion import jobs in dead_letter`,
+      };
+    },
+  },
+  {
+    id: "notion_import_queue_stall",
+    title: "Durable Notion Import Queue Stalled",
+    severity: "ticket",
+    forSamples: 2,
+    resolveSamples: 1,
+    runbookRef: "docs/operations/observability.md#notion-import",
+    evaluate(snapshot) {
+      const threshold = 600_000; // 10 minutes
+      return {
+        breached:
+          snapshot.notionImport.queuedCount > 0 &&
+          snapshot.notionImport.oldestQueuedAgeMs > threshold,
+        observedValue: snapshot.notionImport.oldestQueuedAgeMs,
+        threshold,
+        unit: "ms",
+        summary: `Oldest queued Notion import job ${Math.round(snapshot.notionImport.oldestQueuedAgeMs / 1000)}s old`,
+      };
+    },
+  },
+];
+
+export class AlertEvaluator {
+  private readonly rules: readonly AlertRule[];
+  private readonly states = new Map<string, AlertRuleStatus>();
+  private readonly history: AlertTransition[] = [];
+
+  constructor(rules: readonly AlertRule[] = DEFAULT_ALERT_RULES) {
+    this.rules = rules;
+    for (const rule of rules) {
+      this.states.set(rule.id, {
+        ruleId: rule.id,
+        title: rule.title,
+        severity: rule.severity,
+        state: "ok",
+        consecutiveBreaches: 0,
+        consecutiveHealthy: 0,
+        lastEvaluation: null,
+        lastTransitionAtMs: null,
+      });
+    }
+  }
+
+  ingest(snapshot: TelemetrySnapshot): AlertTransition[] {
+    const transitions: AlertTransition[] = [];
+
+    for (const rule of this.rules) {
+      const status = this.states.get(rule.id);
+      if (!status) continue;
+
+      const evalResult = rule.evaluate(snapshot);
+      const prev = status.state;
+      let next: AlertState = prev;
+
+      if (evalResult.breached) {
+        status.consecutiveBreaches += 1;
+        status.consecutiveHealthy = 0;
+
+        if (status.consecutiveBreaches >= rule.forSamples) {
+          next = "firing";
+        } else if (prev === "ok" || prev === "resolved") {
+          next = "pending";
+        }
+      } else {
+        status.consecutiveBreaches = 0;
+        status.consecutiveHealthy += 1;
+
+        if (prev === "firing") {
+          if (status.consecutiveHealthy >= rule.resolveSamples) {
+            next = "resolved";
+          }
+        } else if (prev === "pending" || prev === "resolved") {
+          next = "ok";
+        }
+      }
+
+      status.lastEvaluation = evalResult;
+      if (next !== prev) {
+        status.state = next;
+        status.lastTransitionAtMs = snapshot.timestampMs;
+        const transition: AlertTransition = {
+          ruleId: rule.id,
+          title: rule.title,
+          severity: rule.severity,
+          previousState: prev,
+          currentState: next,
+          timestampMs: snapshot.timestampMs,
+          observedValue: evalResult.observedValue,
+          threshold: evalResult.threshold,
+          unit: evalResult.unit,
+          summary: evalResult.summary,
+          runbookRef: rule.runbookRef,
+        };
+        transitions.push(transition);
+        this.history.push(transition);
+      }
+    }
+
+    return transitions;
+  }
+
+  getStatuses(): AlertRuleStatus[] {
+    return Array.from(this.states.values()).map((s) => ({ ...s }));
+  }
+
+  getFiringRuleIds(): string[] {
+    return this.getStatuses()
+      .filter((s) => s.state === "firing")
+      .map((s) => s.ruleId);
+  }
+
+  getHistory(): readonly AlertTransition[] {
+    return [...this.history];
+  }
+}
