@@ -8,7 +8,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { create } from "fontkit";
 import subsetFont from "subset-font";
@@ -48,6 +48,22 @@ import {
   writeCachedShard,
   writeCachedSourceBlob,
 } from "./font-cache.ts";
+import { withFontLock, type FontLockOptions } from "./lock.ts";
+
+type FontCacheDirectories = ReturnType<typeof resolveFontCacheDirectories>;
+
+export interface PrepareFontsOptions {
+  rootDir?: string;
+  targetDir?: string;
+  stylesheetPath?: string;
+  legacyCacheDir?: string;
+  cacheDirs?: FontCacheDirectories;
+  checkOnly?: boolean;
+  prepareMode?: boolean;
+  force?: boolean;
+  clearCacheMode?: boolean;
+  lockOptions?: FontLockOptions;
+}
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const target = join(root, "packages/web-ui/src/styles/fonts");
@@ -59,17 +75,22 @@ const digest = (bytes: Uint8Array) =>
 const MAX_SOURCE_BYTES = 32 * 1024 * 1024;
 const LICENSE_NAME_IDS = [0, 1, 2, 4, 6, 13, 14, 16, 17];
 
-async function pinnedBlob(blob: string, expected: string): Promise<Buffer> {
-  const fromCache = await readCachedSourceBlob(blob, expected, cacheDirs);
+async function pinnedBlob(
+  blob: string,
+  expected: string,
+  activeCacheDirs: FontCacheDirectories = cacheDirs,
+  activeLegacyCache: string = legacyCache,
+): Promise<Buffer> {
+  const fromCache = await readCachedSourceBlob(blob, expected, activeCacheDirs);
   if (fromCache) return fromCache;
 
   // Legacy local repo cache fallback
-  await mkdir(legacyCache, { recursive: true });
-  const cached = join(legacyCache, `${blob}.bin`);
+  await mkdir(activeLegacyCache, { recursive: true });
+  const cached = join(activeLegacyCache, `${blob}.bin`);
   try {
     const bytes = await readFile(cached);
     if (bytes.length <= MAX_SOURCE_BYTES && digest(bytes) === expected) {
-      await writeCachedSourceBlob(blob, bytes, cacheDirs);
+      await writeCachedSourceBlob(blob, bytes, activeCacheDirs);
       return bytes;
     }
   } catch (error) {
@@ -83,7 +104,7 @@ async function pinnedBlob(blob: string, expected: string): Promise<Buffer> {
 
   const bytes = await downloadPinnedFontBlob(blob, expected);
   await writeFile(cached, bytes).catch(() => {});
-  await writeCachedSourceBlob(blob, bytes, cacheDirs);
+  await writeCachedSourceBlob(blob, bytes, activeCacheDirs);
   return bytes;
 }
 
@@ -104,9 +125,21 @@ async function emitSource(
   directory: string,
   repertoires: Repertoires,
   force = false,
+  activeCacheDirs: FontCacheDirectories = cacheDirs,
+  activeLegacyCache: string = legacyCache,
 ): Promise<FontAsset[]> {
-  const input = await pinnedBlob(source.blob, source.sha256);
-  const license = await pinnedBlob(source.licenseBlob, source.licenseSha256);
+  const input = await pinnedBlob(
+    source.blob,
+    source.sha256,
+    activeCacheDirs,
+    activeLegacyCache,
+  );
+  const license = await pinnedBlob(
+    source.licenseBlob,
+    source.licenseSha256,
+    activeCacheDirs,
+    activeLegacyCache,
+  );
   await writeFile(join(directory, `${source.licenseId}-OFL.txt`), license);
   const original = create(input);
   // U+0000 and other control mappings do not represent renderable text. Keep
@@ -141,7 +174,9 @@ async function emitSource(
         shard.points,
         source.variable ? axis : undefined,
       );
-      let bytes = force ? null : await readCachedShard(shardKey, cacheDirs);
+      let bytes = force
+        ? null
+        : await readCachedShard(shardKey, activeCacheDirs);
       if (bytes) {
         cacheHits += 1;
       } else {
@@ -150,7 +185,7 @@ async function emitSource(
           preserveNameIds: LICENSE_NAME_IDS,
           ...(source.variable ? { variationAxes: { wght: axis } } : {}),
         });
-        await writeCachedShard(shardKey, digest(bytes), bytes, cacheDirs);
+        await writeCachedShard(shardKey, digest(bytes), bytes, activeCacheDirs);
       }
       validateWoff2(bytes);
       assertSubsetCoverage(shard.points, create(bytes).characterSet, all);
@@ -183,38 +218,34 @@ async function emitSource(
   return result;
 }
 
-async function main(): Promise<void> {
-  const args = process.argv.slice(2);
-  const checkOnly = args.includes("--check");
-  const prepareMode = args.includes("--prepare");
-  const force = args.includes("--force");
-  const clearCacheMode = args.includes("--clear-cache");
-
-  if (
-    args.some(
-      (arg) =>
-        !["--check", "--prepare", "--force", "--clear-cache"].includes(arg),
-    )
-  ) {
-    throw new Error(
-      "Usage: node scripts/fonts/generate.ts [--check|--prepare|--force|--clear-cache]",
-    );
-  }
-
-  if (clearCacheMode) {
-    await clearFontCache(cacheDirs);
-    console.log("Local font cache cleared.");
-    return;
-  }
-
-  const manifestPath = join(target, "manifest.json");
+async function runPrepareOrGenerate(params: {
+  activeRoot: string;
+  activeTarget: string;
+  activeStylesheet: string;
+  activeCacheDirs: FontCacheDirectories;
+  activeLegacyCache: string;
+  checkOnly: boolean;
+  prepareMode: boolean;
+  force: boolean;
+}): Promise<void> {
+  const {
+    activeRoot,
+    activeTarget,
+    activeStylesheet,
+    activeCacheDirs,
+    activeLegacyCache,
+    checkOnly,
+    prepareMode,
+    force,
+  } = params;
+  const manifestPath = join(activeTarget, "manifest.json");
   const manifestExists = existsSync(manifestPath);
-  const cssExists = existsSync(stylesheet);
+  const cssExists = existsSync(activeStylesheet);
 
   let expected: { manifest: string; css: string } | undefined;
   if (manifestExists && cssExists) {
     const rawManifest = await readFile(manifestPath, "utf8");
-    const rawCss = await readFile(stylesheet, "utf8");
+    const rawCss = await readFile(activeStylesheet, "utf8");
     if (prepareMode) {
       expected = { manifest: rawManifest, css: rawCss };
     }
@@ -228,7 +259,7 @@ async function main(): Promise<void> {
     // is the documented remedy ("run pnpm fonts:generate"), so it must not stop
     // on the very condition it is asked to fix: it skips the fast restore and
     // regenerates from the pinned, checksummed sources instead.
-    const staleRecipe = await staleFontRecipe(manifest, root);
+    const staleRecipe = await staleFontRecipe(manifest, activeRoot);
     const staleSources =
       JSON.stringify(manifest.sources) !==
       JSON.stringify(FONT_SOURCES.map(fontSourceReceipt));
@@ -247,7 +278,7 @@ async function main(): Promise<void> {
     }
 
     if (checkOnly) {
-      console.log(await verifyFontBundle(data, target, rawCss));
+      console.log(await verifyFontBundle(data, activeTarget, rawCss));
       return;
     }
 
@@ -259,21 +290,25 @@ async function main(): Promise<void> {
       // Try fast restore from local computer cache
       const { restored } = await restoreBundleFromCache(
         manifest,
-        target,
-        cacheDirs,
+        activeTarget,
+        activeCacheDirs,
       );
       let needsGeneration = false;
       try {
-        needsGeneration = await fontBundleNeedsGeneration(data, target, rawCss);
+        needsGeneration = await fontBundleNeedsGeneration(
+          data,
+          activeTarget,
+          rawCss,
+        );
       } catch {
         // If inspection failed (e.g. residual dirty/corrupted/unowned assets in target),
         // clean residual font assets and mark for generation to self-heal
-        await cleanResidualFontAssets(manifest, target);
+        await cleanResidualFontAssets(manifest, activeTarget);
         needsGeneration = true;
       }
       if (!needsGeneration) {
         if (rawCss.includes("\r")) {
-          await writeFile(stylesheet, renderFontCss(manifest.faces));
+          await writeFile(activeStylesheet, renderFontCss(manifest.faces));
         }
         if (rawManifest.includes("\r")) {
           await writeFile(
@@ -281,7 +316,7 @@ async function main(): Promise<void> {
             `${JSON.stringify(manifest, null, 2)}\n`,
           );
         }
-        await archiveTargetToCache(manifest, target, cacheDirs);
+        await archiveTargetToCache(manifest, activeTarget, activeCacheDirs);
         if (restored > 0) {
           console.log(
             `First-party fonts are ready; restored ${restored} faces from local computer cache without regeneration.`,
@@ -294,19 +329,28 @@ async function main(): Promise<void> {
         return;
       }
     } else {
-      await cleanResidualFontAssets(manifest, target);
+      await cleanResidualFontAssets(manifest, activeTarget);
     }
   } else if (checkOnly) {
     throw new Error("Font manifest or stylesheet is missing; cannot check.");
   }
 
-  await mkdir(dirname(target), { recursive: true });
-  const staging = await mkdtemp(join(dirname(target), ".font-staging-"));
+  await mkdir(dirname(activeTarget), { recursive: true });
+  const staging = await mkdtemp(join(dirname(activeTarget), ".font-staging-"));
   try {
     const faces: FontAsset[] = [];
-    const repertoires = await applicationRepertoires(root);
+    const repertoires = await applicationRepertoires(activeRoot);
     for (const source of FONT_SOURCES) {
-      faces.push(...(await emitSource(source, staging, repertoires, force)));
+      faces.push(
+        ...(await emitSource(
+          source,
+          staging,
+          repertoires,
+          force,
+          activeCacheDirs,
+          activeLegacyCache,
+        )),
+      );
     }
     const manifest: FontManifest = {
       version: 1,
@@ -324,32 +368,32 @@ async function main(): Promise<void> {
     if (expected) {
       assertFontReproduction(expected, receipts);
       assertFontReproduction(expected, {
-        manifest: await readFile(join(target, "manifest.json"), "utf8"),
-        css: await readFile(stylesheet, "utf8"),
+        manifest: await readFile(join(activeTarget, "manifest.json"), "utf8"),
+        css: await readFile(activeStylesheet, "utf8"),
       });
       try {
         await fontBundleNeedsGeneration(
           JSON.parse(expected.manifest),
-          target,
+          activeTarget,
           expected.css,
         );
       } catch {
-        await cleanResidualFontAssets(manifest, target);
+        await cleanResidualFontAssets(manifest, activeTarget);
         await fontBundleNeedsGeneration(
           JSON.parse(expected.manifest),
-          target,
+          activeTarget,
           expected.css,
         );
       }
-      await verifyFontRecipe(manifest, root);
+      await verifyFontRecipe(manifest, activeRoot);
     }
-    await rm(target, { recursive: true, force: true });
-    await rename(staging, target);
+    await rm(activeTarget, { recursive: true, force: true });
+    await rename(staging, activeTarget);
     if (!expected || expected.css.includes("\r"))
-      await writeFile(stylesheet, css);
+      await writeFile(activeStylesheet, css);
 
     // Archive all freshly emitted faces to local computer cache
-    await archiveTargetToCache(manifest, target, cacheDirs);
+    await archiveTargetToCache(manifest, activeTarget, activeCacheDirs);
     console.log(
       `Prepared ${faces.length} first-party font faces (cached locally). WOFF2 files stay ignored; review receipts, licenses, manifest and CSS for intentional recipe changes.`,
     );
@@ -358,4 +402,72 @@ async function main(): Promise<void> {
   }
 }
 
-await main();
+export async function prepareFonts(
+  options: PrepareFontsOptions = {},
+): Promise<void> {
+  const activeRoot = options.rootDir ?? root;
+  const activeTarget = options.targetDir ?? target;
+  const activeStylesheet = options.stylesheetPath ?? stylesheet;
+  const activeCacheDirs = options.cacheDirs ?? cacheDirs;
+  const activeLegacyCache = options.legacyCacheDir ?? legacyCache;
+  const checkOnly = options.checkOnly ?? false;
+  const prepareMode = options.prepareMode ?? false;
+  const force = options.force ?? false;
+  const clearCacheMode = options.clearCacheMode ?? false;
+
+  if (clearCacheMode) {
+    await clearFontCache(activeCacheDirs);
+    console.log("Local font cache cleared.");
+    return;
+  }
+
+  const params = {
+    activeRoot,
+    activeTarget,
+    activeStylesheet,
+    activeCacheDirs,
+    activeLegacyCache,
+    checkOnly,
+    prepareMode,
+    force,
+  };
+
+  if (checkOnly) {
+    await runPrepareOrGenerate(params);
+    return;
+  }
+
+  await withFontLock(
+    activeTarget,
+    () => runPrepareOrGenerate(params),
+    options.lockOptions,
+  );
+}
+
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  const checkOnly = args.includes("--check");
+  const prepareMode = args.includes("--prepare");
+  const force = args.includes("--force");
+  const clearCacheMode = args.includes("--clear-cache");
+
+  if (
+    args.some(
+      (arg) =>
+        !["--check", "--prepare", "--force", "--clear-cache"].includes(arg),
+    )
+  ) {
+    throw new Error(
+      "Usage: node scripts/fonts/generate.ts [--check|--prepare|--force|--clear-cache]",
+    );
+  }
+
+  await prepareFonts({ checkOnly, prepareMode, force, clearCacheMode });
+}
+
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))
+) {
+  await main();
+}

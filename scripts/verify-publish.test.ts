@@ -263,8 +263,42 @@ test("an article with author: null fails with the profile remedy", async () => {
   const article = outcome.results.find((result) => result.id === "api.article");
   assert.equal(article?.status, "fail");
   assert.match(article?.detail ?? "", /author/);
-  assert.match(article?.remedy ?? "", /me\/profile/);
+  assert.match(article?.remedy ?? "", /GET \/api\/v1\/me\/profile/);
+  assert.match(article?.remedy ?? "", /注册事务/);
+  assert.doesNotMatch(article?.remedy ?? "", /PUT \/api\/v1\/me\/profile/);
   assert.ok(outcome.failed >= 1);
+});
+
+test("a missing profile after registration fails api.profile cleanly without calling PUT /api/v1/me/profile", async () => {
+  const router: Router = async (url, init) => {
+    if (new URL(url).pathname === "/api/v1/me/profile") {
+      return jsonResponse({ error: { code: "NOT_FOUND" } }, 404);
+    }
+    return successfulRouter()(url, init);
+  };
+  const { fetchImpl, calls } = fakeFetch(router);
+  const outcome = await verifyPublish({
+    apiBaseUrl: API,
+    webBaseUrl: WEB,
+    identity: IDENTITY,
+    mailEnvironment: {},
+    fetchImpl,
+  });
+
+  const profileStep = outcome.results.find(
+    (result) => result.id === "api.profile",
+  );
+  assert.equal(profileStep?.status, "fail");
+  assert.match(profileStep?.remedy ?? "", /注册事务|默认作者资料/);
+  assert.doesNotMatch(profileStep?.remedy ?? "", /PUT \/api\/v1\/me\/profile/);
+  assert.equal(
+    calls.some(
+      (call) =>
+        call.url.includes("/api/v1/me/profile") && call.method === "PUT",
+    ),
+    false,
+    "probe must never auto-PUT /api/v1/me/profile when registration failed to create it",
+  );
 });
 
 test("a Web page without the API title fails with the API_BASE_URL / locale remedy", async () => {

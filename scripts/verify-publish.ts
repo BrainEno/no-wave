@@ -17,17 +17,20 @@
  *
  * Two conditions were what made a "published" work invisible in practice:
  *
- *   1. `PUT /api/v1/me/profile` was never called. The API answers with
- *      `author: null`, and `mapArticle()` in the Web client filters that article
+ *   1. A newly registered account lacked an author profile. Registration now
+ *      creates the default profile inside the registration transaction, so if
+ *      `GET /api/v1/me/profile` is missing or the API answers with
+ *      `author: null`, `mapArticle()` in the Web client filters that article
  *      out of every public list and page.
  *   2. `API_BASE_URL` is missing from the Web process, so the Web app renders
  *      its static fixture registry instead of the API that stored the article.
  *
- * The probe therefore writes the profile first, publishes through the same
- * `/api/authoring/articles` route the desk uses, then asserts the anonymous API
- * detail/list, the server-rendered article page and the archive page. It talks
- * HTTP only: no application code is imported, so an already running chain can be
- * verified with `--api-url` / `--web-url`.
+ * The probe therefore verifies the registration-created profile with
+ * `GET /api/v1/me/profile` (never masking a missing profile with `PUT`),
+ * publishes through the same `/api/authoring/articles` route the desk uses,
+ * then asserts the anonymous API detail/list, the server-rendered article page
+ * and the archive page. It talks HTTP only: no application code is imported, so
+ * an already running chain can be verified with `--api-url` / `--web-url`.
  */
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -481,7 +484,7 @@ export async function verifyPublish(
           status: "fail",
           detail: "文章详情的 author 为空或没有 displayName",
           remedy:
-            "发布前先 PUT /api/v1/me/profile；Web 的 mapArticle() 会过滤 author: null 的文章。",
+            "检查注册事务是否已写入默认作者资料，并通过 GET /api/v1/me/profile 核对；Web 的 mapArticle() 会过滤 author: null 的文章。",
         };
       }
       if (
