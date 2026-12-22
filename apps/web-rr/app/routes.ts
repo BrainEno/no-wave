@@ -84,7 +84,10 @@ export default [
   route("write/notion", "routes/write.notion.tsx"),
   route("write/notion/oauth/callback", "routes/write.notion.oauth.callback.tsx"),
   route("account", "routes/account.tsx"),
+  route("moderation/decisions", "routes/moderation.decisions.tsx"),
   route("admin/featured", "routes/admin.featured.tsx"),
+  route("admin/moderation", "routes/admin.moderation.tsx"),
+  route("dev/components", "routes/dev.components.tsx"),
   route("sitemap.xml", "routes/sitemap.xml.ts"),
   route("robots.txt", "routes/robots.txt.ts"),
   route("api/auth/:action", "routes/api.auth.ts"),
@@ -186,4 +189,14 @@ route("api/authoring/notifications/:id/read", "routes/api.authoring.notification
   // One asset is deleted by id; the collection is both the upload target and the
   // author's library (ADR 0022).
   route("api/authoring/media/:id", "routes/api.authoring.media.$id.ts"),
+  // Moderation reporting, subject appeals, and admin review (ADR 0026).
+  // Served under `/api/authoring/*` so the scoped HttpOnly access cookie is attached.
+  route("api/authoring/moderation/reports", "routes/api.moderation.reports.ts"),
+  route("api/authoring/moderation/reports/:id", "routes/api.moderation.reports.$id.ts"),
+  route("api/authoring/moderation/decisions/:id", "routes/api.moderation.decisions.$id.ts"),
+  route("api/authoring/moderation/decisions/:id/appeals", "routes/api.moderation.decisions.$id.appeals.ts"),
+  route("api/authoring/admin/moderation/cases", "routes/api.admin.moderation.cases.ts"),
+  route("api/authoring/admin/moderation/cases/:id", "routes/api.admin.moderation.cases.$id.ts"),
+  route("api/authoring/admin/moderation/cases/:id/decisions", "routes/api.admin.moderation.cases.$id.decisions.ts"),
+  route("api/authoring/admin/moderation/appeals/:id/resolutions", "routes/api.admin.moderation.appeals.$id.resolutions.ts"),
 ] satisfies RouteConfig;
