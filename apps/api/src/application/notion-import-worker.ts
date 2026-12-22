@@ -54,6 +54,7 @@ export type NotionWorkerRunResult =
   | { kind: "idle" }
   | { kind: "succeeded"; jobId: string; imported: number; failed: number }
   | { kind: "retried"; jobId: string; errorCode: NotionImportFailureCode; nextRunAt: number }
+  | { kind: "released"; jobId: string }
   | { kind: "failed"; jobId: string; errorCode: NotionImportFailureCode }
   | { kind: "dead_letter"; jobId: string; errorCode: NotionImportFailureCode }
   | { kind: "lease_lost"; jobId: string };
@@ -175,30 +176,24 @@ export class NotionImportWorker {
       if (item.state !== "pending") continue;
 
       if (signal?.aborted) {
-        // Graceful shutdown: release by letting lease expire or rescheduling immediately.
-        const rescheduled = this.store.scheduleRetry(
+        // Graceful shutdown: release the lease back to `queued` without burning
+        // a retry attempt so a deploy restart never falsely dead-letters healthy work.
+        const released = this.store.releaseLease(
           currentJob.id,
           leaseToken,
           currentJob.version,
           this.now(),
-          "lease_lost",
-          0,
         );
-        if (!rescheduled) {
+        if (!released) {
           this.leaseLost += 1;
           return { kind: "lease_lost", jobId: currentJob.id };
         }
-        if (rescheduled.state === "dead_letter") {
-          this.deadLettered += 1;
-          return { kind: "dead_letter", jobId: currentJob.id, errorCode: "lease_lost" };
-        }
-        this.retried += 1;
-        return {
-          kind: "retried",
+        this.onLog?.({
+          level: "info",
+          event: "notion_import.released",
           jobId: currentJob.id,
-          errorCode: "lease_lost",
-          nextRunAt: rescheduled.nextRunAt,
-        };
+        });
+        return { kind: "released", jobId: currentJob.id };
       }
 
       // Renew lease proactively if approaching expiry before invoking importer.

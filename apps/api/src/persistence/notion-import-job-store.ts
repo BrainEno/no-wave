@@ -84,6 +84,12 @@ export interface NotionImportJobStore {
     errorCode: NotionImportFailureCode,
     jitterRatio?: number,
   ): DurableNotionImportJob | null;
+  releaseLease(
+    jobId: string,
+    leaseToken: string,
+    expectedVersion: number,
+    nowMs: number,
+  ): DurableNotionImportJob | null;
   cancelOwnerJob(
     jobId: string,
     actorId: string,
@@ -350,11 +356,30 @@ export class SqliteNotionImportJobStore implements NotionImportJobStore {
       throw new Error("Invalid lease timing");
     }
     return this.runInTransaction(() => {
+      // Dead-letter any crash-looped running jobs whose lease expired after
+      // exhausting `max_attempts`, preventing infinite reclaim loops.
+      this.db
+        .prepare(
+          `UPDATE notion_import_jobs
+           SET state = 'dead_letter',
+               version = version + 1,
+               lease_token = NULL,
+               lease_expires_at = NULL,
+               last_error_code = COALESCE(last_error_code, 'lease_lost'),
+               updated_at = ?,
+               finished_at = ?
+           WHERE state = 'running'
+             AND lease_expires_at IS NOT NULL
+             AND lease_expires_at <= ?
+             AND attempts >= max_attempts`,
+        )
+        .run(nowMs, nowMs, nowMs);
+
       const candidate = this.db
         .prepare(
           `SELECT * FROM notion_import_jobs
            WHERE (state = 'queued' AND next_run_at <= ?)
-              OR (state = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?)
+              OR (state = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ? AND attempts < max_attempts)
            ORDER BY next_run_at ASC, created_at ASC
            LIMIT 1`,
         )
@@ -576,6 +601,42 @@ export class SqliteNotionImportJobStore implements NotionImportJobStore {
         )
         .run(nowMs + delayMs, errorCode, nowMs, jobId, expectedVersion, leaseToken);
       return retryRes.changes === 1 ? this.getJobRaw(jobId) : null;
+    });
+  }
+
+  releaseLease(
+    jobId: string,
+    leaseToken: string,
+    expectedVersion: number,
+    nowMs: number,
+  ): DurableNotionImportJob | null {
+    return this.runInTransaction(() => {
+      const job = this.getJobRaw(jobId);
+      if (
+        !job ||
+        job.state !== "running" ||
+        job.version !== expectedVersion ||
+        job.leaseToken !== leaseToken ||
+        job.leaseExpiresAt === null ||
+        nowMs >= job.leaseExpiresAt
+      ) {
+        return null;
+      }
+
+      const res = this.db
+        .prepare(
+          `UPDATE notion_import_jobs
+           SET state = 'queued',
+               version = version + 1,
+               attempts = MAX(0, attempts - 1),
+               lease_token = NULL,
+               lease_expires_at = NULL,
+               next_run_at = ?,
+               updated_at = ?
+           WHERE id = ? AND version = ? AND lease_token = ?`,
+        )
+        .run(nowMs, nowMs, jobId, expectedVersion, leaseToken);
+      return res.changes === 1 ? this.getJobRaw(jobId) : null;
     });
   }
 

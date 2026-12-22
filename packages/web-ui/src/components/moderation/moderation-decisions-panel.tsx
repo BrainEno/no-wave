@@ -1,5 +1,3 @@
-"use client";
-
 import { useCallback, useEffect, useId, useState } from "react";
 import { MODERATION_MAX_NOTE_LENGTH } from "@no-wave/web-http";
 import {

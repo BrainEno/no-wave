@@ -325,3 +325,57 @@ test("classifyNotionImportError maps HTTP statuses and network error codes deter
   assert.equal(classifyNotionImportError({ code: "ECONNRESET" }), "network_error");
   assert.equal(classifyNotionImportError(new Error("boom")), "internal_error");
 });
+
+test("graceful abort mid-job releases lease without consuming retry attempts and resumes cleanly", async () => {
+  const store = makeStore({ maxAttempts: 1 });
+  const now = 1_700_000_000_000;
+  try {
+    const enqueued = store.enqueue({
+      ownerId: "user-abort",
+      idempotencyKey: "k-abort",
+      items: [
+        { pageId: "aaaa1111-1111-1111-1111-111111111111", titleHint: "Page 1" },
+        { pageId: "bbbb2222-2222-2222-2222-222222222222", titleHint: "Page 2" },
+      ],
+      nowMs: now,
+    });
+    assert.equal(enqueued.kind, "created");
+
+    const controller = new AbortController();
+    const worker1 = new NotionImportWorker({
+      store,
+      now: () => now,
+      importer: async (item) => {
+        if (item.seq === 0) {
+          controller.abort();
+          return { kind: "imported", articleId: "art-1" };
+        }
+        throw new Error("should not reach page 2 after abort");
+      },
+    });
+
+    const firstResult = await worker1.runOnce(controller.signal);
+    assert.equal(firstResult.kind, "released");
+
+    const midJob = store.getVisibleJob(enqueued.job.id, "user-abort");
+    assert.ok(midJob);
+    assert.equal(midJob.state, "queued");
+    assert.equal(midJob.attempts, 0, "graceful abort must not burn retry budget");
+    assert.equal(midJob.completed, 1);
+
+    // Next worker resumes from item 1 and completes even with maxAttempts=1.
+    const worker2 = new NotionImportWorker({
+      store,
+      now: () => now + 50,
+      importer: async (item) => {
+        assert.equal(item.seq, 1);
+        return { kind: "imported", articleId: "art-2" };
+      },
+    });
+    const secondResult = await worker2.runOnce();
+    assert.equal(secondResult.kind, "succeeded");
+    assert.equal(secondResult.imported, 2);
+  } finally {
+    store.close();
+  }
+});

@@ -1,5 +1,3 @@
-"use client";
-
 import { useEffect, useId, useRef, useState } from "react";
 import {
   MODERATION_MAX_NOTE_LENGTH,

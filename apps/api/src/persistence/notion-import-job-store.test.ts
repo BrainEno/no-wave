@@ -256,3 +256,73 @@ test("retry backoff transitions to dead_letter after maxAttempts and supports ow
   assert.equal(requeued.state, "queued");
   assert.equal(requeued.attempts, 0);
 });
+
+test("expired crash-looped leases transition to dead_letter at maxAttempts instead of spinning infinitely", (t) => {
+  const store = new SqliteNotionImportJobStore(":memory:", {
+    ...DEFAULT_NOTION_RETRY_POLICY,
+    maxAttempts: 2,
+  });
+  t.after(() => store.close());
+
+  let now = 1_760_000_000_000;
+  const created = store.enqueue({
+    ownerId: "author-crash",
+    idempotencyKey: "crash-loop-1",
+    items: [{ pageId: PAGE_A, titleHint: "崩溃恢复" }],
+    nowMs: now,
+  });
+  assert.equal(created.kind, "created");
+
+  // Worker 1 claims (attempt 1) and crashes without renewing.
+  const c1 = store.claimNextRunnable(now, 5_000, "crash-1");
+  assert.ok(c1);
+  assert.equal(c1.job.attempts, 1);
+
+  // Worker 2 reclaims after lease expiry (attempt 2 = maxAttempts) and also crashes.
+  now += 6_000;
+  const c2 = store.claimNextRunnable(now, 5_000, "crash-2");
+  assert.ok(c2);
+  assert.equal(c2.job.attempts, 2);
+
+  // Worker 3 polls after second lease expires: must dead-letter instead of reclaiming attempt 3.
+  now += 6_000;
+  const c3 = store.claimNextRunnable(now, 5_000, "crash-3");
+  assert.equal(c3, null);
+
+  const visible = store.getVisibleJob(created.job.id, "author-crash");
+  assert.ok(visible);
+  assert.equal(visible.state, "dead_letter");
+  assert.equal(visible.lastErrorCode, "lease_lost");
+  assert.equal(visible.attempts, 2);
+  assert.ok(visible.finishedAt !== null);
+});
+
+test("releaseLease returns a running job to queued without burning a retry attempt", (t) => {
+  const store = new SqliteNotionImportJobStore(":memory:");
+  t.after(() => store.close());
+
+  const now = 1_760_000_000_000;
+  const created = store.enqueue({
+    ownerId: "author-graceful",
+    idempotencyKey: "graceful-1",
+    items: [{ pageId: PAGE_A, titleHint: "优雅停机" }],
+    nowMs: now,
+  });
+  assert.equal(created.kind, "created");
+
+  const claimed = store.claimNextRunnable(now, 10_000, "graceful-tok-1");
+  assert.ok(claimed);
+  assert.equal(claimed.job.attempts, 1);
+
+  const released = store.releaseLease(
+    claimed.job.id,
+    "graceful-tok-1",
+    claimed.job.version,
+    now + 1_000,
+  );
+  assert.ok(released);
+  assert.equal(released.state, "queued");
+  assert.equal(released.attempts, 0);
+  assert.equal(released.leaseToken, null);
+  assert.equal(released.nextRunAt, now + 1_000);
+});

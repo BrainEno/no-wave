@@ -1,4 +1,10 @@
-import type { HeadersFunction, LinksFunction, LoaderFunctionArgs, MetaFunction } from "react-router";
+import {
+  useLoaderData,
+  type HeadersFunction,
+  type LinksFunction,
+  type LoaderFunctionArgs,
+  type MetaFunction,
+} from "react-router";
 import devGalleryCssUrl from "../../../../packages/web-ui/src/components/dev/component-gallery.css?url";
 import moderationCssUrl from "../../../../packages/web-ui/src/components/moderation/moderation.css?url";
 import { ComponentGallery } from "@/components/dev/component-gallery.tsx";
@@ -21,10 +27,11 @@ export const headers: HeadersFunction = () => PRIVATE_PAGE_HEADERS;
 export async function loader({ request }: LoaderFunctionArgs) {
   assertDevGalleryAccess();
   const url = new URL(request.url);
-  const initialLocale = url.searchParams.get("lang") === "en" ? "en" : "zh-CN";
+  const initialLocale: "en" | "zh-CN" = url.searchParams.get("lang") === "en" ? "en" : "zh-CN";
   return { initialLocale };
 }
 
 export default function DevComponentsRoute() {
-  return <ComponentGallery />;
+  const { initialLocale } = useLoaderData<typeof loader>();
+  return <ComponentGallery initialLocale={initialLocale} />;
 }
