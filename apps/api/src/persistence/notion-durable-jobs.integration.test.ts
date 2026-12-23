@@ -10,6 +10,10 @@ import test from "node:test";
 import { createApplicationServices } from "../application/services.ts";
 import { importNotionBundle } from "../application/notion-import.ts";
 import { createNotionJobService, executeNextNotionJob } from "../application/notion-job-service.ts";
+import {
+  buildNotionBacklogObservabilitySnapshot,
+  formatNotionImportPrometheusMetrics,
+} from "../application/notion-import-metrics.ts";
 import { NotionJobError, NOTION_JOB_LEASE_MS } from "../application/notion-durable-jobs.ts";
 import { createSqliteClient, runSqliteMigrations } from "./sqlite.ts";
 import { createSqliteStore } from "./sqlite-store.ts";
@@ -363,6 +367,52 @@ for (const provider of ["sqlite", "postgres"] as const) {
     assert.equal(cancelled.body.data.state, "cancelled");
     assert.equal((await call("", "GET", f.actorId)).body.data.length, 1);
     assert.doesNotMatch(JSON.stringify(cancelled), /leaseToken|ownerId|payload|planToken/);
+  });
+  test(`${provider}: concurrent idempotent submissions create exactly one durable job and multi-worker claims never overlap`, options, async t => {
+    const f = await fixture(t, provider);
+    const sharedKey = randomUUID();
+    const sharedBundle = source("Concurrent Idempotent");
+    const dry = await importNotionBundle({ actorId: f.actorId, bundle: sharedBundle, apply: false, deps: f.deps });
+    const submissions = await Promise.all([
+      f.jobs.start({ actorId: f.actorId, bundle: sharedBundle, planToken: dry.planToken, idempotencyKey: sharedKey }),
+      f.jobs.start({ actorId: f.actorId, bundle: sharedBundle, planToken: dry.planToken, idempotencyKey: sharedKey }),
+      f.jobs.start({ actorId: f.actorId, bundle: sharedBundle, planToken: dry.planToken, idempotencyKey: sharedKey }),
+    ]);
+    const uniqueIds = new Set(submissions.map(item => item.id));
+    assert.equal(uniqueIds.size, 1, "concurrent submissions with the same idempotency key must collapse to one job");
+
+    // Enqueue two more distinct jobs under separate owners (respecting per-owner active queue capacity) and race three workers concurrently.
+    const actor2 = "multi-worker-actor-2";
+    const bundle2 = source("Multi Worker 2");
+    const dry2 = await importNotionBundle({ actorId: actor2, bundle: bundle2, apply: false, deps: f.deps });
+    const job2 = await f.jobs.start({ actorId: actor2, bundle: bundle2, planToken: dry2.planToken, idempotencyKey: randomUUID() });
+
+    const actor3 = "multi-worker-actor-3";
+    const bundle3 = source("Multi Worker 3");
+    const dry3 = await importNotionBundle({ actorId: actor3, bundle: bundle3, apply: false, deps: f.deps });
+    const job3 = await f.jobs.start({ actorId: actor3, bundle: bundle3, planToken: dry3.planToken, idempotencyKey: randomUUID() });
+
+    const expectedIds = new Set([submissions[0].id, job2.id, job3.id]);
+    const claims = await Promise.all([
+      f.store.claimNotionImportJob(),
+      f.store.claimNotionImportJob(),
+      f.store.claimNotionImportJob(),
+    ]);
+    const claimedIds = claims
+      .map(item => item?.fence.jobId)
+      .filter((id): id is string => Boolean(id));
+    assert.equal(claimedIds.length, 3);
+    assert.deepEqual(new Set(claimedIds), expectedIds, "each queued job must be claimed by at most one concurrent worker");
+
+    // Verify live backlog observability & Prometheus exposition against real persisted rows.
+    const backlog = await f.store.notionImportJobBacklog();
+    assert.equal(backlog.states.running, 3);
+    assert.equal(backlog.states.queued, 0);
+    const snapshot = buildNotionBacklogObservabilitySnapshot(backlog);
+    assert.equal(snapshot.status, "healthy");
+    const prom = formatNotionImportPrometheusMetrics(snapshot);
+    assert.match(prom, /no_wave_notion_import_jobs_depth\{state="running"\} 3/);
+    assert.doesNotMatch(prom, new RegExp(f.actorId));
   });
 }
 

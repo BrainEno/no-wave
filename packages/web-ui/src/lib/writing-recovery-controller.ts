@@ -22,6 +22,11 @@ import {
   type RecoverySourceReview,
 } from "./writing-recovery-source.ts";
 import type { WritingRecoveryStore } from "./writing-recovery-store.ts";
+import {
+  WritingRecoveryTelemetryBuffer,
+  type RecoveryDiagnosticsSummary,
+  type RecoveryTelemetryRecord,
+} from "./writing-recovery-telemetry.ts";
 
 export type RecoverySnapshot = {
   draft: WritingDraft;
@@ -44,6 +49,7 @@ export type WritingRecoveryState = {
 export type RecoveryControllerOptions = {
   store: WritingRecoveryStore;
   sourceReader?: Pick<WritingRecoverySourceReader, "read" | "cancel">;
+  telemetry?: WritingRecoveryTelemetryBuffer;
   actor(signal: AbortSignal): Promise<string>;
   snapshot(): RecoverySnapshot;
   apply?(draft: WritingDraft): void;
@@ -95,12 +101,14 @@ export class WritingRecoveryController {
   private actionProblem = "";
   private delayMs: number;
   private sourceReader: Pick<WritingRecoverySourceReader, "read" | "cancel">;
+  private telemetry: WritingRecoveryTelemetryBuffer;
   private sourceVersion = 0;
   private offControl: string | null | undefined;
   constructor(options: RecoveryControllerOptions) {
     this.options = options;
     this.sourceReader =
       options.sourceReader ?? new WritingRecoverySourceReader();
+    this.telemetry = options.telemetry ?? new WritingRecoveryTelemetryBuffer();
     this.delayMs = options.delayMs ?? 600;
     if (
       !Number.isSafeInteger(this.delayMs) ||
@@ -111,6 +119,9 @@ export class WritingRecoveryController {
   }
   getSnapshot = (): WritingRecoveryState => this.state;
   getServerSnapshot = (): WritingRecoveryState => EMPTY;
+  getDiagnostics = (): RecoveryDiagnosticsSummary => this.telemetry.summarize();
+  getTelemetryRecords = (): readonly RecoveryTelemetryRecord[] =>
+    this.telemetry.getRecords();
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => {
@@ -164,6 +175,20 @@ export class WritingRecoveryController {
     this.problem = error;
     const revoked =
       error instanceof WritingRecoveryFault && error.code === "revoked";
+    if (error instanceof WritingRecoveryFault && error.code === "quota") {
+      this.telemetry.record({
+        kind: "quota_pressure",
+        timestampMs: (this.options.now ?? Date.now)(),
+        errorCode: error.code,
+      });
+    } else {
+      this.telemetry.record({
+        kind: "snapshot_write_failed",
+        timestampMs: (this.options.now ?? Date.now)(),
+        errorCode:
+          error instanceof WritingRecoveryFault ? error.code : "UNEXPECTED",
+      });
+    }
     if (revoked) {
       this.lease = null;
       this.invalidated = true;
@@ -270,6 +295,12 @@ export class WritingRecoveryController {
       if (view.lease) {
         this.lastEpoch = view.lease.epoch;
         this.consented = true;
+        if (enable) {
+          this.telemetry.record({
+            kind: "recovery_enabled",
+            timestampMs: (this.options.now ?? Date.now)(),
+          });
+        }
       }
       this.own =
         view.entries.find(
@@ -397,6 +428,12 @@ export class WritingRecoveryController {
     )
       throw new WritingRecoveryFault("conflict");
     this.problem = null;
+    this.telemetry.record({
+      kind: "snapshot_written",
+      timestampMs: (this.options.now ?? Date.now)(),
+      durationMs: Math.max(0, (this.options.now ?? Date.now)() - at),
+      byteSize: backup.length,
+    });
     this.publish({
       status: "ready",
       entries,
@@ -516,6 +553,10 @@ export class WritingRecoveryController {
       const snapshot = this.options.snapshot();
       const preview = recoveryPreview(row, snapshot.draft, snapshot.base);
       this.actionProblem = "";
+      this.telemetry.record({
+        kind: "restore_previewed",
+        timestampMs: (this.options.now ?? Date.now)(),
+      });
       this.publish({ entries: rows, preview, error: "" });
     } catch (error) {
       this.fail(error, version, true);
@@ -551,6 +592,10 @@ export class WritingRecoveryController {
       this.options.apply?.(next);
       this.uncertain ||= plan.outcomeUnknown;
       this.actionProblem = "";
+      this.telemetry.record({
+        kind: "restore_applied",
+        timestampMs: (this.options.now ?? Date.now)(),
+      });
       this.publish({
         preview: null,
         requiresReview: this.state.requiresReview || plan.outcomeUnknown,
@@ -667,6 +712,11 @@ export class WritingRecoveryController {
       deliver(row, () => this.current(version) && this.lease === lease);
       if (!this.current(version) || this.lease !== lease) return;
       this.actionProblem = "";
+      this.telemetry.record({
+        kind: "export_downloaded",
+        timestampMs: (this.options.now ?? Date.now)(),
+        byteSize: row.backup.length,
+      });
       this.publish({ error: "" });
     } catch (error) {
       this.fail(error, version, true);
@@ -711,6 +761,9 @@ export class WritingRecoveryController {
       this.lastEpoch = null;
       this.own = null;
       this.lastKey = "";
+      const at = (this.options.now ?? Date.now)();
+      this.telemetry.record({ kind: "recovery_disabled", timestampMs: at });
+      this.telemetry.record({ kind: "clear_all_completed", timestampMs: at });
       this.publish({ status: "off", actor: this.expectedActor, error: "" });
     } catch (error) {
       this.fail(error, version);

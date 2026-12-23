@@ -3,6 +3,7 @@ import { createNotionJobKeyring } from "../infrastructure/notion-job-keys.ts";
 import { createApplicationServices } from "../application/services.ts";
 import { createNotionJobService } from "../application/notion-job-service.ts";
 import { NotionJobError } from "../application/notion-durable-jobs.ts";
+import { buildNotionBacklogObservabilitySnapshot } from "../application/notion-import-metrics.ts";
 import { runNotionJobDrain } from "../application/notion-job-drain.ts";
 import { createMediaAssetService } from "../application/media-assets.ts";
 import { createMediaObjectStorage } from "../infrastructure/media-storage.ts";
@@ -64,12 +65,16 @@ export async function runNotionJobCommand(argv: readonly string[], env: NodeJS.P
     await runtime.adapter.health();
     if (controller.signal.aborted) return 130;
     if (command === "inspect") {
-      log("notion_jobs_inspected", await runtime.adapter.notionImportJobBacklog());
+      const backlog = await runtime.adapter.notionImportJobBacklog();
+      const health = buildNotionBacklogObservabilitySnapshot(backlog);
+      log("notion_jobs_inspected", { ...backlog, healthStatus: health.status, alerts: health.alerts });
       return 0;
     }
     if (command === "sweep") {
       await runtime.adapter.sweepNotionImportJobs();
-      log("notion_jobs_swept", await runtime.adapter.notionImportJobBacklog());
+      const backlog = await runtime.adapter.notionImportJobBacklog();
+      const health = buildNotionBacklogObservabilitySnapshot(backlog);
+      log("notion_jobs_swept", { ...backlog, healthStatus: health.status, alerts: health.alerts });
       return 0;
     }
     if (command === "check" && checkKeys) {

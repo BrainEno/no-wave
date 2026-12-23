@@ -12,6 +12,7 @@ import { ReadAloud } from "@/components/reader/read-aloud.tsx";
 import { PassageAnnotations } from "@/components/reader/passage-annotations.tsx";
 import { ArticleComments } from "@/components/comments/article-comments.tsx";
 import { ArticleLike } from "@/components/public/article-like.tsx";
+import { ArticleReportAction } from "@/components/moderation/article-report-action.tsx";
 import { ArticleViewBeacon } from "@/components/public/article-view-beacon.tsx";
 import { ArticleReadingList } from "@/components/reader/article-reading-list.tsx";
 import { ReaderFind } from "@/components/reader/reader-find.tsx";
@@ -85,7 +86,13 @@ function renderBlock(block: ArticleContentBlock): ReactNode {
   }
 }
 
-export function ArticlePageView({ article, newer, older, related }: ArticleDetailPageData) {
+export function ArticlePageView({
+  article,
+  newer,
+  older,
+  related,
+  moderationEnabled = false,
+}: ArticleDetailPageData & { moderationEnabled?: boolean }) {
   const locale: Locale = article.locale;
   const ui = getUi(locale);
   const messages = getMessages(locale);
@@ -149,6 +156,13 @@ export function ArticlePageView({ article, newer, older, related }: ArticleDetai
 
       {/* 收藏紧接正文之后。资源 key 隔离页面切换时尚未返回的写入。 */}
       <ArticleLike key={`${locale}:${article.slug}`} slug={article.slug} locale={locale} />
+
+      <ArticleReportAction
+        enabled={moderationEnabled}
+        articleSlug={article.slug}
+        articleTitle={article.title}
+        locale={locale}
+      />
 
       <ArticleComments slug={article.slug} locale={locale} />
 

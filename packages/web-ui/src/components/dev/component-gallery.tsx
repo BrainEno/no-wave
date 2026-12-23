@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 
+import { ComponentStatePreview } from "./component-state-preview.tsx";
 import { ReportDialog } from "../moderation/report-dialog.tsx";
 import {
   COLOR_TOKENS,
@@ -278,6 +279,8 @@ export function ComponentGallery({ initialLocale = "zh-CN" }: ComponentGalleryPr
           )}
         </div>
       </section>
+
+      <ComponentStatePreview locale={locale} />
 
       <ReportDialog
         open={reportOpen}

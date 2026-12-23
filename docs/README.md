@@ -6,6 +6,12 @@ Every document under `docs/` (except the ADRs, which are indexed in [docs/archit
 
 Status values: `active` (current, follow it), `done` (completed work, kept as a record), `archived` (historical — do not treat as current).
 
+## Role-Based Reading Path（按角色阅读路径）
+
+- **Owner（项目负责人）**：先看 [New Product Roadmap and Phase Gates](roadmap/phase-gates.md) 与 [未决产品行为登记](audit/unresolved-product-behavior.md)，再核对 [阶段门剩余条目归属（#331）](roadmap/phase-gate-disposition.md) 与 [Round 3 验收记录](audit/2026-12-round3-hardening-acceptance.md)。
+- **New Agent（新接入开发/代理）**：先读 [Agentic Coding Workflow](agentic-coding/workflow.md) 与 [开发前先查：公共模块索引](architecture/shared-modules.md)，再参考 [Local development](development/local-development.md) 与 [Testing Strategy](testing/strategy.md)。
+- **Operations（运维与发布）**：先读 [Configuration inventory](operations/configuration-inventory.md) 与 [API observability](operations/api-observability.md)，再查阅 [有限只读运维监测](operations/operational-monitor.md)、[Host qualification](operations/host-qualification.md) 与 [Moderation 人工审核手册](operations/moderation-review.md)。
+
 ## ADRs
 
 Architecture decision records and their Accepted/Superseded status live in the [ADR index](architecture/decisions/README.md).
@@ -105,6 +111,7 @@ Architecture decision records and their Accepted/Superseded status live in the [
 
 ## docs/audit
 
+- [Round 3 剩余议题系统性加固与验收记录（2026-12）](audit/2026-12-round3-hardening-acceptance.md) — Status: active
 - [全面技术审计与 Node.js → Bun 迁移可行性评估（2026-12-04）](audit/full-audit-and-bun-migration-2026-12.md) — Status: active
 - [Roadmap evidence review](audit/2026-11-roadmap-evidence.md) — Status: archived
 - [UI polish decisions: reading, writing and error pages](audit/2026-11-ui-polish-decisions.md) — Status: archived
