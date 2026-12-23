@@ -2,7 +2,7 @@ import { runNotionJobCheck } from "../application/notion-job-check.ts";
 import { createNotionJobKeyring } from "../infrastructure/notion-job-keys.ts";
 import { createApplicationServices } from "../application/services.ts";
 import { createNotionJobService } from "../application/notion-job-service.ts";
-import { NotionJobError } from "../application/notion-durable-jobs.ts";
+import { NotionJobError, validNotionJobId } from "../application/notion-durable-jobs.ts";
 import { buildNotionBacklogObservabilitySnapshot } from "../application/notion-import-metrics.ts";
 import { runNotionJobDrain } from "../application/notion-job-drain.ts";
 import { createMediaAssetService } from "../application/media-assets.ts";
@@ -14,7 +14,7 @@ import { isMainModule } from "../infrastructure/entrypoint.ts";
 import { safeErrorClass } from "../application/background-tasks.ts";
 import { accessIssuerConfiguration } from "../security/authentication.ts";
 
-const HELP = `Usage: pnpm --filter @no-wave/api jobs:notion [drain|inspect|check|sweep|--help]
+const HELP = `Usage: pnpm --filter @no-wave/api jobs:notion [drain|inspect|check|sweep|replay <jobId>|--help]
 
 drain    Run at most NOTION_IMPORT_DRAIN_MAX_JOBS (1..10, default 1) sequentially.
          Requires explicit NOTION_IMPORT_JOBS_ENABLED=true, the external encryption
@@ -23,8 +23,8 @@ check    Read-only decryption/signature/generation check of at most 32 active in
          Requires external keys and authentication settings, not enablement.
          Quiesce admissions and drain processes first; emits only aggregate facts.
 inspect  Read aggregate queue counts/age/bytes only; no key or authentication setup.
-sweep    Expire queued/running input and delete old statuses; no decryption key.
-         An expired running lease is interrupted, NEVER retried.
+sweep    Expire queued/running input, recover eligible expired leases, and delete old statuses.
+replay   Re-enqueue a dead-lettered Notion import job by UUID while its encrypted payload is unexpired.
 
 All operations use the configured API database and require current migrations.
 No migration, key generation/rotation, deployment or media deletion is automatic.
@@ -32,17 +32,24 @@ Default cooperative drain deadline: 300000ms (1000..900000). Cancellation stops
 admitting work and waits for physical operations; it is not a hard process kill.
 Keep a separately bounded host termination budget and inspect interrupted jobs.
 `;
-export function parseNotionJobCommand(argv: readonly string[]): { command: "drain" | "inspect" | "check" | "sweep" | "help" } {
-  if (argv.length > 1) throw new RangeError("Supply exactly one Notion jobs command.");
+export function parseNotionJobCommand(argv: readonly string[]): { command: "drain" | "inspect" | "check" | "sweep" | "replay" | "help"; jobId?: string } {
   const command = argv[0] ?? "drain";
-  if (command === "--help" || command === "-h") return { command: "help" };
+  if (command === "--help" || command === "-h") {
+    if (argv.length > 1) throw new RangeError("Supply exactly one Notion jobs command.");
+    return { command: "help" };
+  }
+  if (command === "replay") {
+    if (argv.length !== 2 || !validNotionJobId(argv[1])) throw new RangeError("Supply replay <job-uuid>.");
+    return { command: "replay", jobId: argv[1] };
+  }
+  if (argv.length > 1) throw new RangeError("Supply exactly one Notion jobs command.");
   if (command !== "drain" && command !== "inspect" && command !== "check" && command !== "sweep") throw new RangeError("Unknown Notion jobs command. Use --help.");
   return { command };
 }
 
 /** Independent operator process, not an API timer or a public drain endpoint. */
 export async function runNotionJobCommand(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): Promise<number> {
-  const { command } = parseNotionJobCommand(argv);
+  const { command, jobId } = parseNotionJobCommand(argv);
   if (command === "help") { process.stdout.write(HELP); return 0; }
   const bounds = command === "drain" ? notionDrainSettings(env) : null;
   const checkKeys = command === "check" ? createNotionJobKeyring(env) : null;
@@ -71,11 +78,16 @@ export async function runNotionJobCommand(argv: readonly string[], env: NodeJS.P
       return 0;
     }
     if (command === "sweep") {
-      await runtime.adapter.sweepNotionImportJobs();
+      const swept = await runtime.adapter.sweepNotionImportJobs();
       const backlog = await runtime.adapter.notionImportJobBacklog();
       const health = buildNotionBacklogObservabilitySnapshot(backlog);
-      log("notion_jobs_swept", { ...backlog, healthStatus: health.status, alerts: health.alerts });
+      log("notion_jobs_swept", { ...backlog, swept, healthStatus: health.status, alerts: health.alerts });
       return 0;
+    }
+    if (command === "replay" && jobId) {
+      const replayed = await runtime.adapter.replayDeadLetterNotionImportJob({ jobId });
+      log("notion_job_replayed", { replayed: Boolean(replayed), state: replayed?.state ?? null });
+      return replayed ? 0 : 1;
     }
     if (command === "check" && checkKeys) {
       const deps = createApplicationServices({ persistence: runtime.adapter, env });

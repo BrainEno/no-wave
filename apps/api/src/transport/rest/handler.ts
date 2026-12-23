@@ -68,6 +68,7 @@ export function createRestHandler({
   onBackgroundFailure = null,
   onRouteMatched = null,
   collectionAdmission = null,
+  onNotionJobEnqueued = null,
 }: {
   services: RestServices | null;
   collectionAdmission?: HttpCollectionAdmission | null;
@@ -85,6 +86,7 @@ export function createRestHandler({
    * a terminal full of one endpoint can be read at a glance.
    */
   onRouteMatched?: ((request: IncomingMessage, routeId: string) => void) | null;
+  onNotionJobEnqueued?: (() => void) | null;
 }) {
   // The facade is assembled dynamically from the validated persistence ports.
   // `ApplicationServices` already carries the identity store methods
@@ -166,6 +168,7 @@ export function createRestHandler({
       mediaAssets,
       notionJobs,
       notionPoller,
+      onNotionJobEnqueued,
       identity,
       rateLimiter,
     });

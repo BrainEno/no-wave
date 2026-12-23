@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import {
-  NotionJobError, NOTION_JOB_LEASE_MS, NOTION_JOB_STATUS_RETENTION_MS,
+  NotionJobError, NOTION_JOB_STATUS_RETENTION_MS,
   notionJobRequestKey, assertNotionJobCapacity, assertNotionJobProgress, notionJobBacklog, assertNotionJobFence, assertNotionJobOwner, claimedNotionJob,
-  encodeNotionJobInput, encodeNotionJobReport, notionJobReportSucceeded, notionJobStatus, validNotionJobId,
-  type EnqueueNotionJob, type NotionJobFence, type NotionJobsPersistencePort,
+  encodeNotionJobInput, encodeNotionJobReport, normalizeNotionJobErrorCode, normalizeNotionJobLeaseMs, normalizeNotionJobMaxAttempts,
+  notionJobReportSucceeded, notionJobStatus, validNotionJobId,
+  type EnqueueNotionJob, type NotionJobFence, type NotionJobsPersistencePort, type NotionJobSweepResult,
 } from "../application/notion-durable-jobs.ts";
 import { NOTION_IMPORT_PLAN_TTL_MS } from "../application/notion-import-plan.ts";
 import type { TypedPersistenceAdapterContract } from "../application/persistence-ports.ts";
@@ -24,23 +25,75 @@ export async function assertPostgresNotionJobFence(tx: PgTransaction, fence: Not
     throw new NotionJobError("IMPORT_JOB_LEASE_LOST");
   }
 }
-const STATUS_COLUMNS = "id, state, completed, total, created_at, updated_at, expires_at, retain_until, report";
+const STATUS_COLUMNS = "id, state, completed, total, created_at, updated_at, expires_at, retain_until, report, attempt_count, max_attempts, recovered_count";
 export function createPostgresNotionJobsStore(sql: PgDatabase) {
-  async function sweep(tx: PgExecutor, now: number): Promise<void> {
+  async function sweep(tx: PgExecutor, now: number): Promise<NotionJobSweepResult> {
     // SKIP LOCKED avoids head-of-line blocking on a job finishing a valid work.
     // A cancelled/expired lease can never write, even while awaiting the next sweep.
-    await tx.unsafe(`WITH stale AS (
-      SELECT id FROM notion_import_jobs WHERE state IN ('queued', 'running')
-      AND (expires_at <= $1 OR (state = 'running' AND lease_expires_at <= $1))
+    const expiredQueuedRows = await tx.unsafe(`WITH stale AS (
+      SELECT id FROM notion_import_jobs WHERE state = 'queued' AND expires_at <= $1
       ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1000
-    ) UPDATE notion_import_jobs j SET state = CASE WHEN j.state = 'running' THEN 'interrupted' ELSE 'expired' END,
+    ) UPDATE notion_import_jobs j SET state = 'expired',
       payload = NULL, stored_bytes = 0, lease_token = NULL, lease_expires_at = NULL, updated_at = $1
+      FROM stale WHERE j.id = stale.id RETURNING j.id`, [now]);
+
+    await tx.unsafe(`WITH stale AS (
+      SELECT id FROM notion_import_jobs WHERE state = 'dead_letter' AND payload IS NOT NULL AND expires_at <= $1
+      ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1000
+    ) UPDATE notion_import_jobs j SET payload = NULL, stored_bytes = 0, updated_at = $1
       FROM stale WHERE j.id = stale.id`, [now]);
-    await tx.unsafe(`DELETE FROM notion_import_jobs WHERE id IN (SELECT id FROM notion_import_jobs
-      WHERE state NOT IN ('queued', 'running') AND retain_until <= $1 ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1000)`, [now]);
+
+    const expiredRunningInputRows = await tx.unsafe(`WITH stale AS (
+      SELECT id FROM notion_import_jobs WHERE state = 'running' AND expires_at <= $1
+      ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1000
+    ) UPDATE notion_import_jobs j SET state = 'interrupted',
+      payload = NULL, stored_bytes = 0, lease_token = NULL, lease_expires_at = NULL, updated_at = $1
+      FROM stale WHERE j.id = stale.id RETURNING j.id`, [now]);
+
+    const recoveredLeaseRows = await tx.unsafe(`WITH stale AS (
+      SELECT id FROM notion_import_jobs
+      WHERE state = 'running' AND expires_at > $1 AND lease_expires_at <= $1 AND attempt_count < max_attempts
+      ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1000
+    ) UPDATE notion_import_jobs j SET state = 'queued',
+      lease_token = NULL, lease_expires_at = NULL, completed = 0, report = NULL,
+      recovered_count = j.recovered_count + 1,
+      next_attempt_at = $1, last_error_code = 'LEASE_EXPIRED', updated_at = $1
+      FROM stale WHERE j.id = stale.id RETURNING j.id`, [now]);
+
+    const deadLetteredLeaseRows = await tx.unsafe(`WITH stale AS (
+      SELECT id FROM notion_import_jobs
+      WHERE state = 'running' AND expires_at > $1 AND lease_expires_at <= $1 AND attempt_count >= max_attempts AND max_attempts > 1
+      ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1000
+    ) UPDATE notion_import_jobs j SET state = 'dead_letter',
+      lease_token = NULL, lease_expires_at = NULL, dead_lettered_at = $1,
+      last_error_code = 'LEASE_EXPIRED_RETRY_EXHAUSTED', updated_at = $1
+      FROM stale WHERE j.id = stale.id RETURNING j.id`, [now]);
+
+    const interruptedLeaseRows = await tx.unsafe(`WITH stale AS (
+      SELECT id FROM notion_import_jobs
+      WHERE state = 'running' AND expires_at > $1 AND lease_expires_at <= $1 AND attempt_count >= max_attempts AND max_attempts = 1
+      ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1000
+    ) UPDATE notion_import_jobs j SET state = 'interrupted',
+      payload = NULL, stored_bytes = 0, lease_token = NULL, lease_expires_at = NULL, updated_at = $1
+      FROM stale WHERE j.id = stale.id RETURNING j.id`, [now]);
+
+    const prunedRows = await tx.unsafe(`DELETE FROM notion_import_jobs WHERE id IN (SELECT id FROM notion_import_jobs
+      WHERE state NOT IN ('queued', 'running') AND retain_until <= $1 ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1000) RETURNING id`, [now]);
+
+    const recoveredLeases = recoveredLeaseRows.length;
+    const deadLetteredLeases = deadLetteredLeaseRows.length;
+    const interruptedLeases = interruptedLeaseRows.length + expiredRunningInputRows.length;
+    return {
+      expiredQueued: expiredQueuedRows.length,
+      expiredLeases: recoveredLeases + deadLetteredLeases + interruptedLeases,
+      recoveredLeases,
+      deadLetteredLeases,
+      interruptedLeases,
+      prunedStatuses: prunedRows.length,
+    };
   }
   async function find(tx: PgExecutor, id: string, actor: string, lock = false) {
-    const [row] = await tx.unsafe(`SELECT ${STATUS_COLUMNS}, lease_token, lease_expires_at FROM notion_import_jobs WHERE id = $1 AND owner_id = $2${lock ? " FOR UPDATE" : ""}`, [id, actor]);
+    const [row] = await tx.unsafe(`SELECT ${STATUS_COLUMNS}, lease_token, lease_expires_at, payload FROM notion_import_jobs WHERE id = $1 AND owner_id = $2${lock ? " FOR UPDATE" : ""}`, [id, actor]);
     return row;
   }
   const store = {
@@ -62,6 +115,7 @@ export function createPostgresNotionJobsStore(sql: PgDatabase) {
     },
     async enqueueNotionImportJob(input: EnqueueNotionJob) {
       const payload = encodeNotionJobInput(input);
+      const maxAttempts = normalizeNotionJobMaxAttempts(input.maxAttempts);
       return sql.begin(async tx => {
         // One narrow admission lock serializes quota sums and owner/key insertion.
         // It is not held by workers or article writes; those lock individual jobs.
@@ -85,9 +139,9 @@ export function createPostgresNotionJobsStore(sql: PgDatabase) {
           ownerRows: Number(capacity!.owner_rows), globalRows: Number(capacity!.global_rows),
           ownerBytes: Number(capacity!.owner_bytes), globalBytes: Number(capacity!.global_bytes) }, bytes);
         const [row] = await tx.unsafe(`INSERT INTO notion_import_jobs (id, owner_id, request_key_hash, fingerprint, state, total,
-          payload, stored_bytes, created_at, updated_at, expires_at, retain_until)
-          VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, $8, $9, $10) RETURNING *`, [input.id, input.ownerId,
-          input.requestKeyHash, input.fingerprint, input.total, payload, bytes, now, input.expiresAt, input.expiresAt + NOTION_JOB_STATUS_RETENTION_MS]);
+          payload, stored_bytes, created_at, updated_at, expires_at, retain_until, attempt_count, max_attempts, next_attempt_at, recovered_count)
+          VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, $8, $9, $10, 0, $11, 0, 0) RETURNING *`, [input.id, input.ownerId,
+          input.requestKeyHash, input.fingerprint, input.total, payload, bytes, now, input.expiresAt, input.expiresAt + NOTION_JOB_STATUS_RETENTION_MS, maxAttempts]);
         return notionJobStatus(row!);
       });
     },
@@ -117,31 +171,36 @@ export function createPostgresNotionJobsStore(sql: PgDatabase) {
         // Wait for an already admitted work, then cancel before the NEXT work.
         const row = await find(tx, jobId, actorId, true);
         if (!row) return null;
-        if (row.state !== "queued" && row.state !== "running") return notionJobStatus(row);
+        if (row.state !== "queued" && row.state !== "running" && row.state !== "dead_letter") return notionJobStatus(row);
         const now = await clock(tx);
         const [cancelled] = await tx.unsafe(`UPDATE notion_import_jobs SET
-          state = CASE WHEN expires_at <= $1 OR (state = 'running' AND lease_expires_at <= $1)
-            THEN CASE WHEN state = 'running' THEN 'interrupted' ELSE 'expired' END ELSE 'cancelled' END,
+          state = CASE WHEN state = 'running' AND expires_at <= $1 THEN 'interrupted'
+            WHEN state = 'queued' AND expires_at <= $1 THEN 'expired'
+            ELSE 'cancelled' END,
           payload = NULL, stored_bytes = 0, lease_token = NULL, lease_expires_at = NULL, updated_at = $1
           WHERE id = $2 RETURNING *`, [now, jobId]);
         return notionJobStatus(cancelled!);
       });
     },
-    async claimNotionImportJob() {
+    async claimNotionImportJob(input?: { leaseMs?: number }) {
+      const leaseMs = normalizeNotionJobLeaseMs(input?.leaseMs);
       return sql.begin(async tx => {
         const now = await clock(tx);
         await sweep(tx, now);
-        const [candidate] = await tx.unsafe(`SELECT id FROM notion_import_jobs WHERE state = 'queued' AND expires_at > $1
+        const [candidate] = await tx.unsafe(`SELECT id, expires_at FROM notion_import_jobs
+          WHERE state = 'queued' AND expires_at > $1 AND next_attempt_at <= $1
           ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1`, [now]);
         if (!candidate) return null;
-        const [claimed] = await tx.unsafe(`UPDATE notion_import_jobs SET state = 'running', lease_token = $1,
-          lease_expires_at = $2, updated_at = $3 WHERE id = $4 AND state = 'queued' RETURNING *`, [randomUUID(),
-          now + NOTION_JOB_LEASE_MS, now, candidate.id]);
+        const leaseUntil = Math.min(now + leaseMs, Number(candidate.expires_at));
+        const [claimed] = await tx.unsafe(`UPDATE notion_import_jobs SET state = 'running', attempt_count = attempt_count + 1,
+          lease_token = $1, lease_expires_at = $2, updated_at = $3
+          WHERE id = $4 AND state = 'queued' RETURNING *`, [randomUUID(), leaseUntil, now, candidate.id]);
         return claimedNotionJob(claimed!);
       });
     },
-    async heartbeatNotionImportJob({ fence, report }: Parameters<NotionJobsPersistencePort["heartbeatNotionImportJob"]>[0]) {
+    async heartbeatNotionImportJob({ fence, report, leaseMs }: Parameters<NotionJobsPersistencePort["heartbeatNotionImportJob"]>[0]) {
       assertNotionJobFence(fence);
+      const boundedLeaseMs = normalizeNotionJobLeaseMs(leaseMs);
       const json = report ? encodeNotionJobReport(report) : null;
       return sql.begin(async tx => {
         const row = await find(tx, fence.jobId, fence.ownerId, true);
@@ -149,7 +208,7 @@ export function createPostgresNotionJobsStore(sql: PgDatabase) {
         if (!row || row.state !== "running" || row.lease_token !== fence.leaseToken || Number(row.lease_expires_at) <= now || Number(row.expires_at) <= now) return false;
         if (report) assertNotionJobProgress(row, report);
         await tx.unsafe(`UPDATE notion_import_jobs SET lease_expires_at = $1, updated_at = $2, completed = $3,
-          report = COALESCE($4, report) WHERE id = $5`, [Math.min(now + NOTION_JOB_LEASE_MS, Number(row.expires_at)), now,
+          report = COALESCE($4, report) WHERE id = $5`, [Math.min(now + boundedLeaseMs, Number(row.expires_at)), now,
           report?.pages.length ?? Number(row.completed), json, fence.jobId]);
         return true;
       });
@@ -170,15 +229,91 @@ export function createPostgresNotionJobsStore(sql: PgDatabase) {
         return true;
       });
     },
+    async retryOrDeadLetterNotionImportJob({ fence, errorCode, backoffMs, report }: Parameters<NotionJobsPersistencePort["retryOrDeadLetterNotionImportJob"]>[0]) {
+      assertNotionJobFence(fence);
+      const code = normalizeNotionJobErrorCode(errorCode);
+      if (!Number.isSafeInteger(backoffMs) || backoffMs < 0 || backoffMs > 300_000) throw new NotionJobError("IMPORT_JOB_INPUT_INVALID");
+      const json = report ? encodeNotionJobReport(report) : null;
+      return sql.begin(async tx => {
+        const row = await find(tx, fence.jobId, fence.ownerId, true);
+        const now = await clock(tx);
+        if (!row || row.state !== "running" || row.lease_token !== fence.leaseToken || Number(row.lease_expires_at) <= now || Number(row.expires_at) <= now) {
+          return { action: "lost" as const, attemptCount: 0, maxAttempts: 0, nextAttemptAt: null };
+        }
+        if (report) assertNotionJobProgress(row, report);
+        const attemptCount = Number(row.attempt_count);
+        const maxAttempts = Number(row.max_attempts);
+        const completed = report?.pages.length ?? Number(row.completed);
+        if (attemptCount < maxAttempts) {
+          const nextAttemptAt = now + backoffMs;
+          await tx.unsafe(`UPDATE notion_import_jobs SET state = 'queued', lease_token = NULL, lease_expires_at = NULL,
+            next_attempt_at = $1, last_error_code = $2, updated_at = $3, completed = 0, report = NULL
+            WHERE id = $4`, [nextAttemptAt, code, now, fence.jobId]);
+          return { action: "requeued" as const, attemptCount, maxAttempts, nextAttemptAt };
+        }
+        await tx.unsafe(`UPDATE notion_import_jobs SET state = 'dead_letter', lease_token = NULL, lease_expires_at = NULL,
+          dead_lettered_at = $1, last_error_code = $2, updated_at = $1, completed = $3, report = COALESCE($4, report)
+          WHERE id = $5`, [now, code, completed, json, fence.jobId]);
+        return { action: "dead_lettered" as const, attemptCount, maxAttempts, nextAttemptAt: null };
+      });
+    },
+    async releaseNotionImportJobOnShutdown({ fence, report }: Parameters<NotionJobsPersistencePort["releaseNotionImportJobOnShutdown"]>[0]) {
+      assertNotionJobFence(fence);
+      const json = report ? encodeNotionJobReport(report) : null;
+      return sql.begin(async tx => {
+        const row = await find(tx, fence.jobId, fence.ownerId, true);
+        const now = await clock(tx);
+        if (!row || row.state !== "running" || row.lease_token !== fence.leaseToken || Number(row.lease_expires_at) <= now || Number(row.expires_at) <= now) {
+          return { action: "lost" as const };
+        }
+        if (report) assertNotionJobProgress(row, report);
+        const attemptCount = Number(row.attempt_count);
+        const maxAttempts = Number(row.max_attempts);
+        const completed = report?.pages.length ?? Number(row.completed);
+        if (attemptCount < maxAttempts) {
+          await tx.unsafe(`UPDATE notion_import_jobs SET state = 'queued', lease_token = NULL, lease_expires_at = NULL,
+            next_attempt_at = $1, last_error_code = 'WORKER_SHUTDOWN', updated_at = $1, completed = 0, report = NULL
+            WHERE id = $2`, [now, fence.jobId]);
+          return { action: "requeued" as const };
+        }
+        await tx.unsafe(`UPDATE notion_import_jobs SET state = 'interrupted', payload = NULL, stored_bytes = 0,
+          lease_token = NULL, lease_expires_at = NULL, last_error_code = 'WORKER_SHUTDOWN', updated_at = $1,
+          completed = $2, report = COALESCE($3, report) WHERE id = $4`, [now, completed, json, fence.jobId]);
+        return { action: "interrupted" as const };
+      });
+    },
+    async replayDeadLetterNotionImportJob({ jobId, actorId, resetAttempts = true }: Parameters<NotionJobsPersistencePort["replayDeadLetterNotionImportJob"]>[0]) {
+      if (!validNotionJobId(jobId)) return null;
+      if (actorId !== undefined) assertNotionJobOwner(actorId);
+      return sql.begin(async tx => {
+        const now = await clock(tx);
+        await sweep(tx, now);
+        const [row] = actorId !== undefined
+          ? await tx.unsafe(`SELECT ${STATUS_COLUMNS}, payload FROM notion_import_jobs WHERE id = $1 AND owner_id = $2 FOR UPDATE`, [jobId, actorId])
+          : await tx.unsafe(`SELECT ${STATUS_COLUMNS}, payload FROM notion_import_jobs WHERE id = $1 FOR UPDATE`, [jobId]);
+        if (!row || row.state !== "dead_letter" || row.payload === null || Number(row.expires_at) <= now) return null;
+        const nextAttempts = resetAttempts ? 0 : Math.max(0, Number(row.attempt_count) - 1);
+        const [updated] = await tx.unsafe(`UPDATE notion_import_jobs SET state = 'queued', attempt_count = $1,
+          next_attempt_at = $2, completed = 0, report = NULL, dead_lettered_at = NULL, last_error_code = NULL, updated_at = $2
+          WHERE id = $3 RETURNING ${STATUS_COLUMNS}`, [nextAttempts, now, jobId]);
+        return updated ? notionJobStatus(updated) : null;
+      });
+    },
     async notionImportJobBacklog() {
       // One statement snapshot; no payload/report columns are selected or decoded.
-      const rows = await sql.unsafe(`SELECT state, stored_bytes, created_at, expires_at, retain_until, lease_expires_at,
+      const rows = await sql.unsafe(`SELECT state, stored_bytes, created_at, updated_at, expires_at, retain_until,
+        lease_expires_at, attempt_count, recovered_count,
         floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint AS sampled_at FROM notion_import_jobs LIMIT 1001`);
       return notionJobBacklog(rows, rows.length ? Number(rows[0]!.sampled_at) : await clock(sql));
     },
     async sweepNotionImportJobs() {
-      await sql.begin(async tx => { await sweep(tx, await clock(tx)); });
+      return sql.begin(async tx => sweep(tx, await clock(tx)));
     },
   } satisfies NotionJobsPersistencePort;
-  return Object.freeze(store) satisfies Pick<TypedPersistenceAdapterContract, "findMyNotionImportJobRequest" | "readNextNotionImportJobInput" | "enqueueNotionImportJob" | "getMyNotionImportJob" | "listMyNotionImportJobs" | "cancelNotionImportJob" | "claimNotionImportJob" | "heartbeatNotionImportJob" | "finishNotionImportJob" | "sweepNotionImportJobs" | "notionImportJobBacklog">;
+  return Object.freeze(store) satisfies Pick<TypedPersistenceAdapterContract,
+    "findMyNotionImportJobRequest" | "readNextNotionImportJobInput" | "enqueueNotionImportJob" |
+    "getMyNotionImportJob" | "listMyNotionImportJobs" | "cancelNotionImportJob" |
+    "claimNotionImportJob" | "heartbeatNotionImportJob" | "finishNotionImportJob" |
+    "retryOrDeadLetterNotionImportJob" | "releaseNotionImportJobOnShutdown" |
+    "replayDeadLetterNotionImportJob" | "sweepNotionImportJobs" | "notionImportJobBacklog">;
 }

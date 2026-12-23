@@ -294,3 +294,9 @@ node --test --test-concurrency=1 \
 实际运行清单和功能行证书见[本轮审阅报告](../audit/operational-monitor-review.md)。
 真实主机冷启动/休眠/持久存储、监控自身失联、外部接收者去重与确认、告警通知/
 回滚演练仍由 [host qualification](host-qualification.md) 和 #331 后续负责；本轮不勾选这些门禁。
+
+## Durable Notion Import Worker Telemetry
+
+When `NOTION_IMPORT_JOBS_ENABLED=true` and `API_METRICS_ENABLED=true`, the API `/metrics` endpoint also exposes the `no_wave_notion_import_*` family (queue depths including `dead_letter`, active workers, in-flight jobs, retries, lease expirations/recoveries, execution and end-to-end latency summaries, and `no_wave_notion_import_telemetry_available`).
+
+`parseMonitorExposition` safely ignores unknown Prometheus families so existing `ops:monitor` scrapes remain unaffected, while `scripts/ops/alert-rules.ts` and `scripts/ops/alert-drill-runner.ts` evaluate dedicated rules for backlog (`notion_import_queue_backlog`), stalled queues (`notion_import_queue_stall`), stuck jobs/overdue leases (`notion_import_job_stuck`), dead-letter accumulation (`notion_import_dead_letter`), abnormal worker exit (`notion_import_worker_abnormal_exit`), and telemetry collection failure (`notion_import_telemetry_unavailable`).

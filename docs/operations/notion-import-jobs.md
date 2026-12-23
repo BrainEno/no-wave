@@ -131,3 +131,54 @@ Domain provider transfer 故意不复制 `notion_import_jobs`。源或目标有 
 真实主机的进程／内存／截止预算和回滚、告警接线与责任人、Phase 6 所有权、完整
 image/page checkpoint resume、UI 选择／恢复体验和生产 key 许可。没有这些证据不能
 宣称整个 #331 已完成或把默认开关打开。
+
+## In-Process Durable Worker Runtime & Fault Recovery
+
+When `NOTION_IMPORT_JOBS_ENABLED=true` and `NOTION_IMPORT_WORKER_ENABLED=true`, the API process (`apps/api/src/server.ts`) starts the durable Notion import worker (`apps/api/src/application/notion-import-worker.ts`) on server listen and drains/stops it during graceful shutdown (`shutdownApiServer`) before persistence or media storage closes.
+
+### Runtime Configuration
+
+| Environment Variable | Range / Default | Purpose |
+| --- | --- | --- |
+| `NOTION_IMPORT_WORKER_ENABLED` | `true` / `false` (default `false`) | Enables the in-process durable worker runtime inside the API process. |
+| `NOTION_IMPORT_WORKER_CONCURRENCY` | `1..8` (default `1`) | Number of concurrent self-scheduling worker slots. |
+| `NOTION_IMPORT_WORKER_POLL_INTERVAL_MS` | `50..60000` (default `2000`) | Idle polling interval between claim attempts (wake-on-enqueue bypasses wait). |
+| `NOTION_IMPORT_WORKER_SWEEP_INTERVAL_MS` | `200..120000` (default `10000`) | Periodic lease-expiry recovery and status-retention sweep cadence. |
+| `NOTION_IMPORT_WORKER_LEASE_MS` | `1000..300000` (default `60000`) | Per-claim lease TTL; heartbeats renew at `max(250ms, leaseMs / 3)`. |
+| `NOTION_IMPORT_WORKER_MAX_ATTEMPTS` (or `NOTION_IMPORT_JOB_MAX_ATTEMPTS`, default `1`, when the in-process worker is off) | `1..10` (default `3`) | Maximum execution attempts before moving a job to `dead_letter`. |
+| `NOTION_IMPORT_WORKER_BACKOFF_BASE_MS` | `50..60000` (default `1000`) | Base exponential backoff delay for retryable failures. |
+| `NOTION_IMPORT_WORKER_BACKOFF_MAX_MS` | `base..300000` (default `30000`) | Cap for exponential retry and database-outage backoff. |
+| `NOTION_IMPORT_WORKER_SHUTDOWN_GRACE_MS` | `100..60000` (default `5000`) | Cooperative wait for in-flight jobs before aborting and releasing leases cleanly. |
+
+### Lifecycle, Lease Recovery & Dead-Letter Queue (DLQ)
+
+1. **Startup & Admission**: Jobs are persisted with encrypted payloads and `(owner_id, request_key_hash)` uniqueness before execution. `POST /api/v1/imports/notion/jobs` immediately notifies the in-process worker.
+2. **Atomic Claim & Multi-Worker Exclusion**: SQLite uses `BEGIN IMMEDIATE` and PostgreSQL uses `FOR UPDATE SKIP LOCKED` to ensure no two workers claim or execute the same job concurrently. Every article/provenance write is fenced by `assertSqliteNotionJobFence` / `assertPostgresNotionJobFence`.
+3. **Expired Lease Recovery**: `sweepNotionImportJobs()` inspects running jobs whose `lease_expires_at <= now` while `expires_at > now`:
+   - If `attempt_count < max_attempts`, the lease is cleared, `recovered_count` increments, and the job returns to `queued` for immediate peer takeover.
+   - If `attempt_count >= max_attempts` (`max_attempts > 1`), the job moves to `dead_letter` with `dead_lettered_at` recorded; encrypted payload is retained only until `expires_at` for operator replay.
+   - Legacy `max_attempts = 1` jobs preserve one-shot semantics and transition directly to `interrupted` with payload wiped.
+4. **Graceful Shutdown Policy**: On `SIGINT`/`SIGTERM`, `shutdownApiServer` stops admitting new claims, waits up to `NOTION_IMPORT_WORKER_SHUTDOWN_GRACE_MS`, and aborts any remaining in-flight work. Aborted jobs call `releaseNotionImportJobOnShutdown`, immediately releasing leases (`queued` if retries remain, `interrupted` otherwise) so no permanently held lease survives process exit.
+5. **Idempotency & Partial Outcomes**: Each work commit uses deterministic `idempotencyKey` (`createKey`) and `notion_import_links` provenance digests. If a worker crashes after committing page 1 of N, the recovered attempt idempotently skips already-committed pages and merges prior report outcomes without creating duplicate works.
+6. **Operator CLI**:
+   - Inspect queue backlog & alert status: `pnpm --filter @no-wave/api jobs:notion inspect`
+   - Run lease-recovery / retention sweep: `pnpm --filter @no-wave/api jobs:notion sweep`
+   - Replay a dead-lettered job (while unexpired): `pnpm --filter @no-wave/api jobs:notion replay <job-uuid>`
+
+### Monitoring and Alerts
+
+When `API_METRICS_ENABLED=true`, `GET /metrics` exports aggregate, secret-free Prometheus metrics (`no_wave_notion_import_*`):
+- `no_wave_notion_import_telemetry_available` (`1` = fresh valid sample, `0` = collection failed; never conflates unavailable telemetry with an empty queue)
+- `no_wave_notion_import_telemetry_collection_failures_total`
+- `no_wave_notion_import_jobs_depth{state="queued|running|succeeded|failed|cancelled|interrupted|expired|dead_letter"}`
+- `no_wave_notion_import_oldest_queued_age_ms`, `no_wave_notion_import_longest_running_age_ms`, `no_wave_notion_import_overdue_items{kind="inputs|leases|statuses"}`
+- `no_wave_notion_import_worker_active`, `no_wave_notion_import_worker_inflight_jobs`, `no_wave_notion_import_worker_abnormal_exits_total`
+- `no_wave_notion_import_jobs_succeeded_total`, `no_wave_notion_import_jobs_failed_total`, `no_wave_notion_import_jobs_retried_total`, `no_wave_notion_import_jobs_dead_lettered_total`
+- `no_wave_notion_import_lease_expirations_total`, `no_wave_notion_import_lease_recoveries_total`
+- `no_wave_notion_import_execution_duration_ms_{sum,count,max}`, `no_wave_notion_import_end_to_end_duration_ms_{sum,count,max}`
+
+Executable alert rules in `scripts/ops/alert-rules.ts` cover `notion_import_queue_backlog`, `notion_import_queue_stall`, `notion_import_job_stuck`, `notion_import_dead_letter`, `notion_import_worker_abnormal_exit`, and `notion_import_telemetry_unavailable`.
+
+### Remaining Production Host Limitations
+
+Local and CI SQLite/PostgreSQL integration tests verify worker lifecycle, lease fencing, crash recovery, DLQ replay, and metrics exposition, but do **not** constitute production host sign-off. Production acceptance still requires verifying on the real deployment host: sustained Notion OAuth/media traffic under real TLS/DNS, production key provisioning/rotation (`NOTION_IMPORT_JOB_KEY`), real alert routing to an external receiver, and production database backup/restore drill under active worker load.

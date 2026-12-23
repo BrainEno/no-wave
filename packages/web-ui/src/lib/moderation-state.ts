@@ -80,6 +80,18 @@ export function serializeReportNote(input: {
   return input.note.trim();
 }
 
+export function maxSupplementalReportNoteLength(input: {
+  reason: ModerationReasonCode | null;
+  plagiarismClaim?: PlagiarismClaimDraft;
+}): number {
+  if (input.reason !== "copyright_or_privacy" || !input.plagiarismClaim) {
+    return MODERATION_MAX_NOTE_LENGTH;
+  }
+  const headerOnly = serializePlagiarismClaimNote(input.plagiarismClaim, "");
+  // Non-empty detail text is appended after "\n\n".
+  return Math.max(0, MODERATION_MAX_NOTE_LENGTH - (headerOnly.length + 2));
+}
+
 export function remainingReportNoteCharacters(input: {
   reason: ModerationReasonCode | null;
   note: string;

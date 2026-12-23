@@ -135,6 +135,16 @@ process reads has to be in it, commented or not.
 | `NOTION_IMPORT_JOB_ACTIVE_KEY` | runtime | unset | conditional | `apps/api/src/infrastructure/notion-job-keys.ts` | Which of the configured import-job keys is active. |
 | `NOTION_IMPORT_DRAIN_MAX_JOBS` | runtime | `1` | no | `apps/api/src/infrastructure/notion-job-settings.ts` | How many jobs one drain run may take. |
 | `NOTION_IMPORT_DRAIN_DEADLINE_MS` | runtime | `300000` | no | `apps/api/src/infrastructure/notion-job-settings.ts` | The wall-clock budget of one drain run. |
+| `NOTION_IMPORT_JOB_MAX_ATTEMPTS` | runtime | `1` | no | `apps/api/src/infrastructure/notion-job-settings.ts` | Default max attempts per queued Notion import job when the in-process worker is disabled. |
+| `NOTION_IMPORT_WORKER_ENABLED` | runtime | off | no | `apps/api/src/infrastructure/notion-job-settings.ts` | Enables the in-process durable Notion import worker inside the API server lifecycle (requires `NOTION_IMPORT_JOBS_ENABLED=true`). |
+| `NOTION_IMPORT_WORKER_CONCURRENCY` | runtime | `1` | no | `apps/api/src/infrastructure/notion-job-settings.ts` | Number of concurrent claim loops in the in-process Notion import worker (`1`–`8`). |
+| `NOTION_IMPORT_WORKER_POLL_INTERVAL_MS` | runtime | `2000` | no | `apps/api/src/infrastructure/notion-job-settings.ts` | Idle polling interval in milliseconds for the Notion import worker (`50`–`60000`). |
+| `NOTION_IMPORT_WORKER_SWEEP_INTERVAL_MS` | runtime | `10000` | no | `apps/api/src/infrastructure/notion-job-settings.ts` | Interval in milliseconds for sweeping expired Notion import job leases (`200`–`120000`). |
+| `NOTION_IMPORT_WORKER_LEASE_MS` | runtime | `180000` | no | `apps/api/src/infrastructure/notion-job-settings.ts` | Lease duration in milliseconds held by a worker while executing a Notion import job (`5000`–`1800000`). |
+| `NOTION_IMPORT_WORKER_MAX_ATTEMPTS` | runtime | `3` | no | `apps/api/src/infrastructure/notion-job-settings.ts` | Bounded retry attempts before moving a failed Notion import job to the dead-letter queue (`1`–`10`). |
+| `NOTION_IMPORT_WORKER_BACKOFF_BASE_MS` | runtime | `1000` | no | `apps/api/src/infrastructure/notion-job-settings.ts` | Base exponential backoff delay in milliseconds after transient job or database failures (`50`–`60000`). |
+| `NOTION_IMPORT_WORKER_BACKOFF_MAX_MS` | runtime | `30000` | no | `apps/api/src/infrastructure/notion-job-settings.ts` | Maximum exponential backoff cap in milliseconds for Notion import worker retries (`backoffBaseMs`–`300000`). |
+| `NOTION_IMPORT_WORKER_SHUTDOWN_GRACE_MS` | runtime | `5000` | no | `apps/api/src/infrastructure/notion-job-settings.ts` | Grace period in milliseconds on API shutdown to finish in-flight Notion import jobs before releasing leases (`100`–`60000`). |
 
 ## Messaging
 

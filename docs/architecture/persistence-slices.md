@@ -30,8 +30,8 @@ from a code change.
 
 ## Slice ownership
 
-The port table declares 132 methods; each provider's slices own
-131 of them (all but `health`) plus the 6 media
+The port table declares 135 methods; each provider's slices own
+134 of them (all but `health`) plus the 6 media
 methods. `health` and PostgreSQL's optional `transaction` are composed by the entry point.
 
 | Provider | Slice | Factory | Methods |
@@ -44,7 +44,7 @@ methods. `health` and PostgreSQL's optional `transaction` are composed by the en
 | postgres | `postgres-media-store.ts` | `createPostgresMediaStore` | 6 |
 | postgres | `postgres-moderation-store.ts` | `createPostgresModerationStore` | 15 |
 | postgres | `postgres-notification-store.ts` | `createPostgresNotificationStore` | 7 |
-| postgres | `postgres-notion-jobs-store.ts` | `createPostgresNotionJobsStore` | 11 |
+| postgres | `postgres-notion-jobs-store.ts` | `createPostgresNotionJobsStore` | 14 |
 | postgres | `postgres-outbox-store.ts` | `createPostgresOutboxStore` | 4 |
 | postgres | `postgres-profile-store.ts` | `createPostgresProfileStore` | 11 |
 | postgres | `postgres-session-store.ts` | `createPostgresSessionStore` | 1 |
@@ -57,7 +57,7 @@ methods. `health` and PostgreSQL's optional `transaction` are composed by the en
 | sqlite | `sqlite-media-store.ts` | `createSqliteMediaStore` | 6 |
 | sqlite | `sqlite-moderation-store.ts` | `createSqliteModerationStore` | 15 |
 | sqlite | `sqlite-notification-store.ts` | `createSqliteNotificationStore` | 7 |
-| sqlite | `sqlite-notion-jobs-store.ts` | `createSqliteNotionJobsStore` | 11 |
+| sqlite | `sqlite-notion-jobs-store.ts` | `createSqliteNotionJobsStore` | 14 |
 | sqlite | `sqlite-outbox-store.ts` | `createSqliteOutboxStore` | 4 |
 | sqlite | `sqlite-profile-store.ts` | `createSqliteProfileStore` | 11 |
 | sqlite | `sqlite-session-store.ts` | `createSqliteSessionStore` | 2 |
@@ -75,7 +75,7 @@ methods. `health` and PostgreSQL's optional `transaction` are composed by the en
 - `sqlite-media-store.ts`: `createMediaAsset`, `getMediaAsset`, `listMediaAssets`, `listMediaScanRows`, `listReferencesForAssets`, `deleteUnusedMediaAsset`
 - `sqlite-moderation-store.ts`: `createModerationReport`, `getModerationReport`, `listModerationCases`, `getModerationCase`, `createModerationDecision`, `markModerationDecisionNoticed`, `getModerationDecision`, `getModerationDecisionForCase`, `createModerationAppeal`, `getModerationAppeal`, `resolveModerationAppeal`, `listActiveModerationHolds`, `recordModerationAudit`, `listModerationAudit`, `purgeExpiredModerationRecords`
 - `sqlite-notification-store.ts`: `deliverMessageNotifications`, `listNotifications`, `getUnreadNotificationCount`, `markAllNotificationsRead`, `markNotificationRead`, `createNotification`, `createNotifications`
-- `sqlite-notion-jobs-store.ts`: `findMyNotionImportJobRequest`, `readNextNotionImportJobInput`, `enqueueNotionImportJob`, `getMyNotionImportJob`, `listMyNotionImportJobs`, `cancelNotionImportJob`, `claimNotionImportJob`, `heartbeatNotionImportJob`, `finishNotionImportJob`, `sweepNotionImportJobs`, `notionImportJobBacklog`
+- `sqlite-notion-jobs-store.ts`: `findMyNotionImportJobRequest`, `readNextNotionImportJobInput`, `enqueueNotionImportJob`, `getMyNotionImportJob`, `listMyNotionImportJobs`, `cancelNotionImportJob`, `claimNotionImportJob`, `heartbeatNotionImportJob`, `finishNotionImportJob`, `retryOrDeadLetterNotionImportJob`, `releaseNotionImportJobOnShutdown`, `replayDeadLetterNotionImportJob`, `sweepNotionImportJobs`, `notionImportJobBacklog`
 - `sqlite-outbox-store.ts`: `claimOutboxEvents`, `markOutboxDelivered`, `rescheduleOutboxEvent`, `outboxBacklog`
 - `sqlite-profile-store.ts`: `getAuthorProfile`, `getAuthorProfilesByIds`, `getUserRole`, `setUserRole`, `searchAuthors`, `searchUsers`, `listFollowing`, `listFollowers`, `followUser`, `unfollowUser`, `upsertAuthorProfile`
 - `sqlite-session-store.ts`: `revokeSession`, `isSessionRevoked`
@@ -91,7 +91,7 @@ methods. `health` and PostgreSQL's optional `transaction` are composed by the en
 - `postgres-media-store.ts`: `createMediaAsset`, `getMediaAsset`, `listMediaScanRows`, `listReferencesForAssets`, `listMediaAssets`, `deleteUnusedMediaAsset`
 - `postgres-moderation-store.ts`: `createModerationReport`, `getModerationReport`, `listModerationCases`, `getModerationCase`, `createModerationDecision`, `markModerationDecisionNoticed`, `getModerationDecision`, `getModerationDecisionForCase`, `createModerationAppeal`, `getModerationAppeal`, `resolveModerationAppeal`, `listActiveModerationHolds`, `recordModerationAudit`, `listModerationAudit`, `purgeExpiredModerationRecords`
 - `postgres-notification-store.ts`: `listNotifications`, `getUnreadNotificationCount`, `markAllNotificationsRead`, `markNotificationRead`, `createNotification`, `createNotifications`, `deliverMessageNotifications`
-- `postgres-notion-jobs-store.ts`: `findMyNotionImportJobRequest`, `readNextNotionImportJobInput`, `enqueueNotionImportJob`, `getMyNotionImportJob`, `listMyNotionImportJobs`, `cancelNotionImportJob`, `claimNotionImportJob`, `heartbeatNotionImportJob`, `finishNotionImportJob`, `sweepNotionImportJobs`, `notionImportJobBacklog`
+- `postgres-notion-jobs-store.ts`: `findMyNotionImportJobRequest`, `readNextNotionImportJobInput`, `enqueueNotionImportJob`, `getMyNotionImportJob`, `listMyNotionImportJobs`, `cancelNotionImportJob`, `claimNotionImportJob`, `heartbeatNotionImportJob`, `finishNotionImportJob`, `retryOrDeadLetterNotionImportJob`, `releaseNotionImportJobOnShutdown`, `replayDeadLetterNotionImportJob`, `sweepNotionImportJobs`, `notionImportJobBacklog`
 - `postgres-outbox-store.ts`: `claimOutboxEvents`, `markOutboxDelivered`, `rescheduleOutboxEvent`, `outboxBacklog`
 - `postgres-profile-store.ts`: `getAuthorProfile`, `getAuthorProfilesByIds`, `getUserRole`, `setUserRole`, `searchAuthors`, `searchUsers`, `listFollowing`, `listFollowers`, `followUser`, `unfollowUser`, `upsertAuthorProfile`
 - `postgres-session-store.ts`: `isSessionRevoked`

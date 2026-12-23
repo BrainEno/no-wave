@@ -247,6 +247,7 @@ export async function importNotionBundle(input: {
   /** Internal job hooks. Fail closed; they may not retry or suppress a work commit. */
   beforeWork?: () => Promise<void>;
   onProgress?: (pages: readonly NotionImportPageReport[]) => Promise<void>;
+  allowIdempotentSkipOnRetry?: boolean;
 }): Promise<NotionImportReport> {
   const now = input.now ?? (() => new Date());
   const hash = notionBundleHash(input.bundle);
@@ -400,7 +401,14 @@ export async function importNotionBundle(input: {
     const expected = acceptedPlan?.works.find((candidate) => candidate.key === work.primary.pageId);
     const transactionBase = expected && acceptedPlan ? { actorId: input.actorId, generation: acceptedPlan.generation,
       expiresAt: acceptedPlan.expiresAt, expected } : null;
-    if (input.apply && transactionBase) {
+    const alreadyCommittedOnRetry = Boolean(
+      input.apply &&
+      input.allowIdempotentSkipOnRetry &&
+      work.primary.unchanged &&
+      work.translations.every((edition) => edition.unchanged) &&
+      links.has(work.primary.pageId),
+    );
+    if (input.apply && transactionBase && !alreadyCommittedOnRetry) {
       try {
         // Cheap check before media side effects. The real commit repeats this
         // while holding the SAME lock as all article/tag/provenance writes.

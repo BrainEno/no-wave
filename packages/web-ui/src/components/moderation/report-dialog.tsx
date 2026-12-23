@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
-  MODERATION_MAX_NOTE_LENGTH,
   type ModerationReasonCode,
   type ModerationTargetType,
 } from "@no-wave/web-http";
@@ -12,6 +11,7 @@ import {
 } from "../../lib/moderation-copy.ts";
 import {
   createModerationIdempotencyKey,
+  maxSupplementalReportNoteLength,
   parseModerationReportReceipt,
   remainingReportNoteCharacters,
   validateReportDraft,
@@ -79,18 +79,21 @@ export function ReportDialog({
 
   const urgent = isUrgentSafetyReason(reason);
   const isPlagiarismReason = reason === "copyright_or_privacy";
+  const plagiarismClaim = isPlagiarismReason
+    ? {
+        claimantRole,
+        originalWorkTitle,
+        originalSource,
+      }
+    : undefined;
+  const maxNoteLength = maxSupplementalReportNoteLength({
+    reason,
+    ...(plagiarismClaim ? { plagiarismClaim } : {}),
+  });
   const remaining = remainingReportNoteCharacters({
     reason,
     note,
-    ...(isPlagiarismReason
-      ? {
-          plagiarismClaim: {
-            claimantRole,
-            originalWorkTitle,
-            originalSource,
-          },
-        }
-      : {}),
+    ...(plagiarismClaim ? { plagiarismClaim } : {}),
   });
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -331,7 +334,7 @@ export function ReportDialog({
                 id={noteId}
                 className="nw-mod-textarea"
                 rows={4}
-                maxLength={MODERATION_MAX_NOTE_LENGTH}
+                maxLength={maxNoteLength}
                 value={note}
                 placeholder={
                   isPlagiarismReason

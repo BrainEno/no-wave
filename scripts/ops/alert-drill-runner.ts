@@ -184,6 +184,40 @@ export function buildDefaultAlertDrillScenarios(
         patchSnapshot(baseTimeMs, 4, () => {}),
       ],
     },
+    {
+      id: "notion-worker-runtime-alerts",
+      name: "Durable Notion Import Worker Backlog, Stuck Job & Abnormal Exit",
+      description:
+        "Verifies backlog, stuck/overdue lease, abnormal worker exit, and telemetry unavailable rules fire distinctly and resolve cleanly.",
+      expectedFiringRules: [
+        "notion_import_queue_backlog",
+        "notion_import_job_stuck",
+        "notion_import_worker_abnormal_exit",
+        "notion_import_telemetry_unavailable",
+      ],
+      forbiddenFiringRules: ["http_5xx_burn_rate", "db_health_down"],
+      samples: [
+        patchSnapshot(baseTimeMs, 0, () => {}),
+        patchSnapshot(baseTimeMs, 1, (s) => {
+          s.notionImport.queuedCount = 30;
+          s.notionImport.overdueLeasesCount = 2;
+          s.notionImport.workerAbnormalExits = 1;
+        }),
+        patchSnapshot(baseTimeMs, 2, (s) => {
+          s.notionImport.queuedCount = 32;
+          s.notionImport.overdueLeasesCount = 2;
+          s.notionImport.workerAbnormalExits = 1;
+        }),
+        patchSnapshot(baseTimeMs, 3, (s) => {
+          s.notionImport.telemetryAvailable = false;
+        }),
+        patchSnapshot(baseTimeMs, 4, (s) => {
+          s.notionImport.telemetryAvailable = false;
+        }),
+        patchSnapshot(baseTimeMs, 5, () => {}),
+        patchSnapshot(baseTimeMs, 6, () => {}),
+      ],
+    },
   ];
 }
 

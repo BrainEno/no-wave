@@ -42,8 +42,8 @@ for (const provider of integrityProviders) {
 
     // Later migrations run in the same pass; they do not touch work types.
     const pending = provider === "sqlite"
-      ? [version, "0027_edition_language", "0028_moderation", "0029_production_messaging_semantics", "0030_account_lifecycle_audit"]
-      : [version, "0040_edition_language", "0041_moderation", "0042_profile_display_name_trigram_index", "0043_production_messaging_semantics", "0044_account_lifecycle_audit"];
+      ? [version, "0027_edition_language", "0028_moderation", "0029_production_messaging_semantics", "0030_account_lifecycle_audit", "0031_notion_import_worker_runtime"]
+      : [version, "0040_edition_language", "0041_moderation", "0042_profile_display_name_trigram_index", "0043_production_messaging_semantics", "0044_account_lifecycle_audit", "0045_notion_import_worker_runtime"];
     if (f.db) assert.deepEqual(await runSqliteMigrations(f.db), pending);
     else assert.deepEqual((await runMigrations(f.sql!)).applied, pending);
 

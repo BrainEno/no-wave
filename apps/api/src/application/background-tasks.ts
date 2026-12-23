@@ -25,7 +25,7 @@ export type BackgroundTaskName =
   /** `purgeExpiredAccountLifecycleAudit`: lifecycle audit rows past their clock (ADR 0071). */
   | "account-lifecycle-purge"
   /** The inbox rows written while a work is deleted, one per commenter. */
-  | "tombstone-notifications";
+  | "tombstone-notifications" | "notion_import_worker";
 
 export type BackgroundFailure = {
   task: BackgroundTaskName;
