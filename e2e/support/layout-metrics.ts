@@ -147,3 +147,75 @@ export async function auditOverflowWithCulprits(
 
   return Object.freeze(report);
 }
+
+export type RenderedContrastAudit = Readonly<{
+  foreground: string;
+  background: string;
+  ratio: number;
+  passed: boolean;
+}>;
+
+/**
+ * Computes real WCAG 2.1 contrast ratio from the browser's rendered
+ * `getComputedStyle` foreground and effective opaque ancestor background.
+ */
+export async function auditRenderedContrast(
+  page: Page,
+  selector = "main h1, main p, body",
+  minRatio = 4.5,
+): Promise<RenderedContrastAudit> {
+  const result = await page.evaluate(
+    ({ sel, floor }) => {
+      function parseRgb(raw: string): [number, number, number, number] | null {
+        const match =
+          /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/.exec(
+            raw,
+          );
+        if (!match) return null;
+        return [
+          Number(match[1]),
+          Number(match[2]),
+          Number(match[3]),
+          match[4] === undefined ? 1 : Number(match[4]),
+        ];
+      }
+      function luminance(r: number, g: number, b: number): number {
+        const channel = (v: number) => {
+          const s = v / 255;
+          return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        };
+        return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+      }
+
+      const target = document.querySelector(sel) ?? document.body;
+      const fgStr = getComputedStyle(target).color;
+      let bgStr = "rgb(255, 255, 255)";
+      let cur: Element | null = target;
+      while (cur) {
+        const parsed = parseRgb(getComputedStyle(cur).backgroundColor);
+        if (parsed && parsed[3] > 0.1) {
+          bgStr = getComputedStyle(cur).backgroundColor;
+          break;
+        }
+        cur = cur.parentElement;
+      }
+      const fg = parseRgb(fgStr) ?? [0, 0, 0, 1];
+      const bg = parseRgb(bgStr) ?? [255, 255, 255, 1];
+      const l1 = luminance(fg[0], fg[1], fg[2]);
+      const l2 = luminance(bg[0], bg[1], bg[2]);
+      const ratio =
+        Math.round(
+          ((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100,
+        ) / 100;
+      return {
+        foreground: fgStr,
+        background: bgStr,
+        ratio,
+        passed: ratio >= floor,
+      };
+    },
+    { sel: selector, floor: minRatio },
+  );
+
+  return Object.freeze(result);
+}

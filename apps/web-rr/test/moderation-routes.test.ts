@@ -129,3 +129,42 @@ test("routes.ts registers all moderation page and authoring-scoped BFF routes", 
     assert.ok(routesSource.includes(expected), `Missing route registration: ${expected}`);
   }
 });
+
+test("public article route wires ArticleReportAction strictly gated by MODERATION_ENABLED === 'true'", () => {
+  const articleRouteSource = readFileSync(
+    fileURLToPath(new URL("../app/routes/article.tsx", import.meta.url)),
+    "utf8",
+  );
+  assert.match(
+    articleRouteSource,
+    /process\.env\.MODERATION_ENABLED === "true"/,
+    "article route must default MODERATION_ENABLED to false unless explicitly 'true'",
+  );
+  assert.match(
+    articleRouteSource,
+    /moderationEnabled/,
+    "article route must pass moderationEnabled into ArticlePageView",
+  );
+
+  const articleViewSource = readFileSync(
+    fileURLToPath(
+      new URL("../../../packages/web-ui/src/components/public/article-view.tsx", import.meta.url),
+    ),
+    "utf8",
+  );
+  assert.match(articleViewSource, /moderationEnabled = false/);
+  assert.match(articleViewSource, /ArticleReportAction/);
+
+  const reportActionSource = readFileSync(
+    fileURLToPath(
+      new URL(
+        "../../../packages/web-ui/src/components/moderation/article-report-action.tsx",
+        import.meta.url,
+      ),
+    ),
+    "utf8",
+  );
+  assert.match(reportActionSource, /if \(!enabled\)\s+return null;/);
+  assert.match(reportActionSource, /endpoint="\/api\/authoring\/moderation\/reports"/);
+  assert.match(reportActionSource, /data-testid="article-moderation-entry"/);
+});

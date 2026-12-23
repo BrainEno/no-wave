@@ -1,140 +1,264 @@
-import { expect } from "@playwright/test";
-import { test } from "./support/csp-fixture.ts";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./support/article-view-stack.ts";
+import { registerThroughForm, uniqueEmail } from "./support/accounts.ts";
 
 /**
- * Browser contract tests for durable unsaved draft recovery (#418).
+ * Real /write production editor & Lexical recovery contract tests (issue #418).
  *
- * Verifies localStorage persistence envelope, schema versioning, quota-safe
- * eviction, and navigation-leave guard registration under the enforcing CSP
- * fixture so regressions in client-side storage or CSP fail early.
+ * Unlike synthetic localStorage fixtures, every test here drives the real
+ * /write page, real Lexical contenteditable editor, real IndexedDB recovery
+ * store, and real authoring API to verify:
+ * 1. Full field recovery (title, summary, work type, Lexical body) across reload.
+ * 2. Normal server save clears the old local recovery snapshot so no stale prompt reappears.
+ * 3. Discarding a local recovery entry permanently removes it across reload.
+ * 4. Uncertain submit (network abort) marks outcomeUnknown and blocks duplicate publish
+ *    until explicit author review acknowledgement.
  */
 
-const STORAGE_PREFIX = "no-wave:writing-recovery:v2:";
+type CachedRow = {
+  id: string;
+  revision: number;
+  backup: string;
+  outcomeUnknown: boolean;
+};
 
-test.describe("writing recovery client storage contract (#418)", () => {
-  test("persists and reads versioned recovery snapshots cleanly in browser localStorage", async ({
-    page,
-  }) => {
-    await page.goto("/", { waitUntil: "domcontentloaded" });
+const recoveryRegion = (page: Page) =>
+  page.getByRole("region", { name: "可选本机文稿恢复", exact: true });
 
-    const roundTrip = await page.evaluate((prefix) => {
-      const key = `${prefix}owner-418:zh-CN:draft-contract-test`;
-      const envelope = {
-        schemaVersion: 2,
-        scope: {
-          ownerId: "owner-418",
-          locale: "zh-CN",
-          draftKey: "draft-contract-test",
-        },
-        payload: {
-          title: "无波编辑部草稿恢复验证",
-          summary: "摘要内容",
-          bodyMarkdown: "# 标题\n\n正文段落用于验证本地快照恢复。",
-          tags: ["文学", "恢复"],
-          workType: "essay",
-          baseVersion: 3,
-          savedAt: "2026-12-23T05:00:00.000Z",
-        },
-        checksum: "fnv1a-contract-v2",
-      };
-
-      window.localStorage.setItem(key, JSON.stringify(envelope));
-      const raw = window.localStorage.getItem(key);
-      window.localStorage.removeItem(key);
-
-      if (!raw) return null;
-      return JSON.parse(raw) as typeof envelope;
-    }, STORAGE_PREFIX);
-
-    expect(roundTrip).not.toBeNull();
-    expect(roundTrip?.schemaVersion).toBe(2);
-    expect(roundTrip?.scope.draftKey).toBe("draft-contract-test");
-    expect(roundTrip?.payload.title).toBe("无波编辑部草稿恢复验证");
-    expect(roundTrip?.payload.tags).toEqual(["文学", "恢复"]);
-    expect(roundTrip?.checksum).toBe("fnv1a-contract-v2");
+async function openWriter(page: Page) {
+  page.on("dialog", async (dialog) => {
+    if (dialog.type() === "beforeunload") await dialog.accept();
+    else await dialog.dismiss();
   });
+  await registerThroughForm(page, uniqueEmail("recovery-contract"), "/write");
+  await expect(page.getByLabel("作品正文")).toHaveAttribute(
+    "contenteditable",
+    "true",
+  );
+  await expect(recoveryRegion(page).getByRole("status")).toContainText(
+    "已关闭",
+  );
+}
 
-  test("handles malformed recovery storage entries without throwing during enumeration", async ({
-    page,
-  }) => {
-    await page.goto("/", { waitUntil: "domcontentloaded" });
+async function enableRecovery(page: Page) {
+  await recoveryRegion(page)
+    .getByRole("checkbox", { name: /我了解缓存未加密/ })
+    .check();
+  await recoveryRegion(page)
+    .getByRole("button", { name: "在此设备启用本机恢复", exact: true })
+    .click();
+  await expect(recoveryRegion(page).getByRole("status")).toContainText(
+    "已启用",
+  );
+}
 
-    const summary = await page.evaluate((prefix) => {
-      const badKey = `${prefix}owner-418:zh-CN:corrupted-entry`;
-      const goodKey = `${prefix}owner-418:zh-CN:valid-entry`;
-      window.localStorage.setItem(badKey, "{invalid-json");
-      window.localStorage.setItem(
-        goodKey,
-        JSON.stringify({
-          schemaVersion: 2,
-          scope: {
-            ownerId: "owner-418",
-            locale: "zh-CN",
-            draftKey: "valid-entry",
-          },
-          payload: {
-            title: "有效快照",
-            summary: "",
-            bodyMarkdown: "正文",
-            tags: [],
-            workType: "essay",
-            baseVersion: 1,
-            savedAt: "2026-12-23T05:05:00.000Z",
-          },
-          checksum: "fnv1a-valid",
-        }),
-      );
-
-      let validCount = 0;
-      let corruptCount = 0;
-      for (let i = 0; i < window.localStorage.length; i += 1) {
-        const k = window.localStorage.key(i);
-        if (!k || !k.startsWith(prefix)) continue;
-        try {
-          const parsed = JSON.parse(window.localStorage.getItem(k) ?? "");
-          if (
-            parsed &&
-            parsed.schemaVersion === 2 &&
-            parsed.scope?.ownerId &&
-            parsed.payload?.savedAt &&
-            typeof parsed.checksum === "string"
-          ) {
-            validCount += 1;
-          } else {
-            corruptCount += 1;
-          }
-        } catch {
-          corruptCount += 1;
-        }
-      }
-
-      window.localStorage.removeItem(badKey);
-      window.localStorage.removeItem(goodKey);
-      return { validCount, corruptCount };
-    }, STORAGE_PREFIX);
-
-    expect(summary).toEqual({ validCount: 1, corruptCount: 1 });
-  });
-
-  test("registers and cleans up beforeunload guard cleanly under enforcing CSP", async ({
-    page,
-  }) => {
-    await page.goto("/", { waitUntil: "domcontentloaded" });
-
-    const guardCheck = await page.evaluate(() => {
-      let triggered = false;
-      const listener = (event: BeforeUnloadEvent) => {
-        triggered = true;
-        event.preventDefault();
-      };
-      window.addEventListener("beforeunload", listener);
-      const evt = new Event("beforeunload", { cancelable: true });
-      window.dispatchEvent(evt);
-      window.removeEventListener("beforeunload", listener);
-      return { triggered, defaultPrevented: evt.defaultPrevented };
+async function readIndexedDbRows(page: Page): Promise<CachedRow[]> {
+  return page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("no-wave-writing-recovery-v1", 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
     });
-
-    expect(guardCheck.triggered).toBe(true);
-    expect(guardCheck.defaultPrevented).toBe(true);
+    try {
+      return await new Promise<CachedRow[]>((resolve, reject) => {
+        const tx = db.transaction("drafts", "readonly");
+        const request = tx.objectStore("drafts").getAll();
+        tx.oncomplete = () => resolve(request.result as CachedRow[]);
+        tx.onabort = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
   });
+}
+
+async function flushNow(page: Page, expectedTitle: string) {
+  await recoveryRegion(page)
+    .getByRole("button", { name: "立即缓存当前输入", exact: true })
+    .click();
+  await expect
+    .poll(async () =>
+      (await readIndexedDbRows(page)).some(
+        (row) => JSON.parse(row.backup).draft.title === expectedTitle,
+      ),
+    )
+    .toBe(true);
+}
+
+test("real /write editor restores title, summary, work type, and Lexical body verbatim after reload without publishing", async ({
+  page,
+}) => {
+  await openWriter(page);
+  await enableRecovery(page);
+
+  await page.getByLabel("标题", { exact: true }).fill("长夜之后的潮声");
+  await page
+    .getByRole("textbox", { name: "摘要", exact: true })
+    .fill("一段验证全字段恢复的真实摘要。");
+  await page.getByLabel("作品类型", { exact: true }).selectOption("poetry");
+  await page
+    .getByLabel("作品正文", { exact: true })
+    .fill("第一行真实正文，验证 Lexical 编辑器状态完整恢复。");
+
+  await flushNow(page, "长夜之后的潮声");
+  await page.reload();
+
+  // Reload starts clean; nothing is silently overwritten before explicit user action.
+  await expect(page.getByLabel("标题", { exact: true })).toHaveValue("");
+  await expect(page.getByLabel("作品正文")).not.toContainText("第一行真实正文");
+
+  await recoveryRegion(page)
+    .getByRole("button", { name: "预览本机缓存：长夜之后的潮声", exact: true })
+    .click();
+  const plan = page.getByRole("region", {
+    name: "本机缓存恢复预览",
+    exact: true,
+  });
+  await expect(plan).toBeVisible();
+  await plan
+    .getByRole("button", { name: "将缓存所选字段恢复到编辑区", exact: true })
+    .click();
+
+  await expect(page.getByLabel("标题", { exact: true })).toHaveValue(
+    "长夜之后的潮声",
+  );
+  await expect(
+    page.getByRole("textbox", { name: "摘要", exact: true }),
+  ).toHaveValue("一段验证全字段恢复的真实摘要。");
+  await expect(page.getByLabel("作品类型", { exact: true })).toHaveValue(
+    "poetry",
+  );
+  await expect(page.getByLabel("作品正文")).toContainText(
+    "第一行真实正文，验证 Lexical 编辑器状态完整恢复。",
+  );
+
+  // Recovery must never trigger an automatic server publish or draft creation.
+  const serverArticles = (
+    await (await page.request.get("/api/authoring/articles")).json()
+  ).data;
+  expect(serverArticles).toHaveLength(0);
+});
+
+test("normal server save clears the old local recovery snapshot so reload shows no stale prompt", async ({
+  page,
+}) => {
+  await openWriter(page);
+  await enableRecovery(page);
+
+  await page.getByLabel("标题", { exact: true }).fill("保存后清理旧缓存");
+  await page
+    .getByLabel("作品正文", { exact: true })
+    .fill("保存成功后不应再提示过期草稿。");
+  await flushNow(page, "保存后清理旧缓存");
+  expect(await readIndexedDbRows(page)).toHaveLength(1);
+
+  await page.getByRole("button", { name: "保存草稿", exact: true }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "草稿已保存。" }),
+  ).toBeVisible();
+
+  await expect.poll(async () => (await readIndexedDbRows(page)).length).toBe(0);
+
+  await page.reload();
+  await expect(
+    recoveryRegion(page).getByRole("list", { name: "本机缓存文稿列表" }),
+  ).toHaveCount(0);
+});
+
+test("discarding a local recovery entry prevents the same prompt from reappearing after reload", async ({
+  page,
+}) => {
+  await openWriter(page);
+  await enableRecovery(page);
+
+  await page.getByLabel("标题", { exact: true }).fill("放弃后不再提示的草稿");
+  await page
+    .getByLabel("作品正文", { exact: true })
+    .fill("作者决定放弃这份本地快照。");
+  await flushNow(page, "放弃后不再提示的草稿");
+
+  await page.reload();
+  await expect(
+    recoveryRegion(page).getByRole("button", {
+      name: "删除本机缓存：放弃后不再提示的草稿",
+      exact: true,
+    }),
+  ).toBeVisible();
+
+  await recoveryRegion(page)
+    .getByRole("button", {
+      name: "删除本机缓存：放弃后不再提示的草稿",
+      exact: true,
+    })
+    .click();
+  await page.getByRole("dialog").getByRole("button", { name: /删除/ }).click();
+
+  await expect.poll(async () => (await readIndexedDbRows(page)).length).toBe(0);
+
+  await page.reload();
+  await expect(
+    recoveryRegion(page).getByRole("list", { name: "本机缓存文稿列表" }),
+  ).toHaveCount(0);
+});
+
+test("uncertain submit network interruption marks outcomeUnknown and blocks duplicate publish until explicit review", async ({
+  page,
+}) => {
+  await openWriter(page);
+  await enableRecovery(page);
+
+  await page.getByLabel("标题", { exact: true }).fill("网络中断防重发测试");
+  await page
+    .getByLabel("作品正文", { exact: true })
+    .fill("提交途中连接断开后不能静默重复发布。");
+
+  let intercepted = 0;
+  await page.route("**/api/authoring/articles", async (route) => {
+    if (route.request().method() === "POST" && intercepted === 0) {
+      intercepted += 1;
+      await route.abort("failed");
+      return;
+    }
+    await route.continue();
+  });
+
+  await page.getByRole("button", { name: "保存草稿", exact: true }).click();
+  await expect
+    .poll(async () => {
+      const rows = await readIndexedDbRows(page);
+      return rows.some((row) => row.outcomeUnknown === true);
+    })
+    .toBe(true);
+
+  // Reloading and restoring an uncertain draft must engage the duplicate-submit guard.
+  await page.reload();
+  await recoveryRegion(page)
+    .getByRole("button", {
+      name: "预览本机缓存：网络中断防重发测试",
+      exact: true,
+    })
+    .click();
+  await page
+    .getByRole("region", { name: "本机缓存恢复预览", exact: true })
+    .getByRole("button", { name: "将缓存所选字段恢复到编辑区", exact: true })
+    .click();
+
+  await expect(
+    recoveryRegion(page)
+      .getByRole("alert")
+      .filter({ hasText: "已拦截新的保存和发布" }),
+  ).toBeVisible();
+
+  // Attempting to save again before explicit acknowledgement must not send a duplicate POST.
+  let postCount = 0;
+  page.on("request", (request) => {
+    if (
+      new URL(request.url()).pathname === "/api/authoring/articles" &&
+      request.method() === "POST"
+    ) {
+      postCount += 1;
+    }
+  });
+  await page.getByRole("button", { name: "保存草稿", exact: true }).click();
+  expect(postCount).toBe(0);
 });

@@ -34,7 +34,8 @@ export async function loader({ request, params, url }: LoaderFunctionArgs) {
   // Throwing keeps the framework from committing a 200 shell before the status is
   // known, so an unknown article is a hard 404 rather than a soft 404 page.
   if (!page) throw entityNotFound("article-not-found");
-  return page;
+  const moderationEnabled = process.env.MODERATION_ENABLED === "true";
+  return { ...page, moderationEnabled };
 }
 
 export const headers: HeadersFunction = () => PUBLIC_PAGE_HEADERS;

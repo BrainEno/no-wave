@@ -1,40 +1,45 @@
 /**
- * Structured observability & Prometheus exposition for the durable Notion
- * import queue/worker (issue #331).
+ * Structured observability & Prometheus exposition for the production durable
+ * Notion import queue (`NotionJobBacklog` from `store.notionImportJobBacklog()`).
  *
- * Strictly emits aggregate counters, queue depths, and threshold evaluations
- * without leaking owner IDs, page IDs, lease tokens, or OAuth secrets.
+ * Strictly emits aggregate counters, queue depths, overdue lease/input gauges,
+ * and threshold evaluations without leaking owner IDs, page IDs, lease tokens,
+ * or encrypted payloads.
  */
 
-import type { DurableNotionJobState } from "../domain/notion-import-queue.ts";
-import type { NotionWorkerMetrics } from "./notion-import-worker.ts";
+import {
+  NOTION_JOB_STATES,
+  type NotionJobBacklog,
+  type NotionJobState,
+} from "./notion-durable-jobs.ts";
 
 export type NotionImportAlertThresholds = Readonly<{
   queuedBacklogWarn: number;
   queuedBacklogCritical: number;
-  deadLetterWarn: number;
-  deadLetterCritical: number;
-  leaseLossWarn: number;
-  stalledWorkerAgeMs: number;
+  interruptedWarn: number;
+  interruptedCritical: number;
+  overdueLeasesWarn: number;
+  oldestQueuedAgeWarnMs: number;
 }>;
 
-export const DEFAULT_NOTION_IMPORT_ALERT_THRESHOLDS: NotionImportAlertThresholds = Object.freeze({
-  queuedBacklogWarn: 25,
-  queuedBacklogCritical: 100,
-  deadLetterWarn: 1,
-  deadLetterCritical: 5,
-  leaseLossWarn: 3,
-  stalledWorkerAgeMs: 120_000,
-});
+export const DEFAULT_NOTION_IMPORT_ALERT_THRESHOLDS: NotionImportAlertThresholds =
+  Object.freeze({
+    queuedBacklogWarn: 25,
+    queuedBacklogCritical: 100,
+    interruptedWarn: 1,
+    interruptedCritical: 5,
+    overdueLeasesWarn: 1,
+    oldestQueuedAgeWarnMs: 120_000,
+  });
 
 export type NotionImportAlertFinding = Readonly<{
   code:
     | "notion_queue_backlog_warn"
     | "notion_queue_backlog_critical"
-    | "notion_dead_letter_warn"
-    | "notion_dead_letter_critical"
-    | "notion_lease_loss_warn"
-    | "notion_worker_stalled";
+    | "notion_interrupted_warn"
+    | "notion_interrupted_critical"
+    | "notion_overdue_leases_warn"
+    | "notion_queue_stalled";
   severity: "warning" | "critical";
   observed: number;
   threshold: number;
@@ -43,31 +48,24 @@ export type NotionImportAlertFinding = Readonly<{
 
 export type NotionImportObservabilitySnapshot = Readonly<{
   capturedAtMs: number;
-  queueDepth: Record<DurableNotionJobState, number>;
-  counters: Readonly<{
-    claimed: number;
-    succeeded: number;
-    retried: number;
-    failed: number;
-    deadLettered: number;
-    leaseLost: number;
-    itemsImported: number;
-    itemsFailed: number;
-    itemsSkipped: number;
-  }>;
-  workerLagMs: number | null;
+  states: Readonly<Record<NotionJobState, number>>;
+  inputBytes: number;
+  oldestQueuedAgeMs: number;
+  overdueInputs: number;
+  overdueLeases: number;
+  overdueStatuses: number;
   status: "healthy" | "degraded" | "critical";
   alerts: readonly NotionImportAlertFinding[];
 }>;
 
-export function buildNotionImportObservabilitySnapshot(
-  metrics: NotionWorkerMetrics,
-  nowMs: number,
+export function buildNotionBacklogObservabilitySnapshot(
+  backlog: NotionJobBacklog,
+  nowMs: number = Date.now(),
   thresholds: NotionImportAlertThresholds = DEFAULT_NOTION_IMPORT_ALERT_THRESHOLDS,
 ): NotionImportObservabilitySnapshot {
   const alerts: NotionImportAlertFinding[] = [];
-  const queued = metrics.queueDepth.queued;
-  const deadLetter = metrics.queueDepth.dead_letter;
+  const queued = backlog.states.queued;
+  const interrupted = backlog.states.interrupted;
 
   if (queued >= thresholds.queuedBacklogCritical) {
     alerts.push({
@@ -87,47 +85,41 @@ export function buildNotionImportObservabilitySnapshot(
     });
   }
 
-  if (deadLetter >= thresholds.deadLetterCritical) {
+  if (interrupted >= thresholds.interruptedCritical) {
     alerts.push({
-      code: "notion_dead_letter_critical",
+      code: "notion_interrupted_critical",
       severity: "critical",
-      observed: deadLetter,
-      threshold: thresholds.deadLetterCritical,
-      summary: `Dead-letter Notion import jobs reached ${deadLetter} (critical >= ${thresholds.deadLetterCritical})`,
+      observed: interrupted,
+      threshold: thresholds.interruptedCritical,
+      summary: `Interrupted Notion import jobs reached ${interrupted} (critical >= ${thresholds.interruptedCritical})`,
     });
-  } else if (deadLetter >= thresholds.deadLetterWarn) {
+  } else if (interrupted >= thresholds.interruptedWarn) {
     alerts.push({
-      code: "notion_dead_letter_warn",
+      code: "notion_interrupted_warn",
       severity: "warning",
-      observed: deadLetter,
-      threshold: thresholds.deadLetterWarn,
-      summary: `Dead-letter Notion import jobs reached ${deadLetter} (warn >= ${thresholds.deadLetterWarn})`,
+      observed: interrupted,
+      threshold: thresholds.interruptedWarn,
+      summary: `Interrupted Notion import jobs reached ${interrupted} (warn >= ${thresholds.interruptedWarn})`,
     });
   }
 
-  if (metrics.leaseLost >= thresholds.leaseLossWarn) {
+  if (backlog.overdueLeases >= thresholds.overdueLeasesWarn) {
     alerts.push({
-      code: "notion_lease_loss_warn",
+      code: "notion_overdue_leases_warn",
       severity: "warning",
-      observed: metrics.leaseLost,
-      threshold: thresholds.leaseLossWarn,
-      summary: `Notion import worker observed ${metrics.leaseLost} lease losses (warn >= ${thresholds.leaseLossWarn})`,
+      observed: backlog.overdueLeases,
+      threshold: thresholds.overdueLeasesWarn,
+      summary: `Notion import queue has ${backlog.overdueLeases} overdue running lease(s) (warn >= ${thresholds.overdueLeasesWarn})`,
     });
   }
 
-  const workerLagMs =
-    metrics.lastRunAt === null ? null : Math.max(0, nowMs - metrics.lastRunAt);
-  if (
-    queued > 0 &&
-    workerLagMs !== null &&
-    workerLagMs >= thresholds.stalledWorkerAgeMs
-  ) {
+  if (queued > 0 && backlog.oldestQueuedAgeMs >= thresholds.oldestQueuedAgeWarnMs) {
     alerts.push({
-      code: "notion_worker_stalled",
+      code: "notion_queue_stalled",
       severity: "critical",
-      observed: workerLagMs,
-      threshold: thresholds.stalledWorkerAgeMs,
-      summary: `Worker has not polled for ${workerLagMs}ms while ${queued} job(s) remain queued`,
+      observed: backlog.oldestQueuedAgeMs,
+      threshold: thresholds.oldestQueuedAgeWarnMs,
+      summary: `Oldest queued Notion import job has waited ${backlog.oldestQueuedAgeMs}ms while ${queued} job(s) remain queued`,
     });
   }
 
@@ -141,26 +133,20 @@ export function buildNotionImportObservabilitySnapshot(
 
   return Object.freeze({
     capturedAtMs: nowMs,
-    queueDepth: { ...metrics.queueDepth },
-    counters: Object.freeze({
-      claimed: metrics.claimed,
-      succeeded: metrics.succeeded,
-      retried: metrics.retried,
-      failed: metrics.failed,
-      deadLettered: metrics.deadLettered,
-      leaseLost: metrics.leaseLost,
-      itemsImported: metrics.itemsImported,
-      itemsFailed: metrics.itemsFailed,
-      itemsSkipped: metrics.itemsSkipped,
-    }),
-    workerLagMs,
+    states: Object.freeze({ ...backlog.states }),
+    inputBytes: backlog.inputBytes,
+    oldestQueuedAgeMs: backlog.oldestQueuedAgeMs,
+    overdueInputs: backlog.overdueInputs,
+    overdueLeases: backlog.overdueLeases,
+    overdueStatuses: backlog.overdueStatuses,
     status,
     alerts: Object.freeze(alerts),
   });
 }
 
 /**
- * Renders a Prometheus text exposition payload (v0.0.4) for scraping.
+ * Renders a Prometheus text exposition payload (v0.0.4) from a production
+ * `NotionImportObservabilitySnapshot`.
  */
 export function formatNotionImportPrometheusMetrics(
   snapshot: NotionImportObservabilitySnapshot,
@@ -169,38 +155,23 @@ export function formatNotionImportPrometheusMetrics(
     "# HELP no_wave_notion_import_jobs_depth Current number of Notion import jobs by state.",
     "# TYPE no_wave_notion_import_jobs_depth gauge",
   ];
-  const states: DurableNotionJobState[] = [
-    "queued",
-    "running",
-    "succeeded",
-    "failed",
-    "dead_letter",
-    "cancelled",
-  ];
-  for (const state of states) {
-    lines.push(`no_wave_notion_import_jobs_depth{state="${state}"} ${snapshot.queueDepth[state]}`);
-  }
-  lines.push(
-    "# HELP no_wave_notion_import_worker_events_total Cumulative Notion import worker job outcomes.",
-    "# TYPE no_wave_notion_import_worker_events_total counter",
-    `no_wave_notion_import_worker_events_total{event="claimed"} ${snapshot.counters.claimed}`,
-    `no_wave_notion_import_worker_events_total{event="succeeded"} ${snapshot.counters.succeeded}`,
-    `no_wave_notion_import_worker_events_total{event="retried"} ${snapshot.counters.retried}`,
-    `no_wave_notion_import_worker_events_total{event="failed"} ${snapshot.counters.failed}`,
-    `no_wave_notion_import_worker_events_total{event="dead_letter"} ${snapshot.counters.deadLettered}`,
-    `no_wave_notion_import_worker_events_total{event="lease_lost"} ${snapshot.counters.leaseLost}`,
-    "# HELP no_wave_notion_import_items_total Cumulative Notion import page item outcomes.",
-    "# TYPE no_wave_notion_import_items_total counter",
-    `no_wave_notion_import_items_total{outcome="imported"} ${snapshot.counters.itemsImported}`,
-    `no_wave_notion_import_items_total{outcome="failed"} ${snapshot.counters.itemsFailed}`,
-    `no_wave_notion_import_items_total{outcome="skipped"} ${snapshot.counters.itemsSkipped}`,
-  );
-  if (snapshot.workerLagMs !== null) {
+  for (const state of NOTION_JOB_STATES) {
     lines.push(
-      "# HELP no_wave_notion_import_worker_lag_ms Milliseconds since last worker poll.",
-      "# TYPE no_wave_notion_import_worker_lag_ms gauge",
-      `no_wave_notion_import_worker_lag_ms ${snapshot.workerLagMs}`,
+      `no_wave_notion_import_jobs_depth{state="${state}"} ${snapshot.states[state]}`,
     );
   }
+  lines.push(
+    "# HELP no_wave_notion_import_input_bytes Total stored encrypted payload bytes across Notion import jobs.",
+    "# TYPE no_wave_notion_import_input_bytes gauge",
+    `no_wave_notion_import_input_bytes ${snapshot.inputBytes}`,
+    "# HELP no_wave_notion_import_oldest_queued_age_ms Age in milliseconds of the oldest queued Notion import job.",
+    "# TYPE no_wave_notion_import_oldest_queued_age_ms gauge",
+    `no_wave_notion_import_oldest_queued_age_ms ${snapshot.oldestQueuedAgeMs}`,
+    "# HELP no_wave_notion_import_overdue_items Count of overdue Notion import records by category.",
+    "# TYPE no_wave_notion_import_overdue_items gauge",
+    `no_wave_notion_import_overdue_items{kind="inputs"} ${snapshot.overdueInputs}`,
+    `no_wave_notion_import_overdue_items{kind="leases"} ${snapshot.overdueLeases}`,
+    `no_wave_notion_import_overdue_items{kind="statuses"} ${snapshot.overdueStatuses}`,
+  );
   return `${lines.join("\n")}\n`;
 }
