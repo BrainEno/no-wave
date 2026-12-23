@@ -16,6 +16,7 @@ import {
   createModerationIdempotencyKey,
   parseModerationCaseDetail,
   parseModerationQueuePage,
+  parsePlagiarismClaimNote,
   validateAdminAppealResolution,
   validateAdminDecisionDraft,
   type ModerationCaseDetail,
@@ -296,12 +297,56 @@ export function AdminModerationQueue({
               </header>
 
               <ul className="nw-mod-reports-list">
-                {detail.reports.map((rep) => (
-                  <li key={rep.id} className="nw-mod-report-row">
-                    <span className="nw-mod-code">{rep.reason}</span>
-                    {rep.note ? <p>{rep.note}</p> : null}
-                  </li>
-                ))}
+                {detail.reports.map((rep) => {
+                  const claim = parsePlagiarismClaimNote(rep.note);
+                  return (
+                    <li key={rep.id} className="nw-mod-report-row">
+                      <div className="nw-mod-queue-item__top">
+                        <strong>{copy.reasonLabels[rep.reason]}</strong>
+                        <span className="nw-mod-code">{rep.reason}</span>
+                      </div>
+                      {claim ? (
+                        <div className="nw-mod-plagiarism-card" data-testid="plagiarism-evidence-card">
+                          <strong>{copy.plagiarismEvidenceTitle}</strong>
+                          <dl className="nw-mod-meta">
+                            <div className="nw-mod-meta__row">
+                              <dt>{copy.plagiarismClaimantRoleLabel}</dt>
+                              <dd>{copy.plagiarismClaimantRoles[claim.claimantRole]}</dd>
+                            </div>
+                            {claim.originalWorkTitle ? (
+                              <div className="nw-mod-meta__row">
+                                <dt>{copy.plagiarismOriginalTitleLabel}</dt>
+                                <dd>{claim.originalWorkTitle}</dd>
+                              </div>
+                            ) : null}
+                            {claim.originalSource ? (
+                              <div className="nw-mod-meta__row">
+                                <dt>{copy.plagiarismOriginalSourceLabel}</dt>
+                                <dd>
+                                  {claim.originalSourceIsUrl ? (
+                                    <a
+                                      href={claim.originalSource}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="nw-mod-link"
+                                    >
+                                      {copy.plagiarismSourceLinkLabel}: {claim.originalSource}
+                                    </a>
+                                  ) : (
+                                    claim.originalSource
+                                  )}
+                                </dd>
+                              </div>
+                            ) : null}
+                          </dl>
+                          {claim.detail ? <p>{claim.detail}</p> : null}
+                        </div>
+                      ) : rep.note ? (
+                        <p>{rep.note}</p>
+                      ) : null}
+                    </li>
+                  );
+                })}
               </ul>
 
               {detail.status === "open" ? (

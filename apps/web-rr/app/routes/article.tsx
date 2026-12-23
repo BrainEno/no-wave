@@ -1,6 +1,7 @@
 import { publicContentSource } from "../lib/runtime.ts";
 import { useLoaderData } from "react-router";
-import type { HeadersFunction, LoaderFunctionArgs, MetaFunction } from "react-router";
+import type { HeadersFunction, LinksFunction, LoaderFunctionArgs, MetaFunction } from "react-router";
+import moderationStyles from "../../../../packages/web-ui/src/components/moderation/moderation.css?url";
 import { articleMetadata } from "@/lib/content.ts";
 import { loadArticleDetailPage } from "@/lib/public-pages.ts";
 import { ArticlePageView } from "@/components/public/article-view.tsx";
@@ -8,6 +9,8 @@ import { PUBLIC_PAGE_HEADERS } from "../lib/http-policy.ts";
 import { entityNotFound, isPublicEntitySlug, upstreamUnavailable } from "../lib/loader-errors.ts";
 import { metaDescriptors, siteUrlFromMatches, titleWithSite } from "../lib/meta.ts";
 import { localeFor } from "../lib/locale.ts";
+
+export const links: LinksFunction = () => [{ rel: "stylesheet", href: moderationStyles }];
 
 /**
  * Public article route, served for both `/articles/:slug` and `/en/articles/:slug`.

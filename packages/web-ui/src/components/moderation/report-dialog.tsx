@@ -8,6 +8,7 @@ import {
   getModerationCopy,
   isUrgentSafetyReason,
   type ModerationLocale,
+  type PlagiarismClaimantRole,
 } from "../../lib/moderation-copy.ts";
 import {
   createModerationIdempotencyKey,
@@ -27,6 +28,12 @@ export type ReportDialogProps = {
   endpoint?: string;
 };
 
+const CLAIMANT_ROLES: readonly PlagiarismClaimantRole[] = [
+  "author",
+  "authorized_agent",
+  "reader_tip",
+];
+
 export function ReportDialog({
   open,
   targetType,
@@ -40,10 +47,16 @@ export function ReportDialog({
   const copy = getModerationCopy(locale);
   const titleId = useId();
   const noteId = useId();
+  const claimantRoleId = useId();
+  const originalTitleId = useId();
+  const originalSourceId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
   const [reason, setReason] = useState<ModerationReasonCode | null>(null);
   const [note, setNote] = useState("");
+  const [claimantRole, setClaimantRole] = useState<PlagiarismClaimantRole>("author");
+  const [originalWorkTitle, setOriginalWorkTitle] = useState("");
+  const [originalSource, setOriginalSource] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState<ModerationReportReceipt | null>(null);
@@ -64,12 +77,27 @@ export function ReportDialog({
   if (!open) return null;
 
   const urgent = isUrgentSafetyReason(reason);
+  const isPlagiarismReason = reason === "copyright_or_privacy";
   const remaining = Math.max(0, MODERATION_MAX_NOTE_LENGTH - note.length);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
-    const checked = validateReportDraft({ targetType, targetId, reason, note });
+    const checked = validateReportDraft({
+      targetType,
+      targetId,
+      reason,
+      note,
+      ...(isPlagiarismReason
+        ? {
+            plagiarismClaim: {
+              claimantRole,
+              originalWorkTitle,
+              originalSource,
+            },
+          }
+        : {}),
+    });
     if (!checked.ok) {
       setError(checked.message);
       return;
@@ -124,6 +152,9 @@ export function ReportDialog({
   function handleResetAndClose() {
     setReason(null);
     setNote("");
+    setClaimantRole("author");
+    setOriginalWorkTitle("");
+    setOriginalSource("");
     setError("");
     setReceipt(null);
     setIdempotencyKey(createModerationIdempotencyKey("report"));
@@ -153,6 +184,12 @@ export function ReportDialog({
             {receipt ? copy.receiptBody : copy.dialogSubtitle}
           </p>
         </header>
+
+        {!receipt ? (
+          <aside className="nw-mod-banner nw-mod-banner--literary" role="note">
+            {copy.literaryExpressionNotice}
+          </aside>
+        ) : null}
 
         <aside
           className={
@@ -213,9 +250,69 @@ export function ReportDialog({
               </div>
             </fieldset>
 
+            {isPlagiarismReason ? (
+              <fieldset
+                className="nw-mod-plagiarism-section"
+                data-testid="plagiarism-claim-fields"
+              >
+                <legend className="nw-mod-legend">{copy.plagiarismSectionTitle}</legend>
+                <p className="nw-mod-muted">{copy.plagiarismSectionHint}</p>
+
+                <div className="nw-mod-field">
+                  <label htmlFor={claimantRoleId} className="nw-mod-label">
+                    {copy.plagiarismClaimantRoleLabel}
+                  </label>
+                  <select
+                    id={claimantRoleId}
+                    className="nw-mod-input"
+                    value={claimantRole}
+                    onChange={(e) =>
+                      setClaimantRole(e.target.value as PlagiarismClaimantRole)
+                    }
+                  >
+                    {CLAIMANT_ROLES.map((role) => (
+                      <option key={role} value={role}>
+                        {copy.plagiarismClaimantRoles[role]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="nw-mod-field">
+                  <label htmlFor={originalTitleId} className="nw-mod-label">
+                    {copy.plagiarismOriginalTitleLabel}
+                  </label>
+                  <input
+                    id={originalTitleId}
+                    type="text"
+                    className="nw-mod-input"
+                    maxLength={160}
+                    value={originalWorkTitle}
+                    placeholder={copy.plagiarismOriginalTitlePlaceholder}
+                    onChange={(e) => setOriginalWorkTitle(e.target.value)}
+                  />
+                </div>
+
+                <div className="nw-mod-field">
+                  <label htmlFor={originalSourceId} className="nw-mod-label">
+                    {copy.plagiarismOriginalSourceLabel}
+                  </label>
+                  <input
+                    id={originalSourceId}
+                    type="text"
+                    className="nw-mod-input"
+                    maxLength={300}
+                    value={originalSource}
+                    placeholder={copy.plagiarismOriginalSourcePlaceholder}
+                    onChange={(e) => setOriginalSource(e.target.value)}
+                  />
+                </div>
+              </fieldset>
+            ) : null}
+
             <div className="nw-mod-field">
               <label htmlFor={noteId} className="nw-mod-label">
-                {copy.noteLabel}
+                {isPlagiarismReason ? copy.plagiarismNoteLabel : copy.noteLabel}
               </label>
               <textarea
                 id={noteId}
@@ -223,7 +320,11 @@ export function ReportDialog({
                 rows={4}
                 maxLength={MODERATION_MAX_NOTE_LENGTH}
                 value={note}
-                placeholder={copy.notePlaceholder}
+                placeholder={
+                  isPlagiarismReason
+                    ? copy.plagiarismNotePlaceholder
+                    : copy.notePlaceholder
+                }
                 onChange={(e) => setNote(e.target.value)}
               />
               <span className="nw-mod-counter">

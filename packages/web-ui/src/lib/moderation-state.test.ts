@@ -9,13 +9,20 @@ import {
   MODERATION_REASON_CODES,
   MODERATION_TARGET_TYPES,
 } from "@no-wave/web-http";
-import { getModerationCopy, isUrgentSafetyReason } from "./moderation-copy.ts";
 import {
+  LITERARY_PRIMARY_REASON_CODES,
+  getModerationCopy,
+  isUrgentSafetyReason,
+} from "./moderation-copy.ts";
+import {
+  composePlagiarismClaimNote,
   createModerationIdempotencyKey,
+  isSafeExternalHttpUrl,
   parseModerationCaseDetail,
   parseModerationDecisionNotice,
   parseModerationQueuePage,
   parseModerationReportReceipt,
+  parsePlagiarismClaimNote,
   summarizeAppealWindow,
   validateAdminAppealResolution,
   validateAdminDecisionDraft,
@@ -24,18 +31,26 @@ import {
   type ModerationDecisionNotice,
 } from "./moderation-state.ts";
 
-test("bilingual moderation copy covers every closed reason code, category, status, and non-emergency notice", () => {
+test("bilingual moderation copy prioritizes plagiarism/copyright and concrete malicious abuse", () => {
   for (const locale of ["zh-CN", "en"] as const) {
     const copy = getModerationCopy(locale);
+    assert.ok(copy.literaryExpressionNotice.length > 20);
     assert.ok(copy.nonEmergencyBanner.length > 20);
     assert.ok(copy.urgentSafetyBanner.length > 20);
     assert.deepEqual(
       copy.reasons.map((r) => r.code),
-      [...MODERATION_REASON_CODES],
+      [...LITERARY_PRIMARY_REASON_CODES],
     );
+    assert.equal(copy.reasons[0]?.code, "copyright_or_privacy");
+    assert.equal(copy.reasons.some((r) => r.code === "hate"), false);
+    assert.equal(copy.reasons.some((r) => r.code === "sexual_content"), false);
+    assert.equal(copy.reasons.some((r) => r.code === "misinformation"), false);
     for (const reason of copy.reasons) {
       assert.ok(reason.label.trim().length > 0);
       assert.ok(reason.description.trim().length > 0);
+    }
+    for (const code of MODERATION_REASON_CODES) {
+      assert.ok(copy.reasonLabels[code].trim().length > 0);
     }
     for (const target of MODERATION_TARGET_TYPES) {
       assert.ok(copy.targetTypes[target].trim().length > 0);
@@ -53,8 +68,75 @@ test("bilingual moderation copy covers every closed reason code, category, statu
 
   assert.equal(isUrgentSafetyReason("self_harm"), true);
   assert.equal(isUrgentSafetyReason("violence"), true);
+  assert.equal(isUrgentSafetyReason("copyright_or_privacy"), false);
   assert.equal(isUrgentSafetyReason("spam"), false);
   assert.equal(isUrgentSafetyReason(null), false);
+});
+
+test("plagiarism claim composition, URL safety, and parsing round-trip cleanly", () => {
+  assert.equal(isSafeExternalHttpUrl("https://example.org/original-essay"), true);
+  assert.equal(isSafeExternalHttpUrl("http://journal.example/2024/03"), true);
+  assert.equal(isSafeExternalHttpUrl("javascript:alert(1)"), false);
+  assert.equal(isSafeExternalHttpUrl("data:text/html,hi"), false);
+
+  const emptyClaim = composePlagiarismClaimNote(
+    { claimantRole: "author", originalWorkTitle: "", originalSource: "" },
+    "   ",
+  );
+  assert.equal(emptyClaim.ok, false);
+
+  const unsafeScheme = composePlagiarismClaimNote(
+    {
+      claimantRole: "author",
+      originalWorkTitle: "长夜纪事",
+      originalSource: "javascript:alert(1)",
+    },
+    "全文搬运",
+  );
+  assert.equal(unsafeScheme.ok, false);
+
+  const drafted = validateReportDraft({
+    targetType: "article",
+    targetId: "stolen-essay",
+    reason: "copyright_or_privacy",
+    note: "第 2-5 段与本人首发稿件逐字雷同。",
+    plagiarismClaim: {
+      claimantRole: "author",
+      originalWorkTitle: "《长夜纪事》",
+      originalSource: "https://example.org/works/long-night",
+    },
+  });
+  assert.equal(drafted.ok, true);
+  if (drafted.ok) {
+    assert.ok(drafted.value.note);
+    const parsed = parsePlagiarismClaimNote(drafted.value.note);
+    assert.deepEqual(parsed, {
+      claimantRole: "author",
+      originalWorkTitle: "《长夜纪事》",
+      originalSource: "https://example.org/works/long-night",
+      originalSourceIsUrl: true,
+      detail: "第 2-5 段与本人首发稿件逐字雷同。",
+    });
+  }
+
+  const journalCitation = composePlagiarismClaimNote(
+    {
+      claimantRole: "reader_tip",
+      originalWorkTitle: "《冬日笔记》",
+      originalSource: "《收获》2024 年第 3 期",
+    },
+    "",
+  );
+  assert.equal(journalCitation.ok, true);
+  if (journalCitation.ok) {
+    const parsed = parsePlagiarismClaimNote(journalCitation.value);
+    assert.equal(parsed?.originalSourceIsUrl, false);
+    assert.equal(parsed?.originalSource, "《收获》2024 年第 3 期");
+    assert.equal(parsed?.detail, null);
+  }
+
+  assert.equal(parsePlagiarismClaimNote("plain reviewer note"), null);
+  assert.equal(parsePlagiarismClaimNote(null), null);
 });
 
 test("validateReportDraft rejects missing reason, invalid IDs, and oversized notes", () => {

@@ -334,3 +334,110 @@ test("real SQLite full moderation lifecycle: report -> hold -> hidden -> appeal 
     },
   );
 });
+
+test("real SQLite plagiarism/copyright report preserves structured evidence and blocks author republish while hold is active", async () => {
+  const originalAuthor = "user_plag_claimant";
+  const copier = "user_plag_copier";
+  const reviewerOne = "user_plag_rev_1";
+  const reviewerTwo = "user_plag_rev_2";
+
+  await withRealSqliteApi(
+    {
+      MODERATION_ENABLED: "true",
+      ADMIN_USER_IDS: `${reviewerOne},${reviewerTwo}`,
+    },
+    async ({ call, headers }) => {
+      const slug = "plagiarism-claim-test";
+      const created = await call("/articles", {
+        method: "POST",
+        headers: headers(copier),
+        body: JSON.stringify({
+          slug,
+          title: "被盗用的长夜纪事",
+          locale: "zh-CN",
+          workType: "other",
+          publish: true,
+          editorState: editorState("未经授权搬运的全文段落。"),
+        }),
+      });
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+      const articleId = String((created.body.data as Record<string, unknown>).id);
+
+      const structuredNote = [
+        "[COPYRIGHT_CLAIM]",
+        "claimant_role: author",
+        "original_work: 《长夜纪事》",
+        "original_source: https://example.org/works/long-night",
+        "[/COPYRIGHT_CLAIM]",
+        "",
+        "正文与本人 2024 年首发文章逐字雷同。",
+      ].join("\n");
+
+      const report = await call("/reports", {
+        method: "POST",
+        headers: headers(originalAuthor, "plag-report-1"),
+        body: JSON.stringify({
+          targetType: "article",
+          targetId: articleId,
+          reason: "copyright_or_privacy",
+          note: structuredNote,
+        }),
+      });
+      assert.equal(report.status, 201, JSON.stringify(report.body));
+      const caseId = String((report.body.data as Record<string, unknown>).caseId);
+
+      // Reviewer inspects the case and sees the exact structured plagiarism evidence.
+      const detail = await call(`/admin/moderation/cases/${caseId}`, {
+        headers: headers(reviewerOne),
+      });
+      assert.equal(detail.status, 200, JSON.stringify(detail.body));
+      const detailData = detail.body.data as {
+        version: number;
+        reports: Array<{ reason: string; note: string | null }>;
+      };
+      assert.equal(detailData.reports[0]?.reason, "copyright_or_privacy");
+      assert.equal(detailData.reports[0]?.note, structuredNote);
+
+      // Reviewer places a visibility_hold for privacy_or_copyright.
+      const decided = await call(`/admin/moderation/cases/${caseId}/decisions`, {
+        method: "POST",
+        headers: headers(reviewerOne, "plag-decide-1"),
+        body: JSON.stringify({
+          action: "visibility_hold",
+          reasonCategory: "privacy_or_copyright",
+          expectedVersion: detailData.version,
+        }),
+      });
+      assert.equal(decided.status, 201, JSON.stringify(decided.body));
+      const decisionData = decided.body.data as { id: string; reasonCategory: string };
+      assert.equal(decisionData.reasonCategory, "privacy_or_copyright");
+
+      const subjectNotice = await call(`/me/moderation-decisions/${decisionData.id}`, {
+        headers: headers(copier),
+      });
+      assert.equal(subjectNotice.status, 200, JSON.stringify(subjectNotice.body));
+      const noticeData = subjectNotice.body.data as { reasonLabel: string };
+      assert.match(noticeData.reasonLabel, /剽窃|著作权/);
+
+      // Public read is hidden while hold is active.
+      const hidden = await call(`/articles/${slug}?locale=zh-CN`);
+      assert.equal(hidden.status, 404);
+
+      // Copier cannot bypass an active copyright hold by re-publishing the article.
+      const bypassAttempt = await call(`/articles/${articleId}`, {
+        method: "PUT",
+        headers: headers(copier),
+        body: JSON.stringify({
+          slug,
+          title: "被盗用的长夜纪事",
+          locale: "zh-CN",
+          workType: "other",
+          publish: true,
+          editorState: editorState("试图绕过版权暂扣重新发布。"),
+        }),
+      });
+      assert.equal(bypassAttempt.status, 409, "active copyright hold must block republish bypass");
+      assert.equal((await call(`/articles/${slug}?locale=zh-CN`)).status, 404);
+    },
+  );
+});

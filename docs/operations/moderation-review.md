@@ -82,6 +82,30 @@ Three things about the decision call:
 Reading a case writes an audit entry (`case.read`). The audit trail records who
 did what, and never carries the report's free text or the evidence.
 
+### 3.1 Literary platform rubric: plagiarism & concrete malicious behavior (P1, 2026-12-23)
+
+No Wave is a serious literature platform. Reviewers must **not** apply
+political-correctness speech policing to creative writing: dark or transgressive
+fiction, satire, and sharp literary criticism are protected and should receive
+`no_action` unless they cross a concrete bright line below.
+
+1. **Plagiarism & copyright infringement (`copyright_or_privacy` — top priority)**
+   - Inspect the structured `[COPYRIGHT_CLAIM]` summary card (`claimant_role`,
+     `original_work`, `original_source`, and matching passages).
+   - Verify publication chronology and substantial copying against the cited
+     original URL or print/journal reference.
+   - If unauthorized copying or stolen authorship is verified, record
+     `visibility_hold` with `reasonCategory: "privacy_or_copyright"`. The
+     author retains their draft copy and may appeal within 30 days with proof of
+     authorship or authorization.
+   - If the claim is merely similar themes, literary allusion, or fair
+     quotation/criticism, record `no_action`.
+2. **Concrete malicious abuse (Substack-style bright lines)**
+   - Spam/scams/flooding (`spam`), non-consensual doxxing of private personal
+     data (`personal_data`), targeted personal harassment or impersonation
+     (`harassment`), credible real-world violence threats (`violence`), or
+     imminent self-harm crisis risk (`self_harm`).
+
 ## 4. What a hold does, per target
 
 A hold hides one target. It never deletes anything, and the author keeps
