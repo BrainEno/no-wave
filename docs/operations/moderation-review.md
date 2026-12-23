@@ -237,6 +237,9 @@ rather than guessing:
 | The schemas | `apps/api/src/persistence/migrations/0041_moderation.sql` (PostgreSQL) and `apps/api/src/persistence/migrations/sqlite/0028_moderation.sql` (SQLite) |
 
 The two schemas are compared statement by statement by
-`apps/api/src/persistence/moderation-schema-parity.test.ts`, and the two
+`apps/api/src/persistence/moderation-schema-parity.test.ts`, the two
 stores are held to one behavioural contract by
-`apps/api/src/persistence/moderation-store-contract.test.ts`.
+`apps/api/src/persistence/moderation-store-contract.test.ts`, and the full
+HTTP lifecycle against real SQLite migrations (default-off `503` + report,
+hold, public hide, appeal, independent reversal, and visibility restore) is
+verified by `apps/api/src/transport/rest/moderation-lifecycle.integration.test.ts`.
