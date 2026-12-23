@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  DEFAULT_NOTION_RETRY_POLICY,
+  DEFAULT_NOTION_BACKOFF_POLICY,
   classifyNotionImportError,
   computeBackoffDelayMs,
   planNotionImportRetry,
@@ -45,7 +45,7 @@ test("computeBackoffDelayMs respects exponential growth, max cap, jitter, and Re
     attemptNumber: 20,
     randomUnit: 1,
   });
-  assert.equal(capped, DEFAULT_NOTION_RETRY_POLICY.maxDelayMs);
+  assert.equal(capped, DEFAULT_NOTION_BACKOFF_POLICY.maxDelayMs);
 });
 
 test("planNotionImportRetry immediately dead-letters permanent failures without retrying", () => {
@@ -65,18 +65,29 @@ test("planNotionImportRetry immediately dead-letters permanent failures without 
 test("planNotionImportRetry schedules bounded retry until maxAttempts is exhausted", () => {
   const nowMs = Date.parse("2026-12-23T07:00:00.000Z");
 
-  const retry = planNotionImportRetry({
-    currentAttempts: 2,
+  const firstRetry = planNotionImportRetry({
+    currentAttempts: 0,
     nowMs,
     httpStatus: 503,
     randomUnit: 0.5,
   });
-  assert.equal(retry.action, "retry");
-  assert.equal(retry.delayMs, 10_000);
-  assert.equal(retry.nextRunAtIso, "2026-12-23T07:00:10.000Z");
+  assert.equal(firstRetry.action, "retry");
+  assert.equal(firstRetry.nextAttemptNumber, 1);
+  assert.equal(firstRetry.delayMs, 5_000);
+
+  const secondRetry = planNotionImportRetry({
+    currentAttempts: 1,
+    nowMs,
+    httpStatus: 503,
+    randomUnit: 0.5,
+  });
+  assert.equal(secondRetry.action, "retry");
+  assert.equal(secondRetry.nextAttemptNumber, 2);
+  assert.equal(secondRetry.delayMs, 10_000);
+  assert.equal(secondRetry.nextRunAtIso, "2026-12-23T07:00:10.000Z");
 
   const exhausted = planNotionImportRetry({
-    currentAttempts: DEFAULT_NOTION_RETRY_POLICY.maxAttempts,
+    currentAttempts: DEFAULT_NOTION_BACKOFF_POLICY.maxAttempts,
     nowMs,
     httpStatus: 503,
     randomUnit: 0.5,

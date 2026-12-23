@@ -18,33 +18,40 @@ test.describe("writing recovery client storage contract (#418)", () => {
     await page.goto("/", { waitUntil: "domcontentloaded" });
 
     const roundTrip = await page.evaluate((prefix) => {
-      const key = `${prefix}draft-contract-test`;
-      const payload = {
+      const key = `${prefix}owner-418:zh-CN:draft-contract-test`;
+      const envelope = {
         schemaVersion: 2,
-        draftId: "draft-contract-test",
-        articleId: "article-418",
-        title: "无波编辑部草稿恢复验证",
-        markdown: "# 标题\n\n正文段落用于验证本地快照恢复。",
-        excerpt: "摘要内容",
-        tags: ["文学", "恢复"],
-        savedAt: "2026-12-23T05:00:00.000Z",
-        baseServerVersion: 3,
-        contentHash: "hash-418-v1",
+        scope: {
+          ownerId: "owner-418",
+          locale: "zh-CN",
+          draftKey: "draft-contract-test",
+        },
+        payload: {
+          title: "无波编辑部草稿恢复验证",
+          summary: "摘要内容",
+          bodyMarkdown: "# 标题\n\n正文段落用于验证本地快照恢复。",
+          tags: ["文学", "恢复"],
+          workType: "essay",
+          baseVersion: 3,
+          savedAt: "2026-12-23T05:00:00.000Z",
+        },
+        checksum: "fnv1a-contract-v2",
       };
 
-      window.localStorage.setItem(key, JSON.stringify(payload));
+      window.localStorage.setItem(key, JSON.stringify(envelope));
       const raw = window.localStorage.getItem(key);
       window.localStorage.removeItem(key);
 
       if (!raw) return null;
-      return JSON.parse(raw) as typeof payload;
+      return JSON.parse(raw) as typeof envelope;
     }, STORAGE_PREFIX);
 
     expect(roundTrip).not.toBeNull();
     expect(roundTrip?.schemaVersion).toBe(2);
-    expect(roundTrip?.draftId).toBe("draft-contract-test");
-    expect(roundTrip?.title).toBe("无波编辑部草稿恢复验证");
-    expect(roundTrip?.tags).toEqual(["文学", "恢复"]);
+    expect(roundTrip?.scope.draftKey).toBe("draft-contract-test");
+    expect(roundTrip?.payload.title).toBe("无波编辑部草稿恢复验证");
+    expect(roundTrip?.payload.tags).toEqual(["文学", "恢复"]);
+    expect(roundTrip?.checksum).toBe("fnv1a-contract-v2");
   });
 
   test("handles malformed recovery storage entries without throwing during enumeration", async ({
@@ -53,17 +60,28 @@ test.describe("writing recovery client storage contract (#418)", () => {
     await page.goto("/", { waitUntil: "domcontentloaded" });
 
     const summary = await page.evaluate((prefix) => {
-      const badKey = `${prefix}corrupted-entry`;
-      const goodKey = `${prefix}valid-entry`;
+      const badKey = `${prefix}owner-418:zh-CN:corrupted-entry`;
+      const goodKey = `${prefix}owner-418:zh-CN:valid-entry`;
       window.localStorage.setItem(badKey, "{invalid-json");
       window.localStorage.setItem(
         goodKey,
         JSON.stringify({
           schemaVersion: 2,
-          draftId: "valid-entry",
-          title: "有效快照",
-          markdown: "正文",
-          savedAt: "2026-12-23T05:05:00.000Z",
+          scope: {
+            ownerId: "owner-418",
+            locale: "zh-CN",
+            draftKey: "valid-entry",
+          },
+          payload: {
+            title: "有效快照",
+            summary: "",
+            bodyMarkdown: "正文",
+            tags: [],
+            workType: "essay",
+            baseVersion: 1,
+            savedAt: "2026-12-23T05:05:00.000Z",
+          },
+          checksum: "fnv1a-valid",
         }),
       );
 
@@ -74,7 +92,13 @@ test.describe("writing recovery client storage contract (#418)", () => {
         if (!k || !k.startsWith(prefix)) continue;
         try {
           const parsed = JSON.parse(window.localStorage.getItem(k) ?? "");
-          if (parsed && parsed.schemaVersion === 2) {
+          if (
+            parsed &&
+            parsed.schemaVersion === 2 &&
+            parsed.scope?.ownerId &&
+            parsed.payload?.savedAt &&
+            typeof parsed.checksum === "string"
+          ) {
             validCount += 1;
           } else {
             corruptCount += 1;

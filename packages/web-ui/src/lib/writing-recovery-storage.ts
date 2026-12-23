@@ -274,31 +274,30 @@ export function writeRecoveryDraft(
     }
   }
 
-  // Attempt write; on quota error, evict oldest remaining owner drafts and retry once.
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  // Attempt write; on quota error, iteratively evict oldest remaining owner drafts until space is freed.
+  while (true) {
     try {
       storage.setItem(key, serialized);
       return { kind: "saved", key, savedAt: payload.savedAt, evictedKeys };
     } catch (error) {
-      if (attempt === 0 && existing.length > 0) {
-        const oldest = existing.pop();
-        if (oldest) {
-          try {
-            storage.removeItem(oldest.key);
-            evictedKeys.push(oldest.key);
-            continue;
-          } catch {
-            // fall through to storage_unavailable
-          }
-        }
+      const oldest = existing.pop();
+      if (!oldest) {
+        return {
+          kind: "storage_unavailable",
+          reason: error instanceof Error ? error.message : "Storage write failed",
+        };
       }
-      return {
-        kind: "storage_unavailable",
-        reason: error instanceof Error ? error.message : "Storage write failed",
-      };
+      try {
+        storage.removeItem(oldest.key);
+        evictedKeys.push(oldest.key);
+      } catch {
+        return {
+          kind: "storage_unavailable",
+          reason: error instanceof Error ? error.message : "Storage write failed",
+        };
+      }
     }
   }
-  return { kind: "storage_unavailable", reason: "Storage write exhausted retries" };
 }
 
 export function clearRecoveryDraft(storage: StorageLike, scope: RecoveryDraftScope): boolean {

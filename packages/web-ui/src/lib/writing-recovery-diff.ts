@@ -284,9 +284,6 @@ export function classifyRecoveryRelation(params: {
   if (params.serverRevision > params.localBaseRevision) {
     return "diverged";
   }
-  if (params.serverRevision < params.localBaseRevision) {
-    return "server_ahead";
-  }
   return "local_ahead";
 }
 

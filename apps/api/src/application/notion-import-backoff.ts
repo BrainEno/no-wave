@@ -35,10 +35,10 @@ export type RetryDecision = Readonly<{
   reason: string;
 }>;
 
-export const DEFAULT_NOTION_RETRY_POLICY: NotionRetryPolicy = Object.freeze({
-  maxAttempts: 5,
+export const DEFAULT_NOTION_BACKOFF_POLICY: NotionRetryPolicy = Object.freeze({
+  maxAttempts: 4,
   baseDelayMs: 5_000,
-  maxDelayMs: 900_000, // 15 minutes
+  maxDelayMs: 300_000, // 5 minutes (aligned with domain/notion-import-queue.ts)
   backoffMultiplier: 2,
   jitterRatio: 0.2,
 });
@@ -123,7 +123,7 @@ export function computeBackoffDelayMs(params: {
   retryAfterSeconds?: number | null;
   randomUnit?: number;
 }): number {
-  const policy = params.policy ?? DEFAULT_NOTION_RETRY_POLICY;
+  const policy = params.policy ?? DEFAULT_NOTION_BACKOFF_POLICY;
   const attempt = Math.max(1, Math.floor(params.attemptNumber));
   const rawExp =
     policy.baseDelayMs * Math.pow(policy.backoffMultiplier, attempt - 1);
@@ -162,7 +162,7 @@ export function planNotionImportRetry(params: {
   policy?: NotionRetryPolicy;
   randomUnit?: number;
 }): RetryDecision {
-  const policy = params.policy ?? DEFAULT_NOTION_RETRY_POLICY;
+  const policy = params.policy ?? DEFAULT_NOTION_BACKOFF_POLICY;
   const failureClass = classifyNotionImportError(params);
   const retryable = isRetryableFailureClass(failureClass);
   const nextAttemptNumber = Math.max(1, params.currentAttempts + 1);
@@ -192,7 +192,7 @@ export function planNotionImportRetry(params: {
   }
 
   const delayMs = computeBackoffDelayMs({
-    attemptNumber: params.currentAttempts,
+    attemptNumber: nextAttemptNumber,
     policy,
     retryAfterSeconds: params.retryAfterSeconds,
     randomUnit: params.randomUnit,

@@ -78,7 +78,7 @@ test("compareRecoveryToServer classifies diverged when server revision advanced 
       serverRevision: 4,
       hasContentDifference: true,
     }),
-    "server_ahead",
+    "local_ahead",
   );
 });
 
