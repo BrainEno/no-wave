@@ -1,9 +1,10 @@
 # ADR 0026: Reports, scoped moderation and independent appeals
 
-- Status: **Accepted — design accepted 2026-11-07; the engineering half is implemented since 2026-12-04, and P1/P5–P10 remain release gates**
-- Implementation: Partial — the schema, migrations, service, REST routes, hold enforcement, default-off web UI (`/admin/moderation`, `/moderation/decisions`), and retention sweep exist; see [the moderation runbook](../../operations/moderation-review.md). The feature is **off by default** (`MODERATION_ENABLED` unset means off), and §9's gates (tracked in #415) are **not** closed by the implementation: they are decisions about the data, the law and the operation, and none of them can be closed in code review.
+- Status: **Accepted — design accepted 2026-11-07; engineering half implemented since 2026-12-04; P1 literary-platform taxonomy decided 2026-12-23; P5–P10 remain release gates**
+- Implementation: Partial — the schema, migrations, service, REST routes, hold enforcement, default-off web UI (`/admin/moderation`, `/moderation/decisions`, article report dialog with structured plagiarism/copyright evidence), and retention sweep exist; see [the moderation runbook](../../operations/moderation-review.md). The feature is **off by default** (`MODERATION_ENABLED` unset means off), and P5–P10 in §9 remain operational/legal release gates.
 - Date: 2026-11-05
 - Amended: 2026-12-04 — the moderation chain is implemented, and this record says what that does and does not change
+- Amended: 2026-12-23 — owner decision on **P1 (reason taxonomy & literary-platform scope)**: No Wave is a serious literature platform and rejects political-correctness speech policing of literary works (dark themes, fiction, satire, and sharp criticism are protected). Primary user-facing reporting prioritizes **plagiarism & copyright infringement** (`copyright_or_privacy`, surfaced first with structured original-work URL/citation and claimant-role fields) followed by **concrete malicious behavior** (Substack-style bright lines: spam/scams, doxxing/`personal_data`, targeted harassment/impersonation, credible real-world violence threats, imminent self-harm crisis notice, and other malicious abuse). Existing SQL/OpenAPI enum codes remain backward-compatible.
 - Relates to: [issue #72](https://github.com/BrainEno/no-wave/issues/72),
   [ADR 0016](0016-editorial-taxonomy-and-editor-role.md),
   [ADR 0010](0010-sqlite-first-and-online-provider-cutover.md),

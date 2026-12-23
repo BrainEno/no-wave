@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  copyFileSync,
   fsyncSync,
   mkdirSync,
   openSync,
@@ -166,6 +167,100 @@ export function probeSqliteWalDurability(
   }
 }
 
+export function probeSqliteBackupRestoreRollback(
+  targetDir: string,
+): QualificationCheckResult {
+  const started = performance.now();
+  const probeId = randomUUID();
+  const dbPath = join(targetDir, `.qual-rollback-${probeId}.db`);
+  const backupPath = join(targetDir, `.qual-rollback-${probeId}.bak`);
+
+  try {
+    mkdirSync(targetDir, { recursive: true });
+
+    const baselineDb = new DatabaseSync(dbPath);
+    try {
+      baselineDb.exec("PRAGMA journal_mode = WAL");
+      baselineDb.exec(
+        "CREATE TABLE rollback_state (id TEXT PRIMARY KEY, release TEXT NOT NULL)",
+      );
+      baselineDb
+        .prepare("INSERT INTO rollback_state (id, release) VALUES (?, ?)")
+        .run("baseline", "v1-stable");
+      baselineDb.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      baselineDb.close();
+    }
+
+    copyFileSync(dbPath, backupPath);
+    const backupSha = createHash("sha256")
+      .update(readFileSync(backupPath))
+      .digest("hex");
+
+    const forwardDb = new DatabaseSync(dbPath);
+    try {
+      forwardDb
+        .prepare("UPDATE rollback_state SET release = ? WHERE id = ?")
+        .run("v2-bad-release", "baseline");
+      forwardDb
+        .prepare("INSERT INTO rollback_state (id, release) VALUES (?, ?)")
+        .run("bad-row", "v2-bad-release");
+    } finally {
+      forwardDb.close();
+    }
+
+    rmSync(`${dbPath}-wal`, { force: true });
+    rmSync(`${dbPath}-shm`, { force: true });
+    copyFileSync(backupPath, dbPath);
+
+    const restoredSha = createHash("sha256")
+      .update(readFileSync(dbPath))
+      .digest("hex");
+    const restoredDb = new DatabaseSync(dbPath);
+    let baselineRelease = "";
+    let badRowCount = -1;
+    try {
+      const row = restoredDb
+        .prepare("SELECT release FROM rollback_state WHERE id = ?")
+        .get("baseline") as { release?: string } | undefined;
+      baselineRelease = String(row?.release ?? "");
+      const badRow = restoredDb
+        .prepare("SELECT COUNT(*) AS count FROM rollback_state WHERE id = ?")
+        .get("bad-row") as { count?: number } | undefined;
+      badRowCount = Number(badRow?.count ?? -1);
+    } finally {
+      restoredDb.close();
+    }
+
+    const passed =
+      restoredSha === backupSha &&
+      baselineRelease === "v1-stable" &&
+      badRowCount === 0;
+    return {
+      id: "sqlite_rollback_drill",
+      title: "SQLite Backup & Rollback Restore Drill",
+      passed,
+      durationMs: Math.round(performance.now() - started),
+      detail: passed
+        ? "Verified WAL checkpoint backup, bad-release mutation rollback, SHA-256 match, and v1 state integrity"
+        : `Rollback mismatch: shaMatch=${restoredSha === backupSha}, baseline=${baselineRelease}, badRows=${badRowCount}`,
+    };
+  } catch (error) {
+    return {
+      id: "sqlite_rollback_drill",
+      title: "SQLite Backup & Rollback Restore Drill",
+      passed: false,
+      durationMs: Math.round(performance.now() - started),
+      detail: error instanceof Error ? error.message : String(error),
+    };
+  } finally {
+    rmSync(dbPath, { force: true });
+    rmSync(`${dbPath}-wal`, { force: true });
+    rmSync(`${dbPath}-shm`, { force: true });
+    rmSync(backupPath, { force: true });
+  }
+}
+
 export function evaluateColdStartBudget(
   samplesMs: readonly number[],
   budgetMs = 1_500,
@@ -245,6 +340,7 @@ export function runHostQualification(options: {
   const checks: QualificationCheckResult[] = [
     probeFilesystemDurability(options.hostDir),
     probeSqliteWalDurability(options.hostDir),
+    probeSqliteBackupRestoreRollback(options.hostDir),
   ];
 
   const coldStart = evaluateColdStartBudget(

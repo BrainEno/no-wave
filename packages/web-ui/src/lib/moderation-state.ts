@@ -15,6 +15,184 @@ import {
   type ModerationReasonCode,
   type ModerationTargetType,
 } from "@no-wave/web-http";
+import type { PlagiarismClaimantRole } from "./moderation-copy.ts";
+
+export type PlagiarismClaimDraft = {
+  claimantRole: PlagiarismClaimantRole;
+  originalWorkTitle: string;
+  originalSource: string;
+};
+
+export type ParsedPlagiarismClaim = {
+  claimantRole: PlagiarismClaimantRole;
+  originalWorkTitle: string | null;
+  originalSource: string | null;
+  originalSourceIsUrl: boolean;
+  detail: string | null;
+};
+
+const PLAGIARISM_BLOCK_OPEN = "[COPYRIGHT_CLAIM]";
+const PLAGIARISM_BLOCK_CLOSE = "[/COPYRIGHT_CLAIM]";
+const UNSAFE_URI_SCHEME_RE = /^\s*(javascript|data|vbscript|file):/i;
+const URL_LIKE_PREFIX_RE = /^\s*https?:\/\//i;
+
+function isPlagiarismClaimantRole(value: string): value is PlagiarismClaimantRole {
+  return value === "author" || value === "authorized_agent" || value === "reader_tip";
+}
+
+const HEADER_LINE_RE = /^([a-z_]+):\s*(.+)$/;
+
+export function isSafeExternalHttpUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (!URL_LIKE_PREFIX_RE.test(trimmed) || /\s/.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return (parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.hostname.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export function serializePlagiarismClaimNote(
+  claim: PlagiarismClaimDraft,
+  detailNote: string,
+): string {
+  const title = claim.originalWorkTitle.replace(/[\r\n]+/g, " ").trim();
+  const source = claim.originalSource.replace(/[\r\n]+/g, " ").trim();
+  const detail = detailNote.trim();
+
+  const lines = [PLAGIARISM_BLOCK_OPEN, `claimant_role: ${claim.claimantRole}`];
+  if (title.length > 0) lines.push(`original_work: ${title}`);
+  if (source.length > 0) lines.push(`original_source: ${source}`);
+  lines.push(PLAGIARISM_BLOCK_CLOSE);
+
+  return detail.length > 0 ? `${lines.join("\n")}\n\n${detail}` : lines.join("\n");
+}
+
+export function serializeReportNote(input: {
+  reason: ModerationReasonCode | null;
+  note: string;
+  plagiarismClaim?: PlagiarismClaimDraft;
+}): string {
+  if (input.reason === "copyright_or_privacy" && input.plagiarismClaim) {
+    return serializePlagiarismClaimNote(input.plagiarismClaim, input.note);
+  }
+  return input.note.trim();
+}
+
+export function remainingReportNoteCharacters(input: {
+  reason: ModerationReasonCode | null;
+  note: string;
+  plagiarismClaim?: PlagiarismClaimDraft;
+}): number {
+  return Math.max(0, MODERATION_MAX_NOTE_LENGTH - serializeReportNote(input).length);
+}
+
+export function composePlagiarismClaimNote(
+  claim: PlagiarismClaimDraft,
+  detailNote: string,
+): ValidationResult<string> {
+  if (!isPlagiarismClaimantRole(claim.claimantRole)) {
+    return {
+      ok: false,
+      message: "无效的举报人身份，请重新选择。",
+    };
+  }
+  const title = claim.originalWorkTitle.replace(/[\r\n]+/g, " ").trim();
+  const source = claim.originalSource.replace(/[\r\n]+/g, " ").trim();
+  const detail = detailNote.trim();
+
+  if (UNSAFE_URI_SCHEME_RE.test(source)) {
+    return {
+      ok: false,
+      message: "原作出处不支持该链接协议，请使用 http(s) 链接或纯文本出版出处。",
+    };
+  }
+  if (URL_LIKE_PREFIX_RE.test(source) && !isSafeExternalHttpUrl(source)) {
+    return {
+      ok: false,
+      message: "原作链接格式无效，请检查后重试。",
+    };
+  }
+  if (title.length === 0 && source.length === 0 && detail.length === 0) {
+    return {
+      ok: false,
+      message: "举报剽窃或侵犯著作权时，请至少填写原作出处、原作标题或侵权段落说明。",
+    };
+  }
+
+  const composed = serializePlagiarismClaimNote(claim, detailNote);
+  if (composed.length > MODERATION_MAX_NOTE_LENGTH) {
+    return {
+      ok: false,
+      message: `著作权线索与补充说明合计不能超过 ${MODERATION_MAX_NOTE_LENGTH} 字。`,
+    };
+  }
+  return { ok: true, value: composed };
+}
+
+export function parsePlagiarismClaimNote(note: string | null): ParsedPlagiarismClaim | null {
+  if (!note) return null;
+  const rawLines = note.replace(/\r\n/g, "\n").split("\n");
+  if (rawLines[0] !== PLAGIARISM_BLOCK_OPEN) return null;
+
+  const closeIndex = rawLines.indexOf(PLAGIARISM_BLOCK_CLOSE, 1);
+  if (closeIndex < 2) return null;
+
+  const headerLines = rawLines.slice(1, closeIndex);
+  const seenKeys = new Set<string>();
+  let claimantRole: PlagiarismClaimantRole | null = null;
+  let originalWorkTitle: string | null = null;
+  let originalSource: string | null = null;
+
+  for (const rawLine of headerLines) {
+    if (
+      rawLine.length === 0 ||
+      rawLine.includes(PLAGIARISM_BLOCK_OPEN) ||
+      rawLine.includes(PLAGIARISM_BLOCK_CLOSE)
+    ) {
+      return null;
+    }
+    const match = HEADER_LINE_RE.exec(rawLine);
+    if (!match) return null;
+    const key = match[1]!;
+    const val = match[2]!.trim();
+    if (!val || seenKeys.has(key)) return null;
+    seenKeys.add(key);
+
+    if (key === "claimant_role") {
+      if (!isPlagiarismClaimantRole(val)) return null;
+      claimantRole = val;
+    } else if (key === "original_work") {
+      originalWorkTitle = val;
+    } else if (key === "original_source") {
+      originalSource = val;
+    } else {
+      return null;
+    }
+  }
+
+  if (!claimantRole) return null;
+
+  const remainderLines = rawLines.slice(closeIndex + 1);
+  if (
+    remainderLines.some((line) => {
+      const trimmed = line.trim();
+      return trimmed === PLAGIARISM_BLOCK_OPEN || trimmed === PLAGIARISM_BLOCK_CLOSE;
+    })
+  ) {
+    return null;
+  }
+
+  const remainder = remainderLines.join("\n").trim();
+  return {
+    claimantRole,
+    originalWorkTitle,
+    originalSource,
+    originalSourceIsUrl: originalSource ? isSafeExternalHttpUrl(originalSource) : false,
+    detail: remainder.length > 0 ? remainder : null,
+  };
+}
 
 export type ModerationReportReceipt = {
   id: string;
@@ -86,6 +264,7 @@ export function validateReportDraft(input: {
   targetId: string;
   reason: ModerationReasonCode | null;
   note: string;
+  plagiarismClaim?: PlagiarismClaimDraft;
 }): ValidationResult<{
   targetType: ModerationTargetType;
   targetId: string;
@@ -100,6 +279,19 @@ export function validateReportDraft(input: {
   }
   if (!input.reason || !isModerationReasonCode(input.reason)) {
     return { ok: false, message: "请先选择一项举报原因。" };
+  }
+  if (input.reason === "copyright_or_privacy" && input.plagiarismClaim) {
+    const composed = composePlagiarismClaimNote(input.plagiarismClaim, input.note);
+    if (!composed.ok) return composed;
+    return {
+      ok: true,
+      value: {
+        targetType: input.targetType,
+        targetId: input.targetId,
+        reason: input.reason,
+        note: composed.value,
+      },
+    };
   }
   const trimmedNote = input.note.trim();
   if (trimmedNote.length > MODERATION_MAX_NOTE_LENGTH) {

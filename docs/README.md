@@ -76,6 +76,7 @@ Architecture decision records and their Accepted/Superseded status live in the [
 - [Notification worker — standalone operation contract](operations/notification-worker.md) — Status: active
 - [Notion durable import jobs：默认关闭的操作切片](operations/notion-import-jobs.md) — Status: active
 - [有限只读运维监测：规则、事件确认与恢复演练](operations/operational-monitor.md) — Status: active
+- [Phase 6 托管资格与告警演练基线（#331）](operations/phase6-qualification-baseline.md) — Status: active
 - [One portable command: the whole stack on plain Node.js](operations/portable-stack.md) — Status: active
 - [公开站点地图与爬虫资源](operations/public-crawl-resources.md) — Status: active
 - [Scheduled maintenance — the one-shot cleanup run](operations/scheduled-maintenance.md) — Status: active

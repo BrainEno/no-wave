@@ -176,7 +176,7 @@ export function subjectReasonLabel(category: ModerationReasonCategory): string {
     case "violence": return "暴力威胁或血腥内容";
     case "self_harm": return "自伤或自杀内容";
     case "misinformation": return "虚假或误导信息";
-    case "privacy_or_copyright": return "侵犯隐私或版权";
+    case "privacy_or_copyright": return "剽窃、侵犯著作权或隐私";
     case "spam": return "垃圾广告";
   }
 }
@@ -190,7 +190,7 @@ export const MODERATION_QUEUE_REASON_LABELS: Readonly<Record<ModerationReasonCod
   violence: "暴力威胁或血腥内容",
   self_harm: "自伤或自杀内容",
   misinformation: "虚假或误导信息",
-  copyright_or_privacy: "侵犯版权或隐私",
+  copyright_or_privacy: "原创作品剽窃或侵犯著作权",
   personal_data: "泄露他人个人信息",
   other: "其他",
 });

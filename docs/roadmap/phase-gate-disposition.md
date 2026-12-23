@@ -8,8 +8,8 @@ Status: active
 
 与 #331 验收标准的对应：
 
-- 标准 1（真实托管资格验证、回滚演练、指标留档）：未完成，属于 C 类，需要真实账号与主机。
-- 标准 2（可执行的告警规则，覆盖 HTTP 5xx、Outbox 积压/死信、数据库健康、邮件投递失败）：仓库内已满足，见 [运维监测](../operations/operational-monitor.md) 第 3 节与 `pnpm --filter @no-wave/api ops:monitor`。该命令只做有限只读检查，不接外部告警服务，不代表生产已部署。
+- 标准 1（真实托管资格验证、回滚演练、指标留档）：仓库内已提供可重复执行的主机耐久、SQLite WAL、SQLite 备份回滚恢复、冷启动与 `/health` 契约探针及 5/5 告警演练基线，见 [Phase 6 资格与告警演练基线](../operations/phase6-qualification-baseline.md)；真实生产云主机上的最终切流验证仍属于 C 类，需真实账号与主机。
+- 标准 2（可执行的告警规则，覆盖 HTTP 5xx、Outbox 积压/死信、数据库健康、邮件投递失败、Notion 持久导入队列）：仓库内已满足，见 [运维监测](../operations/operational-monitor.md) 第 3 节、`pnpm --filter @no-wave/api ops:monitor` 与 `node scripts/ops/alert-drill-runner.ts`。该命令只做有限只读检查，不接外部告警服务，不代表生产已部署。
 - 标准 3（明确剩余 25 项的归属）：本文件即为归属记录，裁剪须待负责人批准。
 
 分类定义：A 仓库内可直接推进；B 需要负责人决定；C 需要仓库外资源；D 已部分覆盖，剩余部分归入 B 或 C。
