@@ -1,7 +1,7 @@
 # ADR 0026: Reports, scoped moderation and independent appeals
 
 - Status: **Accepted — design accepted 2026-11-07; the engineering half is implemented since 2026-12-04, and P1/P5–P10 remain release gates**
-- Implementation: Partial — the schema, migrations, service, REST routes, hold enforcement and the retention sweep exist since 2026-12-04; see [the moderation runbook](../../operations/moderation-review.md). The feature is **off by default** (`MODERATION_ENABLED` unset means off), no UI exists, and §9's gates are **not** closed by the implementation: they are decisions about the data, the law and the operation, and none of them can be closed in code review.
+- Implementation: Partial — the schema, migrations, service, REST routes, hold enforcement, default-off web UI (`/admin/moderation`, `/moderation/decisions`), and retention sweep exist; see [the moderation runbook](../../operations/moderation-review.md). The feature is **off by default** (`MODERATION_ENABLED` unset means off), and §9's gates (tracked in #415) are **not** closed by the implementation: they are decisions about the data, the law and the operation, and none of them can be closed in code review.
 - Date: 2026-11-05
 - Amended: 2026-12-04 — the moderation chain is implemented, and this record says what that does and does not change
 - Relates to: [issue #72](https://github.com/BrainEno/no-wave/issues/72),
@@ -459,8 +459,12 @@ tests. Passing this design review alone will not satisfy #72's implementation ac
 | P10 | Choose how to verify reviewer independence for a message after conversation membership is deleted; review the case-scoped pseudonymous-guard option against fail-closed unavailability, data minimization, key custody and retention. | The source roster cascades away today. A missing row is not proof of no conflict, but retaining a guard creates additional sensitive data. |
 
 **Status of this list:** the owner accepted the ADR on 2026-11-07 with P2, P3 and P4 decided. The
-rows above that are **not** struck through are release gates: they must be resolved, or explicitly
-gated with a documented operational procedure, before the first migration is written. Acceptance is
-permission to *build towards* this design, not to collect real reports: no moderation migrations,
-services, REST routes or audit system exist, and #72's implementation half stays open until these
-gates close.
+engineering implementation — SQLite/PostgreSQL migrations (`0028_moderation.sql` /
+`0041_moderation.sql`), application rules (`apps/api/src/application/moderation.ts`), REST routes
+(`apps/api/src/transport/rest/routes/moderation.ts`), web UI (`/admin/moderation` and
+`/moderation/decisions`), retention sweep, and real SQLite full-lifecycle integration tests
+(`apps/api/src/transport/rest/moderation-lifecycle.integration.test.ts`) — is now in the repository
+strictly behind `MODERATION_ENABLED=false` (default off). The rows above that are **not** struck
+through (P1, P5–P10) remain mandatory release gates: moderation must stay disabled in production and
+#415 stays open until the owner and legal/operations reviewers close those gates (see
+[moderation review runbook](../../operations/moderation-review.md) §7).
