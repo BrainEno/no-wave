@@ -23,6 +23,9 @@ import {
   parseModerationQueuePage,
   parseModerationReportReceipt,
   parsePlagiarismClaimNote,
+  remainingReportNoteCharacters,
+  serializePlagiarismClaimNote,
+  serializeReportNote,
   summarizeAppealWindow,
   validateAdminAppealResolution,
   validateAdminDecisionDraft,
@@ -347,4 +350,224 @@ test("fail-closed response parsers accept valid payloads and reject malformed on
   });
   assert.equal(detail?.appeals[0]?.status, "pending");
   assert.equal(createModerationIdempotencyKey("report", () => "abc"), "nw-report-abc");
+});
+
+test("parsePlagiarismClaimNote rejects malformed blocks, missing/unknown roles, duplicate/unknown fields, and never renders unsafe URLs as links", () => {
+  // Missing claimant_role must be rejected (never silently default to reader_tip)
+  assert.equal(
+    parsePlagiarismClaimNote(
+      "[COPYRIGHT_CLAIM]\noriginal_work: 《无身份》\noriginal_source: https://example.org/a\n[/COPYRIGHT_CLAIM]",
+    ),
+    null,
+  );
+
+  // Unknown claimant_role must be rejected
+  assert.equal(
+    parsePlagiarismClaimNote(
+      "[COPYRIGHT_CLAIM]\nclaimant_role: moderator\noriginal_work: 《冒充》\n[/COPYRIGHT_CLAIM]",
+    ),
+    null,
+  );
+  assert.equal(
+    parsePlagiarismClaimNote(
+      "[COPYRIGHT_CLAIM]\nclaimant_role: \noriginal_work: 《空角色》\n[/COPYRIGHT_CLAIM]",
+    ),
+    null,
+  );
+
+  // Malformed opening/closing markers
+  assert.equal(
+    parsePlagiarismClaimNote(
+      "[COPYRIGHT_CLAIM] inline\nclaimant_role: author\n[/COPYRIGHT_CLAIM]",
+    ),
+    null,
+  );
+  assert.equal(
+    parsePlagiarismClaimNote(
+      "prefix\n[COPYRIGHT_CLAIM]\nclaimant_role: author\n[/COPYRIGHT_CLAIM]",
+    ),
+    null,
+  );
+  assert.equal(
+    parsePlagiarismClaimNote(
+      "[COPYRIGHT_CLAIM]\nclaimant_role: author\noriginal_work: 《缺闭合》",
+    ),
+    null,
+  );
+  assert.equal(
+    parsePlagiarismClaimNote(
+      "[COPYRIGHT_CLAIM]\nclaimant_role: author\n[/COPYRIGHT_CLAIM] trailing",
+    ),
+    null,
+  );
+  assert.equal(
+    parsePlagiarismClaimNote(
+      "[COPYRIGHT_CLAIM]\nclaimant_role: author\n[COPYRIGHT_CLAIM]\n[/COPYRIGHT_CLAIM]",
+    ),
+    null,
+  );
+  assert.equal(
+    parsePlagiarismClaimNote(
+      "[COPYRIGHT_CLAIM]\nclaimant_role: author\n[/COPYRIGHT_CLAIM]\n[/COPYRIGHT_CLAIM]",
+    ),
+    null,
+  );
+
+  // Duplicate or malformed/unknown fields
+  assert.equal(
+    parsePlagiarismClaimNote(
+      "[COPYRIGHT_CLAIM]\nclaimant_role: author\nclaimant_role: reader_tip\n[/COPYRIGHT_CLAIM]",
+    ),
+    null,
+  );
+  assert.equal(
+    parsePlagiarismClaimNote(
+      "[COPYRIGHT_CLAIM]\nclaimant_role: author\noriginal_work: A\noriginal_work: B\n[/COPYRIGHT_CLAIM]",
+    ),
+    null,
+  );
+  assert.equal(
+    parsePlagiarismClaimNote(
+      "[COPYRIGHT_CLAIM]\nclaimant_role: author\noriginal_source: https://a.test\noriginal_source: https://b.test\n[/COPYRIGHT_CLAIM]",
+    ),
+    null,
+  );
+  assert.equal(
+    parsePlagiarismClaimNote(
+      "[COPYRIGHT_CLAIM]\nclaimant_role: author\nnot_a_key_value_line\n[/COPYRIGHT_CLAIM]",
+    ),
+    null,
+  );
+  assert.equal(
+    parsePlagiarismClaimNote(
+      "[COPYRIGHT_CLAIM]\nclaimant_role: author\nunknown_key: injected\n[/COPYRIGHT_CLAIM]",
+    ),
+    null,
+  );
+  assert.equal(
+    parsePlagiarismClaimNote(
+      "[COPYRIGHT_CLAIM]\nclaimant_role: author\n\noriginal_work: 《空行》\n[/COPYRIGHT_CLAIM]",
+    ),
+    null,
+  );
+
+  // Unsafe and malformed source URLs must never be marked clickable
+  for (const unsafeSource of [
+    "javascript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "vbscript:msgbox(1)",
+    "file:///etc/passwd",
+    "https://",
+    "http://bad host/path",
+  ]) {
+    assert.equal(isSafeExternalHttpUrl(unsafeSource), false);
+    const parsed = parsePlagiarismClaimNote(
+      `[COPYRIGHT_CLAIM]\nclaimant_role: reader_tip\noriginal_source: ${unsafeSource}\n[/COPYRIGHT_CLAIM]\n\n补充说明`,
+    );
+    assert.ok(parsed);
+    assert.equal(parsed.claimantRole, "reader_tip");
+    assert.equal(parsed.originalSource, unsafeSource);
+    assert.equal(parsed.originalSourceIsUrl, false);
+    assert.equal(parsed.detail, "补充说明");
+  }
+
+  // Valid author, authorized_agent, and reader_tip claims all parse cleanly
+  for (const role of ["author", "authorized_agent", "reader_tip"] as const) {
+    const composed = serializePlagiarismClaimNote(
+      {
+        claimantRole: role,
+        originalWorkTitle: "《原著》",
+        originalSource: "https://example.org/work",
+      },
+      "侵权说明",
+    );
+    const parsed = parsePlagiarismClaimNote(composed);
+    assert.deepEqual(parsed, {
+      claimantRole: role,
+      originalWorkTitle: "《原著》",
+      originalSource: "https://example.org/work",
+      originalSourceIsUrl: true,
+      detail: "侵权说明",
+    });
+  }
+
+  // Ordinary non-structured notes remain null
+  assert.equal(parsePlagiarismClaimNote("这是一条普通的举报备注。"), null);
+  assert.equal(parsePlagiarismClaimNote(""), null);
+  assert.equal(parsePlagiarismClaimNote(null), null);
+});
+
+test("remainingReportNoteCharacters uses the exact serialized payload length shared with validation", () => {
+  const plagiarismClaim = {
+    claimantRole: "authorized_agent" as const,
+    originalWorkTitle: "《冬日笔记》",
+    originalSource: "https://example.org/winter-notes",
+  };
+  const detail = "第 3 段完全照搬原文。";
+
+  const serialized = serializeReportNote({
+    reason: "copyright_or_privacy",
+    note: detail,
+    plagiarismClaim,
+  });
+  const validated = validateReportDraft({
+    targetType: "article",
+    targetId: "copied-work",
+    reason: "copyright_or_privacy",
+    note: detail,
+    plagiarismClaim,
+  });
+  assert.equal(validated.ok, true);
+  if (validated.ok) {
+    assert.equal(validated.value.note, serialized);
+  }
+  assert.equal(
+    remainingReportNoteCharacters({
+      reason: "copyright_or_privacy",
+      note: detail,
+      plagiarismClaim,
+    }),
+    MODERATION_MAX_NOTE_LENGTH - serialized.length,
+  );
+
+  // Exact 2000-character boundary passes validation with 0 remaining; 2001 fails
+  const baseOverhead = serializePlagiarismClaimNote(plagiarismClaim, "").length + 2; // + "\n\n"
+  const exactFitDetail = "字".repeat(MODERATION_MAX_NOTE_LENGTH - baseOverhead);
+  assert.equal(
+    remainingReportNoteCharacters({
+      reason: "copyright_or_privacy",
+      note: exactFitDetail,
+      plagiarismClaim,
+    }),
+    0,
+  );
+  assert.equal(
+    validateReportDraft({
+      targetType: "article",
+      targetId: "copied-work",
+      reason: "copyright_or_privacy",
+      note: exactFitDetail,
+      plagiarismClaim,
+    }).ok,
+    true,
+  );
+  assert.equal(
+    validateReportDraft({
+      targetType: "article",
+      targetId: "copied-work",
+      reason: "copyright_or_privacy",
+      note: `${exactFitDetail}超`,
+      plagiarismClaim,
+    }).ok,
+    false,
+  );
+
+  // Non-plagiarism reasons count only the trimmed free-text note
+  assert.equal(
+    remainingReportNoteCharacters({
+      reason: "spam",
+      note: "  广告刷屏  ",
+    }),
+    MODERATION_MAX_NOTE_LENGTH - 4,
+  );
 });

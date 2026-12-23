@@ -40,9 +40,11 @@ function isPlagiarismClaimantRole(value: string): value is PlagiarismClaimantRol
   return value === "author" || value === "authorized_agent" || value === "reader_tip";
 }
 
+const HEADER_LINE_RE = /^([a-z_]+):\s*(.+)$/;
+
 export function isSafeExternalHttpUrl(value: string): boolean {
   const trimmed = value.trim();
-  if (!URL_LIKE_PREFIX_RE.test(trimmed)) return false;
+  if (!URL_LIKE_PREFIX_RE.test(trimmed) || /\s/.test(trimmed)) return false;
   try {
     const parsed = new URL(trimmed);
     return (parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.hostname.length > 0;
@@ -51,10 +53,51 @@ export function isSafeExternalHttpUrl(value: string): boolean {
   }
 }
 
+export function serializePlagiarismClaimNote(
+  claim: PlagiarismClaimDraft,
+  detailNote: string,
+): string {
+  const title = claim.originalWorkTitle.replace(/[\r\n]+/g, " ").trim();
+  const source = claim.originalSource.replace(/[\r\n]+/g, " ").trim();
+  const detail = detailNote.trim();
+
+  const lines = [PLAGIARISM_BLOCK_OPEN, `claimant_role: ${claim.claimantRole}`];
+  if (title.length > 0) lines.push(`original_work: ${title}`);
+  if (source.length > 0) lines.push(`original_source: ${source}`);
+  lines.push(PLAGIARISM_BLOCK_CLOSE);
+
+  return detail.length > 0 ? `${lines.join("\n")}\n\n${detail}` : lines.join("\n");
+}
+
+export function serializeReportNote(input: {
+  reason: ModerationReasonCode | null;
+  note: string;
+  plagiarismClaim?: PlagiarismClaimDraft;
+}): string {
+  if (input.reason === "copyright_or_privacy" && input.plagiarismClaim) {
+    return serializePlagiarismClaimNote(input.plagiarismClaim, input.note);
+  }
+  return input.note.trim();
+}
+
+export function remainingReportNoteCharacters(input: {
+  reason: ModerationReasonCode | null;
+  note: string;
+  plagiarismClaim?: PlagiarismClaimDraft;
+}): number {
+  return Math.max(0, MODERATION_MAX_NOTE_LENGTH - serializeReportNote(input).length);
+}
+
 export function composePlagiarismClaimNote(
   claim: PlagiarismClaimDraft,
   detailNote: string,
 ): ValidationResult<string> {
+  if (!isPlagiarismClaimantRole(claim.claimantRole)) {
+    return {
+      ok: false,
+      message: "无效的举报人身份，请重新选择。",
+    };
+  }
   const title = claim.originalWorkTitle.replace(/[\r\n]+/g, " ").trim();
   const source = claim.originalSource.replace(/[\r\n]+/g, " ").trim();
   const detail = detailNote.trim();
@@ -78,12 +121,7 @@ export function composePlagiarismClaimNote(
     };
   }
 
-  const lines = [PLAGIARISM_BLOCK_OPEN, `claimant_role: ${claim.claimantRole}`];
-  if (title.length > 0) lines.push(`original_work: ${title}`);
-  if (source.length > 0) lines.push(`original_source: ${source}`);
-  lines.push(PLAGIARISM_BLOCK_CLOSE);
-
-  const composed = detail.length > 0 ? `${lines.join("\n")}\n\n${detail}` : lines.join("\n");
+  const composed = serializePlagiarismClaimNote(claim, detailNote);
   if (composed.length > MODERATION_MAX_NOTE_LENGTH) {
     return {
       ok: false,
@@ -95,36 +133,58 @@ export function composePlagiarismClaimNote(
 
 export function parsePlagiarismClaimNote(note: string | null): ParsedPlagiarismClaim | null {
   if (!note) return null;
-  const start = note.indexOf(PLAGIARISM_BLOCK_OPEN);
-  const end = note.indexOf(PLAGIARISM_BLOCK_CLOSE);
-  if (start !== 0 || end < 0) return null;
+  const rawLines = note.replace(/\r\n/g, "\n").split("\n");
+  if (rawLines[0] !== PLAGIARISM_BLOCK_OPEN) return null;
 
-  const headerLines = note
-    .slice(PLAGIARISM_BLOCK_OPEN.length, end)
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
+  const closeIndex = rawLines.indexOf(PLAGIARISM_BLOCK_CLOSE, 1);
+  if (closeIndex < 2) return null;
 
-  let claimantRole: PlagiarismClaimantRole = "reader_tip";
+  const headerLines = rawLines.slice(1, closeIndex);
+  const seenKeys = new Set<string>();
+  let claimantRole: PlagiarismClaimantRole | null = null;
   let originalWorkTitle: string | null = null;
   let originalSource: string | null = null;
 
-  for (const line of headerLines) {
-    const colon = line.indexOf(":");
-    if (colon <= 0) continue;
-    const key = line.slice(0, colon).trim();
-    const val = line.slice(colon + 1).trim();
-    if (!val) continue;
-    if (key === "claimant_role" && isPlagiarismClaimantRole(val)) {
+  for (const rawLine of headerLines) {
+    if (
+      rawLine.length === 0 ||
+      rawLine.includes(PLAGIARISM_BLOCK_OPEN) ||
+      rawLine.includes(PLAGIARISM_BLOCK_CLOSE)
+    ) {
+      return null;
+    }
+    const match = HEADER_LINE_RE.exec(rawLine);
+    if (!match) return null;
+    const key = match[1]!;
+    const val = match[2]!.trim();
+    if (!val || seenKeys.has(key)) return null;
+    seenKeys.add(key);
+
+    if (key === "claimant_role") {
+      if (!isPlagiarismClaimantRole(val)) return null;
       claimantRole = val;
     } else if (key === "original_work") {
       originalWorkTitle = val;
     } else if (key === "original_source") {
       originalSource = val;
+    } else {
+      return null;
     }
   }
 
-  const remainder = note.slice(end + PLAGIARISM_BLOCK_CLOSE.length).trim();
+  if (!claimantRole) return null;
+
+  const remainderLines = rawLines.slice(closeIndex + 1);
+  if (
+    remainderLines.some((line) => {
+      const trimmed = line.trim();
+      return trimmed === PLAGIARISM_BLOCK_OPEN || trimmed === PLAGIARISM_BLOCK_CLOSE;
+    })
+  ) {
+    return null;
+  }
+
+  const remainder = remainderLines.join("\n").trim();
   return {
     claimantRole,
     originalWorkTitle,

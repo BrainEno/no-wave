@@ -14,6 +14,7 @@ import {
 } from "../../lib/moderation-copy.ts";
 import {
   createModerationIdempotencyKey,
+  isSafeExternalHttpUrl,
   parseModerationCaseDetail,
   parseModerationQueuePage,
   parsePlagiarismClaimNote,
@@ -323,7 +324,7 @@ export function AdminModerationQueue({
                               <div className="nw-mod-meta__row">
                                 <dt>{copy.plagiarismOriginalSourceLabel}</dt>
                                 <dd>
-                                  {claim.originalSourceIsUrl ? (
+                                  {claim.originalSourceIsUrl && isSafeExternalHttpUrl(claim.originalSource) ? (
                                     <a
                                       href={claim.originalSource}
                                       target="_blank"

@@ -134,14 +134,14 @@ export function createPostgresModerationStore(ctx: PostgresStoreContext, options
   async function resolveTarget(
     tx: { unsafe: (text: string, values?: unknown[]) => Promise<PgRow[]> },
     input: { targetType: ModerationTargetType; targetId: string; reporterId: string },
-  ): Promise<{ subjectId: string | null; evidence: string | null }> {
+  ): Promise<{ targetId: string; subjectId: string | null; evidence: string | null }> {
     if (input.targetType === "article") {
       const rows = await tx.unsafe(
-        "SELECT id, author_id FROM articles WHERE id::text = $1 AND status = 'published'",
+        "SELECT id, author_id FROM articles WHERE (id::text = $1 OR slug = $1) AND status = 'published'",
         [input.targetId],
       );
       if (!rows[0]) throw new ModerationNotFoundError("The reported work was not found.");
-      return { subjectId: String(rows[0].author_id), evidence: null };
+      return { targetId: String(rows[0].id), subjectId: String(rows[0].author_id), evidence: null };
     }
     if (input.targetType === "comment") {
       const rows = await tx.unsafe(
@@ -151,12 +151,12 @@ export function createPostgresModerationStore(ctx: PostgresStoreContext, options
         [input.targetId],
       );
       if (!rows[0]) throw new ModerationNotFoundError("The reported comment was not found.");
-      return { subjectId: String(rows[0].author_id), evidence: null };
+      return { targetId: String(rows[0].id), subjectId: String(rows[0].author_id), evidence: null };
     }
     if (input.targetType === "profile") {
       const rows = await tx.unsafe("SELECT user_id FROM user_profiles WHERE user_id = $1", [input.targetId]);
       if (!rows[0]) throw new ModerationNotFoundError("The reported profile was not found.");
-      return { subjectId: String(rows[0].user_id), evidence: null };
+      return { targetId: String(rows[0].user_id), subjectId: String(rows[0].user_id), evidence: null };
     }
     // A message report is one message. The reporter has to be an active
     // participant, and only the selected message is copied.
@@ -169,7 +169,7 @@ export function createPostgresModerationStore(ctx: PostgresStoreContext, options
       [input.targetId, input.reporterId],
     );
     if (!membership[0]) throw new ModerationNotFoundError("The reported message was not found.");
-    return { subjectId: null, evidence: String(messages[0].body) };
+    return { targetId: String(messages[0].id), subjectId: null, evidence: String(messages[0].body) };
   }
 
   return Object.freeze({
@@ -200,10 +200,11 @@ export function createPostgresModerationStore(ctx: PostgresStoreContext, options
         // The same actor reporting the same target for the same reason is the
         // same allegation, not a second one. This is answered before the case
         // is created, so a replay never leaves an empty case behind.
+        const canonicalTargetId = target.targetId;
         const allegation = await tx.unsafe(
           `SELECT * FROM moderation_reports
            WHERE reporter_id = $1 AND target_type = $2 AND target_id = $3 AND reason = $4`,
-          [input.reporterId, input.targetType, input.targetId, input.reason],
+          [input.reporterId, input.targetType, canonicalTargetId, input.reason],
         );
         if (allegation[0]) {
           const caseRows = await tx.unsafe("SELECT * FROM moderation_cases WHERE id::text = $1", [allegation[0].case_id]);
@@ -214,7 +215,7 @@ export function createPostgresModerationStore(ctx: PostgresStoreContext, options
           `SELECT * FROM moderation_cases
            WHERE target_type = $1 AND target_id = $2 AND status IN ('open', 'decided', 'appealed')
            LIMIT 1`,
-          [input.targetType, input.targetId],
+          [input.targetType, canonicalTargetId],
         );
         let caseRow = openCases[0];
         if (!caseRow) {
@@ -223,7 +224,7 @@ export function createPostgresModerationStore(ctx: PostgresStoreContext, options
           await tx.unsafe(
             `INSERT INTO moderation_cases (id, status, version, target_type, target_id, subject_id, created_at, updated_at)
              VALUES ($1::text, 'open', 1, $2, $3, $4, $5, $6)`,
-            [caseId, input.targetType, input.targetId, target.subjectId, timestamp, timestamp],
+            [caseId, input.targetType, canonicalTargetId, target.subjectId, timestamp, timestamp],
           );
           const created = await tx.unsafe("SELECT * FROM moderation_cases WHERE id::text = $1", [caseId]);
           caseRow = created[0];
@@ -240,7 +241,7 @@ export function createPostgresModerationStore(ctx: PostgresStoreContext, options
            ON CONFLICT DO NOTHING
            RETURNING *`,
           [
-            reportId, String(caseRow.id), input.reporterId, input.targetType, input.targetId,
+            reportId, String(caseRow.id), input.reporterId, input.targetType, canonicalTargetId,
             input.reason, input.note, input.evidence ?? target.evidence,
             input.idempotencyKeyHash, input.requestHash, now(),
           ],

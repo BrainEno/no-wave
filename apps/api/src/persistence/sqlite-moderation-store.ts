@@ -157,11 +157,15 @@ export function createSqliteModerationStore(db: SqliteRunner, options: { now?: (
     targetType: ModerationTargetType;
     targetId: string;
     reporterId: string;
-  }): { subjectId: string | null; evidence: string | null } {
+  }): { targetId: string; subjectId: string | null; evidence: string | null } {
     if (input.targetType === "article") {
-      const row = get("SELECT id, author_id FROM articles WHERE id = ? AND status = 'published'", input.targetId);
+      const row = get(
+        "SELECT id, author_id FROM articles WHERE (id = ? OR slug = ?) AND status = 'published'",
+        input.targetId,
+        input.targetId,
+      );
       if (!row) throw new ModerationNotFoundError("The reported work was not found.");
-      return { subjectId: String(row.author_id), evidence: null };
+      return { targetId: String(row.id), subjectId: String(row.author_id), evidence: null };
     }
     if (input.targetType === "comment") {
       const row = get(
@@ -169,12 +173,12 @@ export function createSqliteModerationStore(db: SqliteRunner, options: { now?: (
         input.targetId,
       );
       if (!row) throw new ModerationNotFoundError("The reported comment was not found.");
-      return { subjectId: String(row.author_id), evidence: null };
+      return { targetId: String(row.id), subjectId: String(row.author_id), evidence: null };
     }
     if (input.targetType === "profile") {
       const row = get("SELECT user_id FROM user_profiles WHERE user_id = ?", input.targetId);
       if (!row) throw new ModerationNotFoundError("The reported profile was not found.");
-      return { subjectId: String(row.user_id), evidence: null };
+      return { targetId: String(row.user_id), subjectId: String(row.user_id), evidence: null };
     }
     // A message report is one message, not a conversation. The reporter has to
     // be an active participant, and only the selected message is copied: the
@@ -190,7 +194,7 @@ export function createSqliteModerationStore(db: SqliteRunner, options: { now?: (
       input.reporterId,
     );
     if (!membership) throw new ModerationNotFoundError("The reported message was not found.");
-    return { subjectId: null, evidence: String(message.body) };
+    return { targetId: String(message.id), subjectId: null, evidence: String(message.body) };
   }
 
   const store = {
@@ -230,11 +234,12 @@ export function createSqliteModerationStore(db: SqliteRunner, options: { now?: (
         // The same actor reporting the same target for the same reason is the
         // same allegation, not a second one. This is answered before the case
         // is created, so a replay never leaves an empty case behind.
+        const canonicalTargetId = target.targetId;
         const allegation = get(
           "SELECT * FROM moderation_reports WHERE reporter_id = ? AND target_type = ? AND target_id = ? AND reason = ?",
           input.reporterId,
           input.targetType,
-          input.targetId,
+          canonicalTargetId,
           input.reason,
         );
         if (allegation) {

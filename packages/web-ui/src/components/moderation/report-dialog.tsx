@@ -13,6 +13,7 @@ import {
 import {
   createModerationIdempotencyKey,
   parseModerationReportReceipt,
+  remainingReportNoteCharacters,
   validateReportDraft,
   type ModerationReportReceipt,
 } from "../../lib/moderation-state.ts";
@@ -78,7 +79,19 @@ export function ReportDialog({
 
   const urgent = isUrgentSafetyReason(reason);
   const isPlagiarismReason = reason === "copyright_or_privacy";
-  const remaining = Math.max(0, MODERATION_MAX_NOTE_LENGTH - note.length);
+  const remaining = remainingReportNoteCharacters({
+    reason,
+    note,
+    ...(isPlagiarismReason
+      ? {
+          plagiarismClaim: {
+            claimantRole,
+            originalWorkTitle,
+            originalSource,
+          },
+        }
+      : {}),
+  });
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -327,7 +340,7 @@ export function ReportDialog({
                 }
                 onChange={(e) => setNote(e.target.value)}
               />
-              <span className="nw-mod-counter">
+              <span className="nw-mod-counter" data-testid="moderation-note-counter">
                 {copy.noteCounterLabel(remaining)}
               </span>
             </div>
