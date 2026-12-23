@@ -1,0 +1,145 @@
+.nw-report-trigger-root {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.nw-report-trigger-btn {
+  appearance: none;
+  background: transparent;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-pill);
+  color: var(--t2);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  padding: var(--space-1) var(--space-3);
+  transition: border-color 150ms ease, color 150ms ease, background-color 150ms ease;
+}
+
+.nw-report-trigger-btn:hover,
+.nw-report-trigger-btn:focus-visible {
+  border-color: var(--ink);
+  color: var(--ink);
+  background-color: var(--paper-2);
+}
+
+.nw-report-submitted-badge {
+  color: var(--t2);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.nw-report-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-float);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background: rgb(0 0 0 / 48%);
+}
+
+.nw-report-dialog {
+  width: min(100%, 28rem);
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-panel);
+  padding: var(--space-6);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 24%);
+}
+
+.nw-report-dialog-title {
+  margin: 0 0 var(--space-2);
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.nw-report-dialog-subtitle {
+  margin: 0 0 var(--space-4);
+  color: var(--t2);
+  font-size: 0.875rem;
+  line-height: 1.55;
+}
+
+.nw-report-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.nw-report-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.nw-report-label {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.nw-report-select,
+.nw-report-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: var(--field);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.875rem;
+  padding: var(--space-2) var(--space-3);
+}
+
+.nw-report-textarea {
+  resize: vertical;
+  min-height: 5.5rem;
+}
+
+.nw-report-error {
+  margin: 0;
+  color: var(--accent-text);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.nw-report-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.nw-report-cancel-btn,
+.nw-report-submit-btn {
+  appearance: none;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.875rem;
+  padding: var(--space-2) var(--space-4);
+}
+
+.nw-report-cancel-btn {
+  background: transparent;
+  border: 1px solid var(--line-2);
+  color: var(--ink);
+}
+
+.nw-report-submit-btn {
+  background: var(--ink);
+  border: 1px solid var(--ink);
+  color: var(--paper);
+}
+
+.nw-report-submit-btn:disabled,
+.nw-report-cancel-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}

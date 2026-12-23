@@ -1,0 +1,114 @@
+.nw-recovery-banner {
+  border: 1px solid var(--line);
+  background: var(--paper-2);
+  color: var(--ink);
+  padding: 1.125rem 1.25rem;
+  margin-bottom: 1.25rem;
+  display: grid;
+  gap: 0.875rem;
+  font-family: var(--f-ss);
+}
+
+.nw-recovery-banner--uncertain {
+  border-color: var(--or);
+}
+
+.nw-recovery-banner__head {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.nw-recovery-banner__title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.nw-recovery-banner__sub {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.55;
+  color: var(--t2);
+}
+
+.nw-recovery-banner__meta {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  gap: 0.5rem 1rem;
+  padding: 0.625rem 0.75rem;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+
+.nw-recovery-banner__meta-item {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.nw-recovery-banner__meta-item dt {
+  font-size: 0.72rem;
+  color: var(--t2);
+}
+
+.nw-recovery-banner__meta-item dd {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 500;
+}
+
+.nw-recovery-banner__excerpt {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.nw-recovery-banner__excerpt-label {
+  font-size: 0.74rem;
+  color: var(--t2);
+}
+
+.nw-recovery-banner__excerpt-body {
+  margin: 0;
+  padding: 0.625rem 0.75rem;
+  background: var(--paper);
+  border-left: 2px solid var(--or);
+  font-family: var(--f-zh);
+  font-size: 0.88rem;
+  line-height: 1.65;
+}
+
+.nw-recovery-banner__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.nw-recovery-banner__btn {
+  min-height: 2.25rem;
+  padding: 0.45rem 0.9rem;
+  font-size: 0.82rem;
+  font-family: var(--f-ss);
+  cursor: pointer;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.nw-recovery-banner__btn--primary {
+  background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
+}
+
+.nw-recovery-banner__btn--ghost {
+  background: transparent;
+  color: var(--t2);
+}
+
+.nw-recovery-banner__note {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--t2);
+}

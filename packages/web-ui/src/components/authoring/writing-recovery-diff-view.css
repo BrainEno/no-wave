@@ -1,0 +1,133 @@
+.nw-rec-diff {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  background: var(--paper-2);
+  color: var(--ink);
+  font-family: var(--f-ss);
+}
+
+.nw-rec-diff__head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.nw-rec-diff__title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.nw-rec-diff__relation {
+  padding: 2px var(--space-2);
+  border: 1px solid var(--line-2);
+  font-size: 0.75rem;
+  color: var(--t2);
+  background: var(--paper);
+}
+
+.nw-rec-diff__relation--diverged,
+.nw-rec-diff__relation--server_ahead {
+  border-color: var(--or);
+  color: var(--accent-text);
+}
+
+.nw-rec-diff__empty,
+.nw-rec-diff__truncated {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--t2);
+}
+
+.nw-rec-diff__block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.nw-rec-diff__subhead {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--t2);
+  font-weight: 600;
+}
+
+.nw-rec-diff__fields {
+  margin: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.nw-rec-diff__field-row {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+
+.nw-rec-diff__field-row dt {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.nw-rec-diff__field-row dd {
+  margin: 0;
+  display: grid;
+  gap: var(--space-1);
+  font-size: 0.84rem;
+}
+
+.nw-rec-diff__val span {
+  color: var(--t2);
+  font-size: 0.76rem;
+}
+
+.nw-rec-diff__hunks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.nw-rec-diff__hunk {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+}
+
+.nw-rec-diff__hunk--added {
+  border-left-color: var(--ok);
+}
+
+.nw-rec-diff__hunk--removed,
+.nw-rec-diff__hunk--modified {
+  border-left-color: var(--or);
+}
+
+.nw-rec-diff__kind {
+  font-size: 0.72rem;
+  color: var(--t2);
+  font-weight: 600;
+}
+
+.nw-rec-diff__text {
+  margin: 0;
+  font-family: var(--f-zh);
+  font-size: 0.88rem;
+  line-height: 1.6;
+}
+
+.nw-rec-diff__text--server {
+  color: var(--t2);
+}
