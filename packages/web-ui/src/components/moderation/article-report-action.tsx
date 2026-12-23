@@ -1,5 +1,3 @@
-"use client";
-
 import { useState } from "react";
 import { getModerationCopy, type ModerationLocale } from "@/lib/moderation-copy.ts";
 import { ReportDialog } from "./report-dialog.tsx";

@@ -95,7 +95,7 @@ test("real /write editor restores title, summary, work type, and Lexical body ve
   await page
     .getByRole("textbox", { name: "摘要", exact: true })
     .fill("一段验证全字段恢复的真实摘要。");
-  await page.getByLabel("作品类型", { exact: true }).selectOption("poetry");
+  await page.getByLabel("作品类型").selectOption("poetry");
   await page
     .getByLabel("作品正文", { exact: true })
     .fill("第一行真实正文，验证 Lexical 编辑器状态完整恢复。");
@@ -125,9 +125,7 @@ test("real /write editor restores title, summary, work type, and Lexical body ve
   await expect(
     page.getByRole("textbox", { name: "摘要", exact: true }),
   ).toHaveValue("一段验证全字段恢复的真实摘要。");
-  await expect(page.getByLabel("作品类型", { exact: true })).toHaveValue(
-    "poetry",
-  );
+  await expect(page.getByLabel("作品类型")).toHaveValue("poetry");
   await expect(page.getByLabel("作品正文")).toContainText(
     "第一行真实正文，验证 Lexical 编辑器状态完整恢复。",
   );

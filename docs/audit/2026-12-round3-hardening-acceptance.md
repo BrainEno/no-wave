@@ -1,6 +1,6 @@
 # Round 3 Hardening & Stage 2 Production Integration Acceptance Record
 
-Status: Active
+Status: active
 
 - **Branch**: `arena/round3-remaining-issues-hardening`
 - **Pull Request**: `#486`
