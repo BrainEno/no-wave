@@ -35,7 +35,7 @@ pnpm verify:publish
 
 For full troubleshooting, Bun runtime instructions, Docker PostgreSQL setup, environment variables, and reset procedures, see:
 
-- [Local Development & Verification Guide](docs/development/local-development.md)
+- [Local Development & Verification Guide](docs/development/local-development.md) (including [Publishing visibility without mail](docs/development/local-development.md#41-publishing-visibility-without-mail))
 - [Configuration Inventory](docs/operations/configuration-inventory.md)
 - [One Portable Command (Plain Node.js Stack)](docs/operations/portable-stack.md)
 

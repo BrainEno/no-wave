@@ -35,7 +35,7 @@ pnpm verify:publish
 
 完整的排错步骤、Bun 运行时说明、Docker PostgreSQL 集成测试、环境变量清单与重置命令请查阅：
 
-- [本地开发与验证指南](docs/development/local-development.md)
+- [本地开发与验证指南](docs/development/local-development.md)（含[无邮件场景下的发布可见性说明](docs/development/local-development.md#41-publishing-visibility-without-mail)）
 - [配置清单（Configuration Inventory）](docs/operations/configuration-inventory.md)
 - [单命令可移植 Node.js 启动栈](docs/operations/portable-stack.md)
 
