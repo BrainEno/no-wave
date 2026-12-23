@@ -145,7 +145,7 @@ When `NOTION_IMPORT_JOBS_ENABLED=true` and `NOTION_IMPORT_WORKER_ENABLED=true`, 
 | `NOTION_IMPORT_WORKER_POLL_INTERVAL_MS` | `50..60000` (default `2000`) | Idle polling interval between claim attempts (wake-on-enqueue bypasses wait). |
 | `NOTION_IMPORT_WORKER_SWEEP_INTERVAL_MS` | `200..120000` (default `10000`) | Periodic lease-expiry recovery and status-retention sweep cadence. |
 | `NOTION_IMPORT_WORKER_LEASE_MS` | `1000..300000` (default `60000`) | Per-claim lease TTL; heartbeats renew at `max(250ms, leaseMs / 3)`. |
-| `NOTION_IMPORT_WORKER_MAX_ATTEMPTS` | `1..10` (default `3`) | Maximum execution attempts before moving a job to `dead_letter`. |
+| `NOTION_IMPORT_WORKER_MAX_ATTEMPTS` (or `NOTION_IMPORT_JOB_MAX_ATTEMPTS`, default `1`, when the in-process worker is off) | `1..10` (default `3`) | Maximum execution attempts before moving a job to `dead_letter`. |
 | `NOTION_IMPORT_WORKER_BACKOFF_BASE_MS` | `50..60000` (default `1000`) | Base exponential backoff delay for retryable failures. |
 | `NOTION_IMPORT_WORKER_BACKOFF_MAX_MS` | `base..300000` (default `30000`) | Cap for exponential retry and database-outage backoff. |
 | `NOTION_IMPORT_WORKER_SHUTDOWN_GRACE_MS` | `100..60000` (default `5000`) | Cooperative wait for in-flight jobs before aborting and releasing leases cleanly. |

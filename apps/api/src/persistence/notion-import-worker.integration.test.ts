@@ -283,7 +283,10 @@ for (const provider of ["sqlite", "postgres"] as const) {
     worker.start();
     t.after(async () => { await worker.stop(); });
 
-    await waitFor(async () => (await f.store.getMyNotionImportJob({ actorId: f.actorId, jobId: job.id }))?.state === "succeeded");
+    await waitFor(async () => {
+      const current = await f.store.getMyNotionImportJob({ actorId: f.actorId, jobId: job.id });
+      return current?.state === "succeeded" && worker.snapshot().succeededTotal === 1;
+    });
     assert.ok(backgroundFailures.includes("notion_import_worker"));
     assert.equal(worker.snapshot().abnormalExitsTotal, 0);
     assert.equal(worker.snapshot().succeededTotal, 1);
