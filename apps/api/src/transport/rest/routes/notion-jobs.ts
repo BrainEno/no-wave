@@ -89,6 +89,7 @@ export async function handleNotionJobRoutes(ctx: RestRouteContext): Promise<bool
     }
     const status = await notionJobs.start({ actorId, bundle: body.value.bundle, planToken: body.value.planToken,
       idempotencyKey: request.headers["idempotency-key"] });
+    ctx.onNotionJobEnqueued?.();
     response.setHeader("location", `/api/v1/imports/notion/jobs/${status.id}`);
     if (status.state === "queued" || status.state === "running") response.setHeader("retry-after", "2");
     sendJson(response, 202, { data: status });

@@ -95,7 +95,7 @@ export const persistencePortMethods = Object.freeze({
     "listAccountLifecycleAudit", "findAccountLifecycleReceipt", "markAccountLifecycleReceipt", "purgeExpiredAccountLifecycleAudit",
   ] as const),
   imports: Object.freeze(["getExternalContentLink", "upsertExternalContentLink", "listExternalContentLinks", "getImportPlanGeneration", "commitNotionImportWork"] as const),
-  notionJobs: Object.freeze(["findMyNotionImportJobRequest", "readNextNotionImportJobInput", "enqueueNotionImportJob", "getMyNotionImportJob", "listMyNotionImportJobs", "cancelNotionImportJob", "claimNotionImportJob", "heartbeatNotionImportJob", "finishNotionImportJob", "sweepNotionImportJobs", "notionImportJobBacklog"] as const),
+  notionJobs: Object.freeze(["findMyNotionImportJobRequest", "readNextNotionImportJobInput", "enqueueNotionImportJob", "getMyNotionImportJob", "listMyNotionImportJobs", "cancelNotionImportJob", "claimNotionImportJob", "heartbeatNotionImportJob", "finishNotionImportJob", "retryOrDeadLetterNotionImportJob", "releaseNotionImportJobOnShutdown", "replayDeadLetterNotionImportJob", "sweepNotionImportJobs", "notionImportJobBacklog"] as const),
   rateLimits: Object.freeze(["consumeRateLimit"] as const),
   outbox: Object.freeze([
     "claimOutboxEvents", "markOutboxDelivered", "rescheduleOutboxEvent", "outboxBacklog",

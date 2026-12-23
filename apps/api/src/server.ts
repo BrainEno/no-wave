@@ -20,11 +20,15 @@ import { HttpCollectionAdmission, httpCollectionAdmissionSettings } from "./infr
 import { createHttpLifecycle } from "./infrastructure/http-lifecycle.ts";
 import { apiHttpSettings, readinessSettings, shutdownSettings } from "./infrastructure/service-settings.ts";
 import { isMainModule } from "./infrastructure/entrypoint.ts";
-import { notionJobSettings } from "./infrastructure/notion-job-settings.ts";
+import { notionJobSettings, notionWorkerSettings } from "./infrastructure/notion-job-settings.ts";
+import { createNotionJobService, type NotionJobImageCopier } from "./application/notion-job-service.ts";
+import { createNotionImportWorker, type NotionImportWorker } from "./application/notion-import-worker.ts";
+import { buildNotionBacklogObservabilitySnapshot, buildUnavailableNotionObservabilitySnapshot, formatNotionImportPrometheusMetrics } from "./application/notion-import-metrics.ts";
+import { fetchNotionImage } from "./infrastructure/notion-image-fetch.ts";
 import { guardProcessFailures } from "./infrastructure/process-failures.ts";
 import { createStartupDeadline } from "./infrastructure/startup-deadline.ts";
 
-const apiRuntimes = new WeakMap<Server, { lifecycle: ReturnType<typeof createHttpLifecycle>; readiness: ReturnType<typeof createApiReadiness>; collections: HttpCollectionAdmission; closeImportRequests(): void; drainImportRequests(): Promise<void> }>();
+const apiRuntimes = new WeakMap<Server, { lifecycle: ReturnType<typeof createHttpLifecycle>; readiness: ReturnType<typeof createApiReadiness>; collections: HttpCollectionAdmission; closeImportRequests(): void; drainImportRequests(): Promise<void>; notionWorker: NotionImportWorker | null }>();
 
 /** REST is the only business HTTP transport exposed by this API. */
 export function createApiServer({
@@ -34,6 +38,8 @@ export function createApiServer({
   logger = writeStructuredLog,
   observability: suppliedObservability = null,
   mediaAssets = null,
+  notionWorker: suppliedNotionWorker = null,
+  copyNotionImage,
 }: {
   env?: NodeJS.ProcessEnv;
   store?: PersistenceAdapterContract | null;
@@ -41,6 +47,8 @@ export function createApiServer({
   logger?: typeof writeStructuredLog;
   observability?: ReturnType<typeof createHttpObservability> | null;
   mediaAssets?: ReturnType<typeof createMediaAssetService> | null;
+  notionWorker?: NotionImportWorker | null;
+  copyNotionImage?: NotionJobImageCopier;
 } = {}) {
   const observability = suppliedObservability ?? createHttpObservability({ logger });
   // Audit F-22: the cleanup sweeps and the deletion notices are background work,
@@ -68,6 +76,50 @@ export function createApiServer({
   // cannot keep an observation alive.
   const observations = new WeakMap<IncomingMessage, ReturnType<typeof observability.beginRequest>>();
   const collections = new HttpCollectionAdmission(httpCollectionAdmissionSettings(env));
+  const workerSettings = notionWorkerSettings(env);
+  const jobSettings = notionJobSettings(env);
+  const resolvedCopyNotionImage: NotionJobImageCopier = copyNotionImage ?? (async (url, previousSrc, ownerId) => {
+    if (!mediaAssets) return { ok: false, reason: "media storage is not configured" };
+    const fetched = await fetchNotionImage(url);
+    if (!fetched.ok) return fetched;
+    try {
+      const reuseId = /^\/api\/media\/([0-9a-f-]{36})$/i.exec(previousSrc ?? "")?.[1];
+      const asset = await mediaAssets.upload({ ownerId, bytes: fetched.bytes, contentType: fetched.contentType,
+        ...(reuseId ? { reuseId } : {}) });
+      return { ok: true, src: asset.src };
+    } catch { return { ok: false, reason: "image could not be validated or stored" }; }
+  });
+  let notionWorker: NotionImportWorker | null = suppliedNotionWorker;
+  if (!notionWorker && services && jobSettings && workerSettings.enabled) {
+    const workerJobs = createNotionJobService({ store: services, deps: services, env });
+    if (workerJobs) {
+      notionWorker = createNotionImportWorker({
+        jobs: workerJobs,
+        store: services,
+        deps: services,
+        settings: workerSettings,
+        copyImage: resolvedCopyNotionImage,
+        logger: entry => logger(entry),
+        onBackgroundFailure,
+      });
+    }
+  }
+  let fallbackNotionMetricsFailures = 0;
+  async function renderNotionMetrics(): Promise<string> {
+    if (notionWorker) return notionWorker.renderMetrics();
+    if (!services || !jobSettings) return "";
+    try {
+      const backlog = await services.notionImportJobBacklog();
+      return formatNotionImportPrometheusMetrics(
+        buildNotionBacklogObservabilitySnapshot(backlog, Date.now(), undefined, undefined, fallbackNotionMetricsFailures),
+      );
+    } catch {
+      fallbackNotionMetricsFailures += 1;
+      return formatNotionImportPrometheusMetrics(
+        buildUnavailableNotionObservabilitySnapshot({ telemetryCollectionFailures: fallbackNotionMetricsFailures }),
+      );
+    }
+  }
   const handleRest = createRestHandler({
     collectionAdmission: collections,
     services,
@@ -76,6 +128,7 @@ export function createApiServer({
     onMailDelivery: observability.observeMailDelivery,
     onBackgroundFailure,
     onRouteMatched: (request, routeId) => observations.get(request)?.assignRoute(routeId),
+    onNotionJobEnqueued: () => notionWorker?.notify(),
   });
 
   const readiness = createApiReadiness({ services, env });
@@ -139,7 +192,7 @@ export function createApiServer({
           "content-type": "text/plain; version=0.0.4; charset=utf-8",
           "cache-control": "no-store",
         });
-        response.end(observability.renderMetrics() + collections.renderMetrics() + await readiness.renderMetrics());
+        response.end(observability.renderMetrics() + collections.renderMetrics() + await readiness.renderMetrics() + await renderNotionMetrics());
         return;
       }
       if (probeMethod && pathname === "/ready") {
@@ -204,8 +257,9 @@ export function createApiServer({
     protocol.clientError(error, socket as unknown as import("node:net").Socket);
   });
   const lifecycle = createHttpLifecycle(server, { env, log: logger });
-  apiRuntimes.set(server, { lifecycle, readiness, collections, closeImportRequests: handleRest.close, drainImportRequests: handleRest.drain });
-  server.once("close", () => { readiness.close(); handleRest.close(); });
+  apiRuntimes.set(server, { lifecycle, readiness, collections, closeImportRequests: handleRest.close, drainImportRequests: handleRest.drain, notionWorker });
+  server.once("listening", () => { notionWorker?.start(); });
+  server.once("close", () => { readiness.close(); handleRest.close(); void notionWorker?.stop(); });
   return server;
 }
 
@@ -219,14 +273,16 @@ export function shutdownApiServer(server: Server, {
   runtime.closeImportRequests();
   return runtime.lifecycle.stop([
     { name: "readiness", close: runtime.readiness.close },
+    { name: "notion-worker", close: () => runtime.notionWorker?.stop() },
     { name: "persistence", close: closePersistence },
     { name: "media", close: closeMedia },
-  ], signal, async () => { await Promise.all([runtime.collections.drain(), runtime.drainImportRequests()]); });
+  ], signal, async () => { await Promise.all([runtime.collections.drain(), runtime.drainImportRequests(), runtime.notionWorker?.stop()]); });
 }
 
 export async function runApiProcess(env: NodeJS.ProcessEnv = process.env): Promise<Server> {
   accessIssuerConfiguration(env);
   notionJobSettings(env);
+  notionWorkerSettings(env);
   apiHttpSettings(env);
   jsonCollectionOutputSettings(env);
   collectionReadTimeout(env);

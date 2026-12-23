@@ -195,6 +195,9 @@
     "claimNotionImportJob",
     "heartbeatNotionImportJob",
     "finishNotionImportJob",
+    "retryOrDeadLetterNotionImportJob",
+    "releaseNotionImportJobOnShutdown",
+    "replayDeadLetterNotionImportJob",
     "sweepNotionImportJobs",
     "notionImportJobBacklog",
     "consumeRateLimit",
@@ -385,6 +388,9 @@
         "claimNotionImportJob",
         "heartbeatNotionImportJob",
         "finishNotionImportJob",
+        "retryOrDeadLetterNotionImportJob",
+        "releaseNotionImportJobOnShutdown",
+        "replayDeadLetterNotionImportJob",
         "sweepNotionImportJobs",
         "notionImportJobBacklog"
       ]
@@ -613,6 +619,9 @@
         "claimNotionImportJob",
         "heartbeatNotionImportJob",
         "finishNotionImportJob",
+        "retryOrDeadLetterNotionImportJob",
+        "releaseNotionImportJobOnShutdown",
+        "replayDeadLetterNotionImportJob",
         "sweepNotionImportJobs",
         "notionImportJobBacklog"
       ]

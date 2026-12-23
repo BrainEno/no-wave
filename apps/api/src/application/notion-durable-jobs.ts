@@ -7,6 +7,9 @@ import type { EncryptedNotionJobPayload } from "./notion-import-job-payload.ts";
 import type { PersistenceResult } from "./persistence-ports.ts";
 
 export const NOTION_JOB_LEASE_MS = 60_000;
+export const NOTION_JOB_MIN_LEASE_MS = 1_000;
+export const NOTION_JOB_MAX_LEASE_MS = 300_000;
+export const NOTION_JOB_MAX_ATTEMPTS_LIMIT = 10;
 export const NOTION_JOB_STATUS_RETENTION_MS = 24 * 60 * 60 * 1000;
 export const NOTION_JOB_MAX_STORED_BYTES = 12 * 1024 * 1024;
 export const NOTION_JOB_OWNER_ACTIVE_LIMIT = 2;
@@ -16,8 +19,8 @@ export const NOTION_JOB_GLOBAL_ROW_LIMIT = 1000;
 export const NOTION_JOB_OWNER_BYTE_LIMIT = 24 * 1024 * 1024;
 export const NOTION_JOB_GLOBAL_BYTE_LIMIT = 64 * 1024 * 1024;
 export const NOTION_JOB_MAX_REPORT_BYTES = 128 * 1024;
-export const NOTION_JOB_STATES = ["queued", "running", "succeeded", "failed", "cancelled", "interrupted", "expired"] as const;
-export type NotionJobState = NotionImportJob["state"] | "cancelled" | "interrupted" | "expired";
+export const NOTION_JOB_STATES = ["queued", "running", "succeeded", "failed", "cancelled", "interrupted", "expired", "dead_letter"] as const;
+export type NotionJobState = NotionImportJob["state"] | "cancelled" | "interrupted" | "expired" | "dead_letter";
 export type NotionJobFence = { jobId: string; ownerId: string; leaseToken: string; notAfter?: number };
 export type SafeNotionJobReport = {
   summary: Record<NotionImportAction, number>;
@@ -32,10 +35,30 @@ export type NotionJobStatus = {
 export type NotionJobPayload = { keyId: string; bundle: EncryptedNotionJobPayload; plan: EncryptedNotionJobPayload };
 export type EnqueueNotionJob = {
   id: string; ownerId: string; requestKeyHash: string; fingerprint: string;
-  payload: NotionJobPayload; expiresAt: number; total: number;
+  payload: NotionJobPayload; expiresAt: number; total: number; maxAttempts?: number;
 };
-export type ClaimedNotionJob = { status: NotionJobStatus; fence: NotionJobFence; payload: string };
+export type ClaimedNotionJob = {
+  status: NotionJobStatus; fence: NotionJobFence; payload: string;
+  attemptCount: number; maxAttempts: number; recoveredCount: number;
+};
 export type NotionJobInputSnapshot = { id: string; ownerId: string; expiresAt: number; total: number; fingerprint: string; payload: string };
+export type NotionJobSweepResult = {
+  expiredQueued: number;
+  expiredLeases: number;
+  recoveredLeases: number;
+  deadLetteredLeases: number;
+  interruptedLeases: number;
+  prunedStatuses: number;
+};
+export type NotionJobRetryOutcome = {
+  action: "requeued" | "dead_lettered" | "lost";
+  attemptCount: number;
+  maxAttempts: number;
+  nextAttemptAt: number | null;
+};
+export type NotionJobShutdownReleaseOutcome = {
+  action: "requeued" | "interrupted" | "lost";
+};
 export type NotionJobsPersistencePort = {
   findMyNotionImportJobRequest(input: { actorId: string; requestKey: string }): PersistenceResult<NotionJobStatus | null>;
   readNextNotionImportJobInput(input: { afterId?: string }): PersistenceResult<NotionJobInputSnapshot | null>;
@@ -43,10 +66,13 @@ export type NotionJobsPersistencePort = {
   getMyNotionImportJob(input: { actorId: string; jobId: string }): PersistenceResult<NotionJobStatus | null>;
   listMyNotionImportJobs(input: { actorId: string; limit?: number }): PersistenceResult<NotionJobStatus[]>;
   cancelNotionImportJob(input: { actorId: string; jobId: string }): PersistenceResult<NotionJobStatus | null>;
-  claimNotionImportJob(): PersistenceResult<ClaimedNotionJob | null>;
-  heartbeatNotionImportJob(input: { fence: NotionJobFence; report?: SafeNotionJobReport }): PersistenceResult<boolean>;
+  claimNotionImportJob(input?: { leaseMs?: number }): PersistenceResult<ClaimedNotionJob | null>;
+  heartbeatNotionImportJob(input: { fence: NotionJobFence; report?: SafeNotionJobReport; leaseMs?: number }): PersistenceResult<boolean>;
   finishNotionImportJob(input: { fence: NotionJobFence; state: "succeeded" | "failed" | "interrupted"; report?: SafeNotionJobReport }): PersistenceResult<boolean>;
-  sweepNotionImportJobs(): PersistenceResult<void>;
+  retryOrDeadLetterNotionImportJob(input: { fence: NotionJobFence; errorCode: string; backoffMs: number; report?: SafeNotionJobReport }): PersistenceResult<NotionJobRetryOutcome>;
+  releaseNotionImportJobOnShutdown(input: { fence: NotionJobFence; report?: SafeNotionJobReport }): PersistenceResult<NotionJobShutdownReleaseOutcome>;
+  replayDeadLetterNotionImportJob(input: { jobId: string; actorId?: string; resetAttempts?: boolean }): PersistenceResult<NotionJobStatus | null>;
+  sweepNotionImportJobs(): PersistenceResult<NotionJobSweepResult>;
   notionImportJobBacklog(): PersistenceResult<NotionJobBacklog>;
 };
 const ERRORS = {
@@ -70,6 +96,7 @@ const ACTIONS: readonly NotionImportAction[] = ["create", "update", "skip", "ref
 const ISSUE_CODES = new Set<string>(INTERCHANGE_ISSUE_CODES);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HASH = /^[a-f0-9]{64}$/;
+const ERROR_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 export const emptyNotionJobSummary = (): SafeNotionJobReport["summary"] => ({ create: 0, update: 0, skip: 0, refused: 0, failed: 0 });
 
 export function notionJobHash(value: string): string {
@@ -90,6 +117,26 @@ export function validNotionJobKeyId(id: unknown): id is string {
 }
 export function validNotionJobId(id: unknown): id is string {
   return typeof id === "string" && UUID.test(id);
+}
+export function normalizeNotionJobLeaseMs(leaseMs?: number): number {
+  const value = leaseMs ?? NOTION_JOB_LEASE_MS;
+  if (!Number.isSafeInteger(value) || value < NOTION_JOB_MIN_LEASE_MS || value > NOTION_JOB_MAX_LEASE_MS) {
+    throw new NotionJobError("IMPORT_JOB_INPUT_INVALID");
+  }
+  return value;
+}
+export function normalizeNotionJobMaxAttempts(maxAttempts?: number): number {
+  const value = maxAttempts ?? 1;
+  if (!Number.isSafeInteger(value) || value < 1 || value > NOTION_JOB_MAX_ATTEMPTS_LIMIT) {
+    throw new NotionJobError("IMPORT_JOB_INPUT_INVALID");
+  }
+  return value;
+}
+export function normalizeNotionJobErrorCode(code: string): string {
+  if (typeof code !== "string" || !ERROR_CODE.test(code)) {
+    throw new NotionJobError("IMPORT_JOB_INPUT_INVALID");
+  }
+  return code;
 }
 export function assertNotionJobFence(fence: NotionJobFence): void {
   if (!fence || !validNotionJobId(fence.jobId) || !validNotionJobId(fence.leaseToken)) throw new NotionJobError("IMPORT_JOB_LEASE_LOST");
@@ -147,6 +194,7 @@ export function notionJobReportSucceeded(report: SafeNotionJobReport, total: num
 }
 export function encodeNotionJobInput(input: EnqueueNotionJob): string {
   assertNotionJobOwner(input.ownerId);
+  normalizeNotionJobMaxAttempts(input.maxAttempts);
   if (!validNotionJobId(input.id) || !HASH.test(input.requestKeyHash) || !HASH.test(input.fingerprint) ||
       !Number.isSafeInteger(input.total) || input.total < 0 || input.total > 200 || !Number.isSafeInteger(input.expiresAt)) {
     throw new NotionJobError("IMPORT_JOB_INPUT_INVALID");
@@ -210,7 +258,9 @@ export function notionJobStatus(row: JobRow): NotionJobStatus {
   const total = statusInteger(row.total, 200), completed = statusInteger(row.completed, total);
   const createdAt = statusInteger(row.created_at), updatedAt = statusInteger(row.updated_at);
   const expiresAt = statusInteger(row.expires_at), retainUntil = statusInteger(row.retain_until);
-  if (!expiresAt || !retainUntil || (report?.pages.length ?? 0) !== completed || state === "queued" && completed !== 0 ||
+  const attemptCount = row.attempt_count === undefined ? 0 : statusInteger(row.attempt_count, 100);
+  if (!expiresAt || !retainUntil || (report?.pages.length ?? 0) !== completed ||
+      (state === "queued" && completed !== 0 && attemptCount === 0) ||
       state === "succeeded" && (!report || !notionJobReportSucceeded(report, total))) throw new Error("Stored import job status is invalid.");
   return {
     id: row.id, state, completed, total, createdAt, updatedAt, expiresAt, retainUntil,
@@ -222,20 +272,33 @@ export function claimedNotionJob(row: JobRow): ClaimedNotionJob {
   if (typeof row.payload !== "string" || Buffer.byteLength(row.payload) > NOTION_JOB_MAX_STORED_BYTES || !validNotionJobId(row.lease_token)) {
     throw new Error("Stored import job input is invalid.");
   }
-  return { status: notionJobStatus(row), fence: { jobId: String(row.id), ownerId: String(row.owner_id), leaseToken: row.lease_token },
+  const attemptCount = row.attempt_count === undefined ? 1 : statusInteger(row.attempt_count, 100);
+  const maxAttempts = row.max_attempts === undefined ? 1 : statusInteger(row.max_attempts, NOTION_JOB_MAX_ATTEMPTS_LIMIT);
+  const recoveredCount = row.recovered_count === undefined ? 0 : statusInteger(row.recovered_count, 100);
+  return {
+    status: notionJobStatus(row),
+    fence: { jobId: String(row.id), ownerId: String(row.owner_id), leaseToken: row.lease_token },
     // Parse only AFTER the claim commits: malformed ciphertext must fail once, not poison the queue head.
-    payload: row.payload };
+    payload: row.payload,
+    attemptCount,
+    maxAttempts,
+    recoveredCount,
+  };
 }
 
 export type NotionJobBacklog = {
   states: Record<NotionJobState, number>; inputBytes: number; oldestQueuedAgeMs: number;
   overdueInputs: number; overdueLeases: number; overdueStatuses: number;
+  longestRunningAgeMs?: number; totalRetries?: number; totalRecoveries?: number;
 };
 /** A bounded operational snapshot, deliberately containing no account/job/source identifiers. */
 export function notionJobBacklog(rows: readonly Record<string, unknown>[], now: number): NotionJobBacklog {
   if (!Number.isSafeInteger(now) || now < 0 || rows.length > NOTION_JOB_GLOBAL_ROW_LIMIT) throw new Error("Invalid import job backlog.");
-  const states: NotionJobBacklog["states"] = { queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, interrupted: 0, expired: 0 };
+  const states: NotionJobBacklog["states"] = {
+    queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, interrupted: 0, expired: 0, dead_letter: 0,
+  };
   let inputBytes = 0, oldestQueuedAgeMs = 0, overdueInputs = 0, overdueLeases = 0, overdueStatuses = 0;
+  let longestRunningAgeMs = 0, totalRetries = 0, totalRecoveries = 0;
   for (const row of rows) {
     const state = row.state as NotionJobState;
     if (!(NOTION_JOB_STATES as readonly unknown[]).includes(state)) throw new Error("Invalid import job backlog.");
@@ -244,16 +307,27 @@ export function notionJobBacklog(rows: readonly Record<string, unknown>[], now: 
     states[state] += 1;
     inputBytes += bytes;
     const active = state === "queued" || state === "running";
-    if (state === "queued") oldestQueuedAgeMs = Math.max(oldestQueuedAgeMs, now - created);
+    if (state === "queued") oldestQueuedAgeMs = Math.max(oldestQueuedAgeMs, Math.max(0, now - created));
     if (active && expires <= now) overdueInputs += 1;
     if (state === "running") {
       const lease = Number(row.lease_expires_at);
       if (!Number.isSafeInteger(lease) || lease <= 0) throw new Error("Invalid import job backlog.");
       if (lease <= now) overdueLeases += 1;
+      const updated = row.updated_at !== undefined ? Number(row.updated_at) : created;
+      if (Number.isSafeInteger(updated) && updated >= 0) {
+        longestRunningAgeMs = Math.max(longestRunningAgeMs, Math.max(0, now - updated));
+      }
     }
     if (!active && retain <= now) overdueStatuses += 1;
+    const attempts = row.attempt_count !== undefined ? Number(row.attempt_count) : 0;
+    if (Number.isSafeInteger(attempts) && attempts > 1) totalRetries += attempts - 1;
+    const recovered = row.recovered_count !== undefined ? Number(row.recovered_count) : 0;
+    if (Number.isSafeInteger(recovered) && recovered > 0) totalRecoveries += recovered;
   }
-  return { states, inputBytes, oldestQueuedAgeMs, overdueInputs, overdueLeases, overdueStatuses };
+  return {
+    states, inputBytes, oldestQueuedAgeMs, overdueInputs, overdueLeases, overdueStatuses,
+    longestRunningAgeMs, totalRetries, totalRecoveries,
+  };
 }
 
 /** Reports are append-only acknowledgements; a heartbeat may not rewrite earlier outcomes. */
@@ -263,4 +337,28 @@ export function assertNotionJobProgress(row: Record<string, unknown>, next: Safe
       (prior && JSON.stringify(next.pages.slice(0, prior.pages.length)) !== JSON.stringify(prior.pages))) {
     throw new NotionJobError("IMPORT_JOB_INPUT_INVALID");
   }
+}
+
+/** Merge fresh retry pages with prior committed pages so idempotent skips keep prior outcomes. */
+export function mergeRetriedNotionJobReport(
+  prior: SafeNotionJobReport | null,
+  fresh: SafeNotionJobReport,
+): SafeNotionJobReport {
+  if (!prior || prior.pages.length === 0) return fresh;
+  const mergedPages = fresh.pages.map((page, index) => {
+    const prev = prior.pages[index];
+    if (
+      prev &&
+      page.action === "skip" &&
+      prev.articleId !== null &&
+      page.articleId === prev.articleId &&
+      prev.locale === page.locale
+    ) {
+      return { ...prev, ordinal: index + 1 };
+    }
+    return page;
+  });
+  const summary = emptyNotionJobSummary();
+  for (const page of mergedPages) summary[page.action] += 1;
+  return { summary, pages: mergedPages };
 }

@@ -33,6 +33,7 @@ export type RestRouteContext = {
   readonly mediaAssets: MediaAssetsPort | null;
   readonly notionJobs: NotionJobService | null;
   readonly notionPoller: NotionJobPoller | null;
+  readonly onNotionJobEnqueued?: (() => void) | null;
   readonly identity: ReturnType<typeof createIdentityService> | null;
   /**
    * The durable limiter, shared by the write and the read policies.

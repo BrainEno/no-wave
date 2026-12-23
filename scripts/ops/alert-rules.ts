@@ -33,6 +33,10 @@ export type TelemetrySnapshot = {
     queuedCount: number;
     oldestQueuedAgeMs: number;
     deadLetterCount: number;
+    longestRunningAgeMs?: number;
+    overdueLeasesCount?: number;
+    workerAbnormalExits?: number;
+    telemetryAvailable?: boolean;
   };
 };
 
@@ -88,7 +92,15 @@ export function createHealthySnapshot(timestampMs: number): TelemetrySnapshot {
     database: { healthy: true, p95QueryMs: 12 },
     outbox: { pendingCount: 2, oldestPendingAgeMs: 5_000, deadLetterCount: 0 },
     mail: { attemptedCount: 40, failedCount: 0 },
-    notionImport: { queuedCount: 0, oldestQueuedAgeMs: 0, deadLetterCount: 0 },
+    notionImport: {
+      queuedCount: 0,
+      oldestQueuedAgeMs: 0,
+      deadLetterCount: 0,
+      longestRunningAgeMs: 0,
+      overdueLeasesCount: 0,
+      workerAbnormalExits: 0,
+      telemetryAvailable: true,
+    },
   };
 }
 
@@ -245,6 +257,90 @@ export const DEFAULT_ALERT_RULES: readonly AlertRule[] = [
         threshold,
         unit: "ms",
         summary: `Oldest queued Notion import job ${Math.round(snapshot.notionImport.oldestQueuedAgeMs / 1000)}s old`,
+      };
+    },
+  },
+  {
+    id: "notion_import_queue_backlog",
+    title: "Durable Notion Import Queue Backlog High",
+    severity: "ticket",
+    forSamples: 2,
+    resolveSamples: 1,
+    runbookRef: "docs/operations/notion-import-jobs.md#monitoring-and-alerts",
+    evaluate(snapshot) {
+      const threshold = 25;
+      return {
+        breached:
+          snapshot.notionImport.telemetryAvailable !== false &&
+          snapshot.notionImport.queuedCount >= threshold,
+        observedValue: snapshot.notionImport.queuedCount,
+        threshold,
+        unit: "jobs",
+        summary: `${snapshot.notionImport.queuedCount} Notion import jobs queued`,
+      };
+    },
+  },
+  {
+    id: "notion_import_job_stuck",
+    title: "Durable Notion Import Job Stuck or Lease Overdue",
+    severity: "page",
+    forSamples: 2,
+    resolveSamples: 1,
+    runbookRef: "docs/operations/notion-import-jobs.md#monitoring-and-alerts",
+    evaluate(snapshot) {
+      const longestRunning = snapshot.notionImport.longestRunningAgeMs ?? 0;
+      const overdueLeases = snapshot.notionImport.overdueLeasesCount ?? 0;
+      const threshold = 180_000; // 3 minutes
+      const breached =
+        snapshot.notionImport.telemetryAvailable !== false &&
+        (overdueLeases >= 1 || longestRunning > threshold);
+      return {
+        breached,
+        observedValue: overdueLeases >= 1 ? overdueLeases : longestRunning,
+        threshold: overdueLeases >= 1 ? 1 : threshold,
+        unit: overdueLeases >= 1 ? "leases" : "ms",
+        summary:
+          overdueLeases >= 1
+            ? `${overdueLeases} overdue Notion import lease(s)`
+            : `Longest running Notion import job ${Math.round(longestRunning / 1000)}s`,
+      };
+    },
+  },
+  {
+    id: "notion_import_worker_abnormal_exit",
+    title: "Durable Notion Import Worker Abnormal Exit",
+    severity: "page",
+    forSamples: 1,
+    resolveSamples: 1,
+    runbookRef: "docs/operations/notion-import-jobs.md#monitoring-and-alerts",
+    evaluate(snapshot) {
+      const exits = snapshot.notionImport.workerAbnormalExits ?? 0;
+      return {
+        breached: exits >= 1,
+        observedValue: exits,
+        threshold: 1,
+        unit: "exits",
+        summary: `${exits} abnormal Notion import worker exit(s)`,
+      };
+    },
+  },
+  {
+    id: "notion_import_telemetry_unavailable",
+    title: "Durable Notion Import Telemetry Unavailable",
+    severity: "ticket",
+    forSamples: 2,
+    resolveSamples: 1,
+    runbookRef: "docs/operations/notion-import-jobs.md#monitoring-and-alerts",
+    evaluate(snapshot) {
+      const unavailable = snapshot.notionImport.telemetryAvailable === false;
+      return {
+        breached: unavailable,
+        observedValue: unavailable ? 0 : 1,
+        threshold: 1,
+        unit: "bool",
+        summary: unavailable
+          ? "Notion import telemetry collection failed (unavailable, not zero)"
+          : "Notion import telemetry available",
       };
     },
   },

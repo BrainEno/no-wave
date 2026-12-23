@@ -3,7 +3,7 @@ import type { Socket } from "node:net";
 import { safeErrorClass } from "../application/background-tasks.ts";
 import { shutdownSettings } from "./service-settings.ts";
 
-type ResourceName = "persistence" | "media" | "readiness" | "metrics";
+type ResourceName = "persistence" | "media" | "readiness" | "metrics" | "notion-worker";
 type Resource = { name: ResourceName; close: () => unknown };
 type OperationalLog = { level: "info" | "warn" | "error"; event: string; [key: string]: string | number | boolean };
 export type ShutdownReport = {

@@ -105,3 +105,12 @@ Status: active
 
 - `scripts/phase-gate-disposition.test.ts` 校验：phase-gates.md 中每条未勾选条目原文都出现在本文件中，且只出现一次；本文件不包含已经不存在的未勾选条目。
 - 若 phase-gates.md 中某条被勾选或改写，须同时更新本文件，否则测试失败。
+
+## Round 6 — Durable Notion Import Worker Runtime Integration (`#331`)
+
+- **Completed in Code & Automated Verification**:
+  - Wired `apps/api/src/application/notion-import-worker.ts` into the real API server lifecycle (`apps/api/src/server.ts`) with wake-on-enqueue, bounded concurrency, lease heartbeats, graceful shutdown lease release, bounded exponential-backoff retries, expired-lease recovery, and Dead-Letter Queue (`dead_letter`) + manual replay (`replayDeadLetterNotionImportJob` / `jobs:notion replay`).
+  - Added schema migrations (`0031_notion_import_worker_runtime.sql` SQLite / `0045_notion_import_worker_runtime.sql` PostgreSQL) with full dual-backend parity and repeatable fault-injection tests (`apps/api/src/persistence/notion-import-worker.integration.test.ts`).
+  - Wired real, secret-free runtime Prometheus metrics (`no_wave_notion_import_*`) into `/metrics` and executable alert rules/drills (`scripts/ops/alert-rules.ts`, `scripts/ops/alert-drill-runner.ts`), distinguishing unavailable telemetry from zero counts.
+- **Still Open for Production Host Sign-Off (Issue `#331` remains OPEN)**:
+  - Real production host deployment, key provisioning/rotation, live alert receiver handoff, and production traffic soak remain pending operator execution on the target host.

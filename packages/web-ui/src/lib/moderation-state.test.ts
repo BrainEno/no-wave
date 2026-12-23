@@ -23,6 +23,7 @@ import {
   parseModerationQueuePage,
   parseModerationReportReceipt,
   parsePlagiarismClaimNote,
+  maxSupplementalReportNoteLength,
   remainingReportNoteCharacters,
   serializePlagiarismClaimNote,
   serializeReportNote,
@@ -569,5 +570,55 @@ test("remainingReportNoteCharacters uses the exact serialized payload length sha
       note: "  广告刷屏  ",
     }),
     MODERATION_MAX_NOTE_LENGTH - 4,
+  );
+});
+
+test("maxSupplementalReportNoteLength matches remainingReportNoteCharacters and validateReportDraft at exact boundary", () => {
+  const plagiarismClaim = {
+    claimantRole: "author" as const,
+    originalWorkTitle: "《旧城手记》",
+    originalSource: "https://example.org/essays/old-city-notes",
+  };
+  const maxLen = maxSupplementalReportNoteLength({
+    reason: "copyright_or_privacy",
+    plagiarismClaim,
+  });
+  assert.ok(maxLen > 0 && maxLen < 2000, `expected reduced maxLen, got ${maxLen}`);
+
+  const atLimit = "a".repeat(maxLen);
+  assert.equal(
+    remainingReportNoteCharacters({
+      reason: "copyright_or_privacy",
+      note: atLimit,
+      plagiarismClaim,
+    }),
+    0,
+  );
+  const validAtLimit = validateReportDraft({
+    targetType: "article",
+    targetId: "00000000-0000-4000-8000-000000000001",
+    reason: "copyright_or_privacy",
+    note: atLimit,
+    plagiarismClaim,
+  });
+  assert.equal(validAtLimit.ok, true);
+  if (validAtLimit.ok) {
+    assert.equal(validAtLimit.value.note?.length, 2000);
+  }
+
+  const overLimit = "a".repeat(maxLen + 1);
+  const invalidOverLimit = validateReportDraft({
+    targetType: "article",
+    targetId: "00000000-0000-4000-8000-000000000001",
+    reason: "copyright_or_privacy",
+    note: overLimit,
+    plagiarismClaim,
+  });
+  assert.equal(invalidOverLimit.ok, false);
+
+  // Non-plagiarism reasons keep the full 2000-character budget.
+  assert.equal(
+    maxSupplementalReportNoteLength({ reason: "spam" }),
+    2000,
   );
 });
