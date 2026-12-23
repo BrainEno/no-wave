@@ -2,7 +2,13 @@
 
 Status: active
 
-- Status: **Accepted with ADR 0026 on 2026-11-07 — the controls and tests below do not exist yet**
+- Status: **Accepted with ADR 0026 on 2026-11-07; backend + BFF + UI implemented behind default-off `MODERATION_ENABLED`; production release remains blocked by §9 owner gates (P1, P5–P10)**
+- Implementation vs. Release Matrix (synced 2026-12-23, F-005 / #415):
+
+| Layer | Code implemented | Default runtime flag | Production release permission |
+| --- | --- | --- | --- |
+| Domain, SQLite/PostgreSQL migrations, service, REST routes & retention sweep | Yes (`apps/api/src/domain/moderation.ts`, `apps/api/src/application/moderation.ts`, `apps/api/src/transport/rest/routes/moderation.ts`) | Off (`MODERATION_ENABLED` unset) | Blocked until ADR 0026 §9 owner sign-off (P1, P5–P10) |
+| Web-HTTP BFF proxy & React Router routes (`/moderation/decisions`, `/admin/moderation`) | Yes (`packages/web-http/src/moderation.ts`, `packages/web-ui/src/components/moderation/`) | Off (API refuses when `MODERATION_ENABLED` is off) | Blocked until ADR 0026 §9 owner sign-off (P1, P5–P10) |
 - Date: 2026-11-05
 - Scope: the candidate first release in [ADR 0026](decisions/0026-moderation-reports-and-appeals.md),
   including one-message reports, administrator-only review, holds, independent appeals, retention,

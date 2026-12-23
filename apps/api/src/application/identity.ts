@@ -1,8 +1,8 @@
-import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   AccountDeactivatedError,
   IdentityAuthenticationError, IdentityConflictError, IdentityInputError,
-  IdentityRateLimitError, IdentitySessionNotFoundError, IdentityUnavailableError,
+  IdentitySessionNotFoundError, IdentityUnavailableError,
   MailDisabledError,
   MailProviderNotReadyError,
 } from "../domain/errors.ts";
@@ -10,6 +10,7 @@ import { DEFAULT_AUTHOR_DISPLAY_NAME } from "../domain/profile.ts";
 import { accessIssuerConfiguration, signAccessToken } from "../security/authentication.ts";
 import { hashPassword, verifyPassword } from "../security/passwords.ts";
 import { identityLink, isMailEnabled } from "./identity-mailer.ts";
+import { createIdentityRateLimiter } from "./identity-rate-limit.ts";
 import { resolveMailCapability } from "../infrastructure/mail/mail-provider-resolver.ts";
 import {
   accountLifecycleEventKey,
@@ -57,8 +58,8 @@ const VERIFICATION_TOKEN_LIFETIME_SECONDS = 24 * 60 * 60;
  * when a journey needed two accounts in it. Only the operator can widen the
  * limit, and a value that does not parse, or that would switch the throttle
  * off, falls back to the default rather than leaving registration open.
+ * (Implemented in `./identity-rate-limit.ts`.)
  */
-const DEFAULT_REGISTER_IP_LIMIT = 20;
 
 /**
  * Refuse a request whose whole purpose is to put mail in an inbox, while mail is
@@ -99,13 +100,6 @@ function requireIdentityMailEncryption(env: NodeJS.ProcessEnv): void {
 /** One mail delivery, sent or skipped, as the observability layer sees it. */
 type MailDeliverySample = { purpose: string; outcome: string; durationMs: number; code?: string; message?: string };
 type MailDeliveryObserver = (sample: MailDeliverySample) => void;
-
-function registerIpLimit(env: NodeJS.ProcessEnv): number {
-  const raw = env.AUTH_REGISTER_IP_LIMIT;
-  if (typeof raw !== "string" || raw.trim() === "") return DEFAULT_REGISTER_IP_LIMIT;
-  const parsed = Number.parseInt(raw.trim(), 10);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : DEFAULT_REGISTER_IP_LIMIT;
-}
 
 type IdentitySession = {
   sessionId: string; userId: string; accessTokenId: string; refreshHash: string;
@@ -278,12 +272,6 @@ function refreshHash(token: string): string { return createHash("sha256").update
 function randomToken(): string { return randomBytes(32).toString("base64url"); }
 function tokenHash(token: string): string { return createHash("sha256").update(token, "utf8").digest("hex"); }
 function randomRefresh(): string { return randomBytes(32).toString("base64url"); }
-function rateKey(secret: string, scope: string, subject: string): string {
-  // Domain-separate throttle identifiers from JWT signatures even though both
-  // are rooted in the server-only authentication secret.
-  const key = createHmac("sha256", secret).update("bot-thk:identity-rate-limit:v1").digest();
-  return createHmac("sha256", key).update(JSON.stringify([scope, subject])).digest("hex");
-}
 function timestamp(seconds: number): string { return new Date(seconds * 1000).toISOString(); }
 
 /** Transport-independent registration, login, rotation and logout use cases. */
@@ -292,21 +280,17 @@ export function createIdentityService({ store, env, onMailDelivery = null }: {
   env: NodeJS.ProcessEnv;
   onMailDelivery?: MailDeliveryObserver | null;
 }) {
-  async function consume(scope: string, subject: string, limit: number, windowSeconds: number, secret: string): Promise<void> {
-    // Expired state is swept by the explicit maintenance runner, never by an identity request.
-    const result = await store.consumeRateLimit({ key: rateKey(secret, scope, subject), limit, windowSeconds });
-    if (!result.allowed) {
-      const wait = Math.ceil((new Date(result.resetAt).getTime() - Date.now()) / 1000);
-      throw new IdentityRateLimitError(Number.isFinite(wait) ? Math.max(1, wait) : windowSeconds);
+  const rateLimiter = createIdentityRateLimiter({ store, env });
+  const { consume } = rateLimiter;
+  async function limitPasswordRequest(action: "register" | "login", email: string, ip: string, secret: string): Promise<void> {
+    if (action === "register") {
+      await rateLimiter.limitRegister(email, ip, secret);
+    } else {
+      await rateLimiter.limitLogin(email, ip, secret);
     }
   }
-  async function limitPasswordRequest(action: "register" | "login", email: string, ip: string, secret: string): Promise<void> {
-    const window = action === "register" ? REGISTER_WINDOW_SECONDS : WINDOW_SECONDS;
-    await consume(`${action}:ip`, ip, action === "register" ? registerIpLimit(env) : 60, window, secret);
-    await consume(`${action}:email`, email, 5, window, secret);
-  }
   async function limitTokenRequest(action: "refresh" | "logout", ip: string, secret: string): Promise<void> {
-    await consume(`${action}:ip`, ip, 120, WINDOW_SECONDS, secret);
+    await rateLimiter.limitTokenAction(action, ip, secret);
   }
   function prepareSession(userId: string, config: ReturnType<typeof accessIssuerConfiguration>): { refreshToken: string; issuedAt: number; session: IdentitySession } {
     const issuedAt = Math.floor(Date.now() / 1000);
@@ -409,8 +393,7 @@ export function createIdentityService({ store, env, onMailDelivery = null }: {
       const config = configuration(env);
       requireMail(env, "password_reset", onMailDelivery);
       requireIdentityMailEncryption(env);
-      await consume("password-reset:ip", ip, 20, REGISTER_WINDOW_SECONDS, config.secret);
-      await consume("password-reset:email", email, 5, REGISTER_WINDOW_SECONDS, config.secret);
+      await rateLimiter.limitPasswordResetRequest(email, ip, config.secret);
       const account = await store.findIdentityAccount({ email });
       if (account) {
         const token = randomToken();

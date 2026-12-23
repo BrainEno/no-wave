@@ -1,11 +1,16 @@
 import type { RestRouteContext, RestRouteHandler } from "./context.ts";
+import { resolveServiceVersion } from "../../../infrastructure/service-version.ts";
 import { sendJson } from "../http.ts";
 
 /** Liveness/readiness for the API itself (`health`). */
 const HEALTH_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object.freeze({
   "health": async (ctx: RestRouteContext): Promise<void> => {
-    const { response } = ctx;
-    sendJson(response, 200, { status: "ok", service: "api", version: "0.1.0" });
+    const { response, env } = ctx;
+    sendJson(response, 200, {
+      status: "ok",
+      service: "api",
+      version: resolveServiceVersion(env),
+    });
   },
 });
 

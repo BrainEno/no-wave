@@ -3,7 +3,9 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { FONT_SOURCES } from "./font-sources.ts";
 import {
+  diagnoseFontDownloadError,
   downloadPinnedFontBlob,
+  isTlsCertificateError,
   type FontSourceFetch,
 } from "./source-download.ts";
 
@@ -203,4 +205,38 @@ test("unknown blob and malformed checksum inputs fail before starting any reques
     );
   }
   assert.equal(f.calls.length, 0);
+});
+
+test("TLS certificate failures surface actionable CA guidance without swallowing the original cause", async () => {
+  const leafCause = Object.assign(
+    new Error("unable to verify the first certificate"),
+    {
+      code: "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+    },
+  );
+  const fetchFailure = new TypeError("fetch failed", { cause: leafCause });
+
+  assert.equal(isTlsCertificateError(fetchFailure), true);
+  assert.equal(isTlsCertificateError(new Error("ECONNRESET")), false);
+
+  const diagnosed = diagnoseFontDownloadError(fetchFailure, "api.github.com");
+  assert.match(diagnosed.message, /UNABLE_TO_VERIFY_LEAF_SIGNATURE/);
+  assert.match(diagnosed.message, /NODE_OPTIONS=--use-system-ca/);
+  assert.match(diagnosed.message, /NODE_EXTRA_CA_CERTS/);
+  assert.equal(diagnosed.cause, fetchFailure);
+
+  const f = observe(async () => {
+    throw fetchFailure;
+  });
+  await assert.rejects(
+    () => downloadPinnedFontBlob(blob, expected, f.request),
+    (error: unknown) =>
+      error instanceof Error &&
+      /NODE_OPTIONS=--use-system-ca/.test(error.message) &&
+      error.cause === fetchFailure,
+  );
+  assert.deepEqual(
+    f.calls.map((call) => call.url),
+    [raw, api],
+  );
 });

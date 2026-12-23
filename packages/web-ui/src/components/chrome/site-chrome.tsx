@@ -17,15 +17,17 @@ import {
   isToolRoute,
   unreadBadge,
 } from "@/lib/chrome.ts";
-import gsap from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
-import { ScrollSmoother } from "gsap/ScrollSmoother";
+import {
+  mountPageMotion,
+  mountSmoothScroll,
+  type PageMotionHandle,
+  type SmoothScrollHandle,
+} from "@/lib/smooth-scroll-loader.ts";
 import { homePath, type Locale } from "@/lib/content.ts";
 import { getUi } from "@/lib/ui-copy.ts";
 import { tagIndexPath } from "@/lib/tag-discovery.ts";
 import { motionState } from "@/lib/motion-state.ts";
 import { PageLoader } from "@/components/motion/page-loader.tsx";
-import { setupPageMotion } from "@/components/motion/page-motion.ts";
 import { ReadingShelfProvider } from "@/components/reader/reading-shelf-provider.tsx";
 import { readingListPath } from "@/lib/reading-shelf.ts";
 import { readingShelfCopy } from "@/lib/reading-shelf-copy.ts";
@@ -131,28 +133,27 @@ function SiteChromeContent({ children }: { children: ReactNode }) {
   const summary = notificationSummary(snapshot, locale);
   const loadMoreBell = () => controller.loadMore();
   const markBellRead = (id?: string) => controller.markRead(id);
-  const smoother = useRef<ScrollSmoother | null>(null);
-  const pageMotion = useRef<{ revert(): void } | null>(null);
+  const smoother = useRef<SmoothScrollHandle | null>(null);
+  const pageMotion = useRef<PageMotionHandle | null>(null);
   const lastKey = useRef("");
-  const refreshFrame = useRef(0);
   const hashTimer = useRef(0);
 
-  // 平滑滚动：阅读页共用一次实例；写作/账户/管理/登录等表单页恢复原生滚动。
+  // 平滑滚动：阅读页按需动态加载 ScrollSmoother；写作/账户/管理/登录等表单页不加载且恢复原生滚动。
   useEffect(() => {
     if (!smoothEnabled || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    gsap.registerPlugin(ScrollTrigger, ScrollSmoother);
-    const instance = ScrollSmoother.create({ wrapper: "#smooth-wrapper", content: "#smooth-content", smooth: isReadingRoute(window.location.pathname) ? READING_SMOOTH : PAGE_SMOOTH, effects: true });
-    smoother.current = instance;
-    document.documentElement.classList.add("nw-smooth");
-    const velocity = ScrollTrigger.create({
-      onUpdate(self) { motionState.scrollVelocity = gsap.utils.clamp(-1, 1, self.getVelocity() / 3000); },
+    const handle = mountSmoothScroll({
+      wrapper: "#smooth-wrapper",
+      content: "#smooth-content",
+      initialSmooth: isReadingRoute(window.location.pathname) ? READING_SMOOTH : PAGE_SMOOTH,
+      onVelocity(value) { motionState.scrollVelocity = value; },
+      onDecay() { motionState.scrollVelocity *= 0.92; },
+      onActiveChange(active) {
+        document.documentElement.classList.toggle("nw-smooth", active);
+      },
     });
-    const decay = () => { motionState.scrollVelocity *= 0.92; };
-    gsap.ticker.add(decay);
+    smoother.current = handle;
     return () => {
-      gsap.ticker.remove(decay);
-      velocity.kill();
-      instance.kill();
+      handle.destroy();
       smoother.current = null;
       document.documentElement.classList.remove("nw-smooth");
     };
@@ -160,7 +161,7 @@ function SiteChromeContent({ children }: { children: ReactNode }) {
 
   // 长文阅读时惯性要短：正文跟手，字不「漂」。其他页面保留原来的顺滑感。
   useEffect(() => {
-    smoother.current?.smooth(isReadingRoute(pathname) ? READING_SMOOTH : PAGE_SMOOTH);
+    smoother.current?.setSmooth(isReadingRoute(pathname) ? READING_SMOOTH : PAGE_SMOOTH);
   }, [pathname, smoothEnabled]);
 
   // Reader locations are deliberate, immediate jumps, including inside transformed content.
@@ -168,41 +169,34 @@ function SiteChromeContent({ children }: { children: ReactNode }) {
     const locate = (event: Event) => {
       const request = readerScrollRequest(event);
       const instance = smoother.current;
-      if (!request || request.handled || !instance) return;
+      if (!request || request.handled || !instance || !instance.isReady()) return;
+      const currentTop = instance.scrollTop();
+      if (currentTop === null) return;
       const box = request.element.getBoundingClientRect();
       if (box.height <= 0 || box.width <= 0) return;
-      const destination = instance.scrollTop() + box.top + box.height * request.fraction - request.line;
+      const destination = currentTop + box.top + box.height * request.fraction - request.line;
       instance.scrollTop(Math.max(0, destination));
       request.handled = true;
-      ScrollTrigger.update();
+      instance.updateTrigger();
     };
     window.addEventListener(READER_SCROLL_EVENT, locate);
     return () => window.removeEventListener(READER_SCROLL_EVENT, locate);
   }, []);
 
-  // 页面级动效：路径或查询串变化后重新绑定
-  // Runs after every render but acts only when the page (path + query) changed.
-  // The refresh frame and the hash timer are kept in refs and cancelled only by
-  // the next page change or by unmounting, not by this effect's cleanup: the
-  // effect has no dependency list, so its cleanup runs before *every* re-render,
-  // and the chrome re-renders within the first frames of a page (session,
-  // notifications, the reading shelf). When the cleanup owned the timer, the
-  // cross-page jump from another page to /#latest or /#popular was cancelled by
-  // the next render and the following run returned early on the same key —
-  // the router's native jump landed somewhere, the smoother then reset to the
-  // top, and the reader was left at the hero.
+  // 页面级动效：路径或查询串变化后按需重新绑定
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const key = window.location.pathname + window.location.search;
     if (key === lastKey.current) return;
     const first = lastKey.current === "";
     lastKey.current = key;
-    window.cancelAnimationFrame(refreshFrame.current);
     window.clearTimeout(hashTimer.current);
     pageMotion.current?.revert();
+    pageMotion.current = null;
     if (!first) smoother.current?.scrollTop(0);
-    pageMotion.current = setupPageMotion();
-    refreshFrame.current = window.requestAnimationFrame(() => ScrollTrigger.refresh());
+    if (smoothEnabled) {
+      pageMotion.current = mountPageMotion();
+    }
     // 跨页 #hash 落点（如从文章页回到 /#selected）：挂载后滚到对应区块。
     const hash = window.location.hash.slice(1);
     if (hash) {
@@ -211,13 +205,13 @@ function SiteChromeContent({ children }: { children: ReactNode }) {
         try { id = decodeURIComponent(hash); } catch { /* a malformed escape is looked up as written */ }
         const target = document.getElementById(id);
         if (!target) return;
-        if (smoother.current) smoother.current.scrollTo(target, true, "top 24px");
-        else target.scrollIntoView({ behavior: "smooth" });
+        if (!smoother.current?.scrollTo(target, true, "top 24px")) {
+          target.scrollIntoView({ behavior: "smooth" });
+        }
       }, 80);
     }
   });
   useEffect(() => () => {
-    window.cancelAnimationFrame(refreshFrame.current);
     window.clearTimeout(hashTimer.current);
     pageMotion.current?.revert();
     pageMotion.current = null;
@@ -263,8 +257,9 @@ function SiteChromeContent({ children }: { children: ReactNode }) {
         target.focus({ preventScroll: true });
       }
       const scroll = () => {
-        if (smoother.current) smoother.current.scrollTo(target, true, "top 24px");
-        else target.scrollIntoView({ behavior: "smooth" });
+        if (!smoother.current?.scrollTo(target, true, "top 24px")) {
+          target.scrollIntoView({ behavior: "smooth" });
+        }
       };
       // An entry in the menu closes the menu on the next frame (the overlay's
       // own navigate handling). Measured while the modal is still open, the
@@ -286,12 +281,14 @@ function SiteChromeContent({ children }: { children: ReactNode }) {
     if (!wrapper) return;
     const transferNativeScroll = () => {
       const instance = smoother.current;
-      if (!instance) return;
+      if (!instance || !instance.isReady()) return;
       const offset = wrapper.scrollTop;
       if (offset !== 0) {
+        const currentTop = instance.scrollTop();
+        if (currentTop === null) return;
         wrapper.scrollTop = 0;
-        instance.scrollTop(Math.max(0, instance.scrollTop() + offset));
-        ScrollTrigger.update();
+        instance.scrollTop(Math.max(0, currentTop + offset));
+        instance.updateTrigger();
       }
       if (wrapper.scrollLeft !== 0) wrapper.scrollLeft = 0;
     };

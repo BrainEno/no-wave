@@ -43,6 +43,9 @@ const PUBLIC_PAGES = ["article", "archive", "author", "authors", "categories", "
 const PRIVATE_PAGES = [
   "account",
   "admin.featured",
+  "admin.moderation",
+  "dev.components",
+  "moderation.decisions",
   "feed",
   "forgot-password",
   "interactions",

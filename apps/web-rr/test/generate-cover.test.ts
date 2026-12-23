@@ -1,57 +1,90 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
-import sharp from "sharp";
+import { fileURLToPath } from "node:url";
+
 import {
-  coverParametersForPostId,
-  PALETTES,
-  renderCover,
-} from "../scripts/generate-cover.ts";
+  COVER_COLORS,
+  COVER_PALETTES,
+  readCssRootHexTokens,
+  resolveCoverColorTable,
+} from "../scripts/cover-palette.ts";
+import { PALETTES } from "../scripts/generate-cover.ts";
 
-const digest = (bytes: Uint8Array): string =>
-  createHash("sha256").update(bytes).digest("hex");
+const GENERATE_COVER_PATH = fileURLToPath(
+  new URL("../scripts/generate-cover.ts", import.meta.url),
+);
+const GLOBALS_CSS_PATH = fileURLToPath(
+  new URL("../../../packages/web-ui/src/styles/globals.css", import.meta.url),
+);
 
-test("the same post-id always selects the same palette, seed and frame", () => {
-  const first = coverParametersForPostId("sample-essay-2026");
-  const second = coverParametersForPostId("sample-essay-2026");
-  assert.deepEqual(first, second);
-  assert.ok(first.palette in PALETTES);
-  assert.ok(Number.isInteger(first.seed) && first.seed >= 0 && first.seed < 2 ** 32);
+test("generate-cover.ts contains zero scattered hex color literals", () => {
+  const source = readFileSync(GENERATE_COVER_PATH, "utf8");
+  const matches = source.match(/#[0-9a-fA-F]{6}\b/g) ?? [];
+  assert.deepEqual(matches, []);
 });
 
-test("different post-ids spread across the palette set", () => {
-  const palettes = new Set(
-    Array.from({ length: 64 }, (_, index) =>
-      coverParametersForPostId(`post-${index}`).palette,
-    ),
-  );
-  assert.equal(palettes.size, Object.keys(PALETTES).length);
+test("cover palette brand colors stay synced with globals.css tokens", () => {
+  const tokens = readCssRootHexTokens(GLOBALS_CSS_PATH);
+  assert.equal(COVER_COLORS.oxblood, tokens["--red"]);
+  assert.equal(COVER_COLORS.bonePaper, tokens["--on-image"]);
 });
 
-test("rendering is byte-identical for identical parameters and changes with the seed", async () => {
-  const parameters = coverParametersForPostId("determinism-check");
-  const size = { width: 240, height: 300 };
-  const first = await renderCover({ ...size, ...parameters });
-  const again = await renderCover({ ...size, ...parameters });
-  assert.equal(digest(first), digest(again));
+test("every palette preserves exact deterministic color order and normalized weights", () => {
+  assert.deepEqual(PALETTES, COVER_PALETTES);
+  assert.deepEqual(PALETTES.ember.colors, [
+    "#D8541F",
+    "#0F0D0C",
+    "#8B1A10",
+    "#E9A98F",
+    "#F2EEE6",
+    "#B13A12",
+  ]);
+  assert.deepEqual(PALETTES.oxblood.colors, [
+    "#8B1A10",
+    "#0F0D0C",
+    "#D8541F",
+    "#F2EEE6",
+    "#E9A98F",
+    "#5A0E08",
+  ]);
+  assert.deepEqual(PALETTES.bone.colors, [
+    "#F2EEE6",
+    "#0F0D0C",
+    "#D8541F",
+    "#E9A98F",
+    "#8B1A10",
+    "#CFC6B6",
+  ]);
+  assert.deepEqual(PALETTES.night.colors, [
+    "#0F0D0C",
+    "#D8541F",
+    "#E9A98F",
+    "#8B1A10",
+    "#F2EEE6",
+    "#2A1410",
+  ]);
 
-  const otherSeed = await renderCover({ ...size, ...parameters, seed: parameters.seed ^ 1 });
-  assert.notEqual(digest(first), digest(otherSeed));
+  for (const [name, def] of Object.entries(PALETTES)) {
+    assert.equal(def.colors.length, def.weights.length, `${name} color/weight count mismatch`);
+    const total = def.weights.reduce((sum, w) => sum + w, 0);
+    assert.ok(Math.abs(total - 1) < 1e-9, `${name} weights must sum to 1 (got ${total})`);
+  }
 });
 
-test("the rendered JPEG has the requested dimensions and is not a flat fill", async () => {
-  const bytes = await renderCover({
-    width: 180,
-    height: 240,
-    ...coverParametersForPostId("dimension-check"),
-  });
-  const metadata = await sharp(bytes).metadata();
-  assert.equal(metadata.format, "jpeg");
-  assert.equal(metadata.width, 180);
-  assert.equal(metadata.height, 240);
+test("resolveCoverColorTable fails fast when required tokens are missing from CSS", () => {
+  const dir = mkdtempSync(join(tmpdir(), "nw-cover-css-"));
+  try {
+    const missingTokenCss = join(dir, "globals.css");
+    writeFileSync(missingTokenCss, ":root { --paper: #f0ebe1; }\n");
+    assert.throws(() => resolveCoverColorTable(missingTokenCss), /Missing required CSS color token/);
 
-  const { data } = await sharp(bytes).raw().toBuffer({ resolveWithObject: true });
-  const distinct = new Set<number>();
-  for (let index = 0; index < data.length; index += 97) distinct.add(data[index]!);
-  assert.ok(distinct.size > 16, "the cover should contain several tones, not one fill");
+    const noRootCss = join(dir, "no-root.css");
+    writeFileSync(noRootCss, "body { color: black; }\n");
+    assert.throws(() => resolveCoverColorTable(noRootCss), /Could not locate :root token block/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

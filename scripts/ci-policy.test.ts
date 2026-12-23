@@ -148,8 +148,8 @@ test("CodeQL covers the same pre-PR Arena branches with explicit minimal permiss
   assert.match(codeql, /push:\s*\n\s*branches: \["main", "arena\/\*\*"\]/);
   assert.match(codeql, /contents: read/);
   assert.match(codeql, /security-events: write/);
-  assert.match(codeql, /github\/codeql-action\/init@v4/);
-  assert.match(codeql, /github\/codeql-action\/analyze@v4/);
+  assert.match(codeql, /github\/codeql-action\/init@[0-9a-f]{40}\s+#\s+v4/);
+  assert.match(codeql, /github\/codeql-action\/analyze@[0-9a-f]{40}\s+#\s+v4/);
   assert.match(codeql, /languages: javascript-typescript/);
   assert.doesNotMatch(codeql, /pull_request_target|continue-on-error/);
 });
