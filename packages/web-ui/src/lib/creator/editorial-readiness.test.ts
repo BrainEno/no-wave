@@ -46,8 +46,9 @@ function buildStrongWork(
 }
 
 describe("editorial-readiness", () => {
-  it("counts CJK characters, Latin words, and dual-script reading time accurately", () => {
+  it("counts CJK characters (Han, Hiragana, Katakana, Hangul), Latin words, and dual-script reading time accurately", () => {
     assert.equal(countCjkCharacters("无浪潮 No Wave 2026"), 3);
+    assert.equal(countCjkCharacters("ひらがなカタカナ한글"), 10);
     assert.equal(countLatinWords("无浪潮 No Wave 2026"), 3);
     assert.equal(estimateReadingMinutes(0, 0), 0);
     assert.equal(estimateReadingMinutes(60, 0), 1);

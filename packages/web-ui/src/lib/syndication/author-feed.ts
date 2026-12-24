@@ -93,8 +93,15 @@ export function renderAuthorFeed({
       ? `Published works by ${displayName} on No Wave.`
       : `${displayName} 在无浪潮发表的作品。`;
 
+  const authorKey = author.username.trim().toLowerCase();
+  const scopedArticles = articles.filter(
+    (article) =>
+      article.locale === locale &&
+      article.author.username.trim().toLowerCase() === authorKey,
+  );
+
   return renderArticleFeed({
-    articles,
+    articles: scopedArticles,
     locale,
     siteUrl,
     format,
@@ -143,15 +150,29 @@ export function buildAbsoluteFeedUrl(
   relativePath: string,
   origin: string,
 ): string {
+  if (
+    !relativePath.startsWith("/") ||
+    relativePath.startsWith("//") ||
+    /[\\\u0000-\u001f\u007f]/.test(relativePath)
+  ) {
+    return "";
+  }
   try {
     const parsedOrigin = new URL(origin);
     if (
-      parsedOrigin.protocol !== "http:" &&
-      parsedOrigin.protocol !== "https:"
+      (parsedOrigin.protocol !== "http:" &&
+        parsedOrigin.protocol !== "https:") ||
+      !parsedOrigin.hostname ||
+      parsedOrigin.username ||
+      parsedOrigin.password
     ) {
       return relativePath;
     }
-    return new URL(relativePath, parsedOrigin.origin).toString();
+    const resolved = new URL(relativePath, parsedOrigin.origin);
+    if (resolved.origin !== parsedOrigin.origin) {
+      return "";
+    }
+    return resolved.toString();
   } catch {
     return relativePath;
   }

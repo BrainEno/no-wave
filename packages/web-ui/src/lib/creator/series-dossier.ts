@@ -139,10 +139,15 @@ export function extractSeriesSignal(
   }
 
   // Fallback: slug with trailing chapter index, e.g. "winter-letters-01" -> "winter-letters"
+  // Require at least one ASCII letter so pure date slugs like "2026-01" are not grouped as a series.
   const slugSeriesMatch = /^([a-z0-9]+(?:-[a-z0-9]+)*)-(\d{1,3})$/.exec(
     slug.trim().toLowerCase(),
   );
-  if (slugSeriesMatch?.[1] && slugSeriesMatch[1].length >= 3) {
+  if (
+    slugSeriesMatch?.[1] &&
+    slugSeriesMatch[1].length >= 3 &&
+    /[a-z]/.test(slugSeriesMatch[1])
+  ) {
     return {
       seriesTitle: slugSeriesMatch[1],
       chapterTitle: trimmed || slug,
@@ -285,11 +290,16 @@ export function buildLiterarySeriesDossiers(
   return dossiers;
 }
 
+function sanitizeInlineMarkdown(value: string): string {
+  return value.replace(/[\r\n]+/g, " ").trim();
+}
+
 export function exportSeriesDossierMarkdown(
   dossier: LiterarySeriesDossier,
 ): string {
+  const pathPrefix = dossier.locale === "en" ? "/en/articles/" : "/articles/";
   const lines: string[] = [
-    `# ${dossier.seriesTitle}`,
+    `# ${sanitizeInlineMarkdown(dossier.seriesTitle)}`,
     ``,
     `- 语言版本：${dossier.locale}`,
     `- 章节总数：${dossier.chapters.length}（已发表 ${dossier.publishedCount} / 草稿 ${dossier.draftCount}）`,
@@ -301,7 +311,7 @@ export function exportSeriesDossierMarkdown(
     ...dossier.chapters.map((chapter) => {
       const badge = chapter.status === "published" ? "已发表" : "草稿";
       const numLabel = String(chapter.orderIndex).padStart(2, "0");
-      return `${numLabel}. **${chapter.chapterTitle}**（${badge} · ${chapter.charCount} 字 · 约 ${chapter.readingMinutes} 分钟） — \`/articles/${chapter.slug}\``;
+      return `${numLabel}. **${sanitizeInlineMarkdown(chapter.chapterTitle)}**（${badge} · ${chapter.charCount} 字 · 约 ${chapter.readingMinutes} 分钟） — \`${pathPrefix}${chapter.slug}\``;
     }),
     "",
   ];

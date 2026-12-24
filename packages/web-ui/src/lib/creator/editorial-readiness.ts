@@ -81,7 +81,8 @@ export type EditorialReadinessReport = {
   checks: PreflightCheckResult[];
 };
 
-const CJK_CHAR_RE = /[\p{Script=Han}]/gu;
+const CJK_CHAR_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
 const LATIN_WORD_RE = /[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*/g;
 const SLUG_HYGIENE_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SENTENCE_SPLIT_RE = /[。！？!?]+|\.(?:\s+|$)/;

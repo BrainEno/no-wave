@@ -41,6 +41,9 @@ export type ParsedOpmlDocument = {
 
 const MAX_OPML_ENTRIES = 500;
 const MAX_FIELD_LENGTH = 240;
+const MAX_URL_LENGTH = 2048;
+const MAX_OPML_XML_LENGTH = 512_000;
+const MAX_OPML_DEPTH = 8;
 
 function sanitizeAttr(value: string, maxLength = MAX_FIELD_LENGTH): string {
   const collapsed = value
@@ -55,10 +58,24 @@ function sanitizeAttr(value: string, maxLength = MAX_FIELD_LENGTH): string {
 }
 
 function normalizeHttpUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (
+    !trimmed ||
+    trimmed.length > MAX_URL_LENGTH ||
+    trimmed.startsWith("//") ||
+    /[\u0000-\u001f\u007f]/.test(trimmed)
+  ) {
+    return null;
+  }
+  const authorityPart = trimmed.split(/[?#]/, 1)[0] ?? "";
+  if (authorityPart.includes("\\")) {
+    return null;
+  }
   try {
-    const parsed = new URL(rawUrl);
+    const parsed = new URL(trimmed);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:")
       return null;
+    if (!parsed.hostname) return null;
     if (parsed.username || parsed.password) return null;
     return parsed.toString();
   } catch {
@@ -212,9 +229,21 @@ function unescapeXmlEntities(value: string): string {
 }
 
 function extractXmlAttribute(tag: string, name: string): string | undefined {
-  const pattern = new RegExp(`\\b${name}="([^"]*)"`, "i");
+  const pattern = new RegExp(
+    `(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`,
+    "i",
+  );
   const match = pattern.exec(tag);
-  return match ? unescapeXmlEntities(match[1] ?? "") : undefined;
+  if (!match) return undefined;
+  return unescapeXmlEntities(match[1] ?? match[2] ?? "");
+}
+
+function activeCategoryFromStack(stack: readonly string[]): string | undefined {
+  for (let index = stack.length - 1; index >= 0; index -= 1) {
+    const label = stack[index];
+    if (label) return label;
+  }
+  return undefined;
 }
 
 /**
@@ -222,6 +251,14 @@ function extractXmlAttribute(tag: string, name: string): string | undefined {
  * client-side subscription bundle inspection without external XML dependencies.
  */
 export function parseOpmlDocument(xml: string): ParsedOpmlDocument {
+  if (
+    !xml ||
+    xml.length > MAX_OPML_XML_LENGTH ||
+    /<!(?:DOCTYPE|ENTITY)\b/i.test(xml)
+  ) {
+    return { title: "", dateCreated: null, entries: [] };
+  }
+
   const titleMatch = /<title>([\s\S]*?)<\/title>/i.exec(xml);
   const dateMatch = /<dateCreated>([\s\S]*?)<\/dateCreated>/i.exec(xml);
   const title = titleMatch
@@ -232,16 +269,18 @@ export function parseOpmlDocument(xml: string): ParsedOpmlDocument {
     : null;
 
   const entries: OpmlOutlineEntry[] = [];
-  const outlineTagPattern = /<outline\b([^>]*?)\s*\/?>/gi;
-  let currentCategory: string | undefined;
-  const tokenPattern = /<\/outline>|<outline\b([^>]*?)(\/?)>/gi;
+  const seenUrls = new Set<string>();
+  const categoryStack: string[] = [];
+  const tokenPattern = /<\/outline\s*>|<outline\b([^>]*?)(\/?)>/gi;
   let match: RegExpExecArray | null;
 
   while ((match = tokenPattern.exec(xml)) !== null) {
     if (match[0].toLowerCase().startsWith("</outline")) {
-      currentCategory = undefined;
+      categoryStack.pop();
       continue;
     }
+    if (entries.length >= MAX_OPML_ENTRIES) break;
+
     const attrs = match[1] ?? "";
     const selfClosing = match[2] === "/";
     const xmlUrl = extractXmlAttribute(attrs, "xmlUrl");
@@ -252,26 +291,32 @@ export function parseOpmlDocument(xml: string): ParsedOpmlDocument {
       "";
     const description = extractXmlAttribute(attrs, "description");
 
-    if (xmlUrl && htmlUrl) {
+    if (xmlUrl) {
       const normalizedXml = normalizeHttpUrl(xmlUrl);
-      const normalizedHtml = normalizeHttpUrl(htmlUrl);
-      if (normalizedXml && normalizedHtml) {
-        entries.push({
-          title: text || normalizedXml,
-          xmlUrl: normalizedXml,
-          htmlUrl: normalizedHtml,
-          category: currentCategory,
-          description: description || undefined,
-          type: "rss",
-        });
+      if (normalizedXml) {
+        const normalizedHtml = htmlUrl
+          ? normalizeHttpUrl(htmlUrl)
+          : new URL(normalizedXml).origin;
+        const dedupeKey = normalizedXml.toLowerCase();
+        if (normalizedHtml && !seenUrls.has(dedupeKey)) {
+          seenUrls.add(dedupeKey);
+          entries.push({
+            title: text || normalizedXml,
+            xmlUrl: normalizedXml,
+            htmlUrl: normalizedHtml,
+            category: activeCategoryFromStack(categoryStack),
+            description: description || undefined,
+            type: "rss",
+          });
+        }
       }
-    } else if (!selfClosing && text) {
-      currentCategory = text;
+      if (!selfClosing && categoryStack.length < MAX_OPML_DEPTH) {
+        categoryStack.push("");
+      }
+    } else if (!selfClosing && categoryStack.length < MAX_OPML_DEPTH) {
+      categoryStack.push(text.trim());
     }
   }
-
-  // Keep reference to outlineTagPattern unused-free by not needing it separately
-  void outlineTagPattern;
 
   return { title, dateCreated, entries };
 }
@@ -280,6 +325,6 @@ export function buildAuthorOpmlFilename(username: string): string {
   const safe = username
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+    .replace(/^[.-]+|[.-]+$/g, "");
   return `nowave-${safe || "author"}-feeds.opml`;
 }

@@ -168,4 +168,98 @@ describe("publication-analytics", () => {
       ),
     );
   });
+
+  it("escapes backslashes, pipes, and newlines in Markdown tables and neutralizes whitespace-prefixed CSV formulas", () => {
+    const trickyEditions: AuthoringWorkSnapshot[] = [
+      {
+        id: "w-escape",
+        slug: "escape-test",
+        title: "路径 C:\\notes\\a | 竖线\n换行",
+        locale: "zh-CN",
+        status: "published",
+        workType: "other",
+        contentBlocks: [{ id: "b1", type: "paragraph", text: "正文测试。" }],
+        publishedAt: "2026-03-20T10:00:00+08:00",
+      },
+      {
+        id: "  =1+1",
+        slug: "formula-test",
+        title: "  +CMD('calc')",
+        locale: "zh-CN",
+        status: "draft",
+        workType: "other",
+        contentBlocks: [{ id: "b2", type: "paragraph", text: "正文测试。" }],
+        updatedAt: "2026-03-20T03:00:00.000Z",
+      },
+    ];
+
+    const analytics = computeCreatorPortfolioAnalytics(trickyEditions);
+    // 03:00Z is 1 hour after 10:00+08:00 (02:00Z), so the 03:00Z work must sort first
+    assert.equal(analytics.parityRows[0]?.workId, "  =1+1");
+    assert.equal(analytics.parityRows[1]?.workId, "w-escape");
+
+    const md = exportPortfolioMarkdown(analytics, {
+      generatedAt: "2026-03-25",
+    });
+    assert.ok(
+      md.includes(
+        "| 路径 C:\\\\notes\\\\a \\| 竖线 换行 | escape-test | published | missing | missing | 2 |",
+      ),
+    );
+
+    const csv = exportPortfolioCsv(analytics);
+    assert.ok(csv.includes("'  =1+1"));
+    assert.ok(csv.includes("'+CMD('calc')"));
+  });
+
+  it("deduplicates duplicate (workId, locale) inputs and computes cross-year streaks safely", () => {
+    const dupAndCrossYear: AuthoringWorkSnapshot[] = [
+      {
+        id: "w-dup",
+        slug: "dup",
+        title: "旧草稿",
+        locale: "zh-CN",
+        status: "draft",
+        workType: "other",
+        contentBlocks: [{ id: "b1", type: "paragraph", text: "旧内容" }],
+        updatedAt: "2025-12-01T00:00:00.000Z",
+      },
+      {
+        id: "w-dup",
+        slug: "dup",
+        title: "新发布",
+        locale: "zh-CN",
+        status: "published",
+        workType: "other",
+        contentBlocks: [{ id: "b2", type: "paragraph", text: "新内容更完整" }],
+        publishedAt: "2025-12-15T00:00:00.000Z",
+      },
+      {
+        id: "w-jan",
+        slug: "jan-work",
+        title: "一月新作",
+        locale: "zh-CN",
+        status: "published",
+        workType: "poetry",
+        contentBlocks: [{ id: "b3", type: "paragraph", text: "冬雪" }],
+        publishedAt: "2026-01-05T00:00:00.000Z",
+      },
+      {
+        id: "w-bad-ts",
+        slug: "bad-ts",
+        title: "无效时间戳",
+        locale: "zh-CN",
+        status: "draft",
+        workType: "other",
+        contentBlocks: [{ id: "b4", type: "paragraph", text: "无时间" }],
+        updatedAt: "not-a-valid-date",
+      },
+    ];
+
+    const analytics = computeCreatorPortfolioAnalytics(dupAndCrossYear);
+    assert.equal(analytics.kpis.uniqueWorks, 3);
+    assert.equal(analytics.kpis.totalEditions, 3);
+    assert.equal(analytics.kpis.publishedEditions, 2);
+    assert.equal(analytics.kpis.activeMonthStreak, 2);
+  });
 });

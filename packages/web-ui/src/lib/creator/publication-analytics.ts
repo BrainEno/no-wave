@@ -77,9 +77,21 @@ function resolveWorkTimestamp(work: AuthoringWorkSnapshot): string {
   return work.publishedAt ?? work.updatedAt ?? work.createdAt ?? "";
 }
 
-function extractMonthKey(isoTimestamp: string): string | null {
-  if (!isoTimestamp) return null;
+function parseTimestampMs(isoTimestamp: string): number {
+  if (!isoTimestamp) return Number.NEGATIVE_INFINITY;
   const parsed = Date.parse(isoTimestamp);
+  return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
+}
+
+function compareTimestampDesc(a: string, b: string): number {
+  const aMs = parseTimestampMs(a);
+  const bMs = parseTimestampMs(b);
+  if (aMs !== bMs) return bMs - aMs;
+  return b.localeCompare(a);
+}
+
+function extractMonthKey(isoTimestamp: string): string | null {
+  const parsed = parseTimestampMs(isoTimestamp);
   if (!Number.isFinite(parsed)) return null;
   return new Date(parsed).toISOString().slice(0, 7);
 }
@@ -153,7 +165,32 @@ export function computeCreatorPortfolioAnalytics(
     1,
     Math.min(24, options.velocityMonths ?? 12),
   );
+  const dedupedEditions = new Map<string, AuthoringWorkSnapshot>();
+  for (const edition of editions) {
+    const key = `${edition.id}::${edition.locale}`;
+    const existing = dedupedEditions.get(key);
+    if (!existing) {
+      dedupedEditions.set(key, edition);
+      continue;
+    }
+    const existingMs = parseTimestampMs(resolveWorkTimestamp(existing));
+    const candidateMs = parseTimestampMs(resolveWorkTimestamp(edition));
+    if (
+      candidateMs > existingMs ||
+      (candidateMs === existingMs &&
+        edition.status === "published" &&
+        existing.status !== "published")
+    ) {
+      dedupedEditions.set(key, edition);
+    }
+  }
+  const uniqueEditions = [...dedupedEditions.values()];
+
   const groupedByWork = new Map<string, AuthoringWorkSnapshot[]>();
+  const compositionByEdition = new Map<
+    AuthoringWorkSnapshot,
+    ReturnType<typeof analyzeTextComposition>
+  >();
   const readinessReports: EditorialReadinessReport[] = [];
 
   let totalChars = 0;
@@ -167,7 +204,7 @@ export function computeCreatorPortfolioAnalytics(
     { published: number; draft: number; chars: number }
   >();
 
-  for (const edition of editions) {
+  for (const edition of uniqueEditions) {
     const group = groupedByWork.get(edition.id) ?? [];
     group.push(edition);
     groupedByWork.set(edition.id, group);
@@ -176,6 +213,7 @@ export function computeCreatorPortfolioAnalytics(
     readinessReports.push(report);
 
     const metrics = analyzeTextComposition(edition.contentBlocks);
+    compositionByEdition.set(edition, metrics);
     totalChars += metrics.totalChars;
     totalReadingMinutes += metrics.estimatedReadingMinutes;
 
@@ -229,6 +267,7 @@ export function computeCreatorPortfolioAnalytics(
 
     let hasPublished = false;
     let latestUpdated = "";
+    let latestUpdatedMs = Number.NEGATIVE_INFINITY;
     let primaryEdition = workEditions[0]!;
     let workChars = 0;
 
@@ -236,9 +275,18 @@ export function computeCreatorPortfolioAnalytics(
       locales[edition.locale] = edition.status;
       if (edition.status === "published") hasPublished = true;
       const ts = resolveWorkTimestamp(edition);
-      if (ts > latestUpdated) latestUpdated = ts;
+      const tsMs = parseTimestampMs(ts);
+      if (
+        tsMs > latestUpdatedMs ||
+        (tsMs === latestUpdatedMs && ts > latestUpdated)
+      ) {
+        latestUpdated = ts;
+        latestUpdatedMs = tsMs;
+      }
       if (edition.locale === "zh-CN") primaryEdition = edition;
-      workChars += analyzeTextComposition(edition.contentBlocks).totalChars;
+      workChars +=
+        compositionByEdition.get(edition)?.totalChars ??
+        analyzeTextComposition(edition.contentBlocks).totalChars;
     }
 
     if (hasPublished) publishedWorks += 1;
@@ -269,7 +317,7 @@ export function computeCreatorPortfolioAnalytics(
 
   parityRows.sort(
     (a, b) =>
-      b.updatedAt.localeCompare(a.updatedAt) ||
+      compareTimestampDesc(a.updatedAt, b.updatedAt) ||
       a.primaryTitle.localeCompare(b.primaryTitle),
   );
 
@@ -343,7 +391,7 @@ export function computeCreatorPortfolioAnalytics(
       uniqueWorks,
       publishedWorks,
       draftWorks,
-      totalEditions: editions.length,
+      totalEditions: uniqueEditions.length,
       publishedEditions,
       draftEditions,
       totalChars,
@@ -362,12 +410,23 @@ export function computeCreatorPortfolioAnalytics(
 
 function escapeCsvCell(value: string | number): string {
   const raw = String(value);
-  // Neutralize formula injection in spreadsheet tools when cells start with =, +, -, @
-  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
-  if (/[",\n\r]/.test(safe)) {
+  // Neutralize formula injection in spreadsheet tools even with leading whitespace/control chars
+  const safe =
+    /^[\s\u0000-\u001f\u007f]*[=+\-@]|^[\t\r\n\u0000-\u001f\u007f]/.test(raw)
+      ? `'${raw}`
+      : raw;
+  if (/[",\n\r\t]/.test(safe)) {
     return `"${safe.replace(/"/g, '""')}"`;
   }
   return safe;
+}
+
+function escapeMarkdownTableCell(value: string): string {
+  return value
+    .replace(/\\/g, "\\\\")
+    .replace(/\|/g, "\\|")
+    .replace(/[\r\n]+/g, " ")
+    .trim();
 }
 
 export function exportPortfolioCsv(
@@ -442,7 +501,7 @@ export function exportPortfolioMarkdown(
     `| --- | --- | --- | --- | --- | ---: |`,
     ...parityRows.map(
       (row) =>
-        `| ${row.primaryTitle.replace(/\|/g, "\\|")} | ${row.slug} | ${row.locales["zh-CN"]} | ${row.locales["zh-TW"]} | ${row.locales.en} | ${row.missingCount} |`,
+        `| ${escapeMarkdownTableCell(row.primaryTitle)} | ${escapeMarkdownTableCell(row.slug)} | ${row.locales["zh-CN"]} | ${row.locales["zh-TW"]} | ${row.locales.en} | ${row.missingCount} |`,
     ),
     "",
   ];

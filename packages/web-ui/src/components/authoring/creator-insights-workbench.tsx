@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAuthoringLocale } from "@no-wave/web-http";
 import { Link } from "@/lib/framework/link.tsx";
 import type { ArticleContentBlock, WorkType } from "@/lib/content.ts";
@@ -159,8 +159,10 @@ export function CreatorInsightsWorkbench() {
     string | null
   >(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   const loadPortfolio = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     setStatus("loading");
     setNotice(null);
     try {
@@ -170,11 +172,16 @@ export function CreatorInsightsWorkbench() {
         }),
         fetch("/api/authoring/session", { credentials: "same-origin" }),
       ]);
+      if (seq !== requestSeqRef.current) return;
       if (!articlesRes.ok) {
+        setEditions([]);
+        setAuthorInfo(null);
+        setSelectedPreflightKey(null);
         setStatus("error");
         return;
       }
       const articlesPayload = (await articlesRes.json()) as { data?: unknown };
+      if (seq !== requestSeqRef.current) return;
       const rawList = Array.isArray(articlesPayload?.data)
         ? articlesPayload.data
         : [];
@@ -185,10 +192,17 @@ export function CreatorInsightsWorkbench() {
 
       if (sessionRes.ok) {
         const sessionPayload = (await sessionRes.json()) as unknown;
+        if (seq !== requestSeqRef.current) return;
         setAuthorInfo(parseSessionAuthor(sessionPayload));
+      } else {
+        setAuthorInfo(null);
       }
       setStatus("ready");
     } catch {
+      if (seq !== requestSeqRef.current) return;
+      setEditions([]);
+      setAuthorInfo(null);
+      setSelectedPreflightKey(null);
       setStatus("error");
     }
   }, []);

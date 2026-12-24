@@ -139,6 +139,41 @@ describe("opml-builder", () => {
       buildAuthorOpmlFilename("  /weird name!  "),
       "nowave-weird-name-feeds.opml",
     );
+    assert.equal(buildAuthorOpmlFilename("..."), "nowave-author-feeds.opml");
     assert.equal(buildAuthorOpmlFilename("!!!"), "nowave-author-feeds.opml");
+  });
+
+  it("parses external OPML variations (single quotes, optional htmlUrl, nested categories) and rejects XXE/unsafe URLs", () => {
+    const externalOpml = `<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head><title>External Reader</title></head>
+  <body>
+    <outline text='Literature'>
+      <outline text='Poetry'>
+        <outline type='rss' text='Single Quoted' xmlUrl='https://nowave.example/authors/poet/feed.atom' />
+      </outline>
+      <outline type="rss" text="Parent Folder Feed" xmlUrl="https://nowave.example/authors/essay/feed.xml" htmlUrl="https://nowave.example/authors/essay" />
+      <outline type="rss" text="Duplicate Feed" xmlUrl="HTTPS://NOWAVE.EXAMPLE/authors/essay/feed.xml" htmlUrl="https://nowave.example/authors/essay" />
+      <outline type="rss" text="Bad HTML URL" xmlUrl="https://nowave.example/authors/x/feed.xml" htmlUrl="javascript:alert(1)" />
+      <outline type="rss" text="Protocol Relative" xmlUrl="//evil.example/feed.xml" />
+      <outline type="rss" text="Backslash Host" xmlUrl="https://evil.example\\@nowave.example/feed.xml" />
+    </outline>
+  </body>
+</opml>`;
+
+    const parsed = parseOpmlDocument(externalOpml);
+    assert.equal(parsed.entries.length, 2);
+    assert.equal(parsed.entries[0]?.title, "Single Quoted");
+    assert.equal(parsed.entries[0]?.category, "Poetry");
+    assert.equal(parsed.entries[0]?.htmlUrl, "https://nowave.example");
+    assert.equal(parsed.entries[1]?.title, "Parent Folder Feed");
+    assert.equal(parsed.entries[1]?.category, "Literature");
+
+    // Reject DOCTYPE / ENTITY (XXE) and oversized documents
+    const xxeOpml = `<?xml version="1.0"?>
+<!DOCTYPE opml [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>
+<opml version="2.0"><body><outline xmlUrl="https://nowave.example/feed.xml" /></body></opml>`;
+    assert.deepEqual(parseOpmlDocument(xxeOpml).entries, []);
+    assert.deepEqual(parseOpmlDocument("x".repeat(600_000)).entries, []);
   });
 });

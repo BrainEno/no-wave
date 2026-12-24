@@ -24,21 +24,30 @@ const MOCK_ARGS = {
 test("moderation BFF resource routes reject invalid methods and missing idempotency with no-store", async () => {
   const getReports = await reportsLoader({
     ...MOCK_ARGS,
-    request: new Request("https://nowave.example/api/authoring/moderation/reports"),
+    request: new Request(
+      "https://nowave.example/api/authoring/moderation/reports",
+    ),
   } as never);
   assert.equal(getReports.status, 405);
   assert.match(getReports.headers.get("cache-control") ?? "", /no-store/);
 
   const postNoKey = await reportsAction({
     ...MOCK_ARGS,
-    request: new Request("https://nowave.example/api/authoring/moderation/reports", {
-      method: "POST",
-      headers: {
-        origin: "https://nowave.example",
-        "content-type": "application/json",
+    request: new Request(
+      "https://nowave.example/api/authoring/moderation/reports",
+      {
+        method: "POST",
+        headers: {
+          origin: "https://nowave.example",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          targetType: "article",
+          targetId: "art_1",
+          reason: "spam",
+        }),
       },
-      body: JSON.stringify({ targetType: "article", targetId: "art_1", reason: "spam" }),
-    }),
+    ),
   } as never);
   assert.equal(postNoKey.status, 400);
   assert.match(postNoKey.headers.get("cache-control") ?? "", /no-store/);
@@ -46,14 +55,18 @@ test("moderation BFF resource routes reject invalid methods and missing idempote
   const badReportId = await reportItemLoader({
     ...MOCK_ARGS,
     params: { id: "../bad" },
-    request: new Request("https://nowave.example/api/authoring/moderation/reports/bad"),
+    request: new Request(
+      "https://nowave.example/api/authoring/moderation/reports/bad",
+    ),
   } as never);
   assert.equal(badReportId.status, 400);
 
   const badDecisionId = await decisionItemLoader({
     ...MOCK_ARGS,
     params: { id: "bad/id" },
-    request: new Request("https://nowave.example/api/authoring/moderation/decisions/bad"),
+    request: new Request(
+      "https://nowave.example/api/authoring/moderation/decisions/bad",
+    ),
   } as never);
   assert.equal(badDecisionId.status, 400);
 
@@ -82,7 +95,9 @@ test("moderation BFF resource routes reject invalid methods and missing idempote
   const badCaseId = await adminCaseItemLoader({
     ...MOCK_ARGS,
     params: { id: "../bad" },
-    request: new Request("https://nowave.example/api/authoring/admin/moderation/cases/bad"),
+    request: new Request(
+      "https://nowave.example/api/authoring/admin/moderation/cases/bad",
+    ),
   } as never);
   assert.equal(badCaseId.status, 400);
 
@@ -113,20 +128,57 @@ test("moderation BFF resource routes reject invalid methods and missing idempote
   assert.equal(badResolve.status, 400);
 });
 
+function parseRegisteredRoutes(source: string): Array<{
+  path: string;
+  file: string;
+  id?: string;
+}> {
+  const routes: Array<{ path: string; file: string; id?: string }> = [];
+  const pattern =
+    /\broute\(\s*"([^"]+)"\s*,\s*"([^"]+)"(?:\s*,\s*\{\s*id\s*:\s*"([^"]+)"\s*,?\s*\})?\s*,?\s*\)/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(source)) !== null) {
+    routes.push({
+      path: match[1]!,
+      file: match[2]!,
+      ...(match[3] ? { id: match[3] } : {}),
+    });
+  }
+  return routes;
+}
+
 test("routes.ts registers all moderation page and authoring-scoped BFF routes", () => {
   const routesSource = readFileSync(
     fileURLToPath(new URL("../app/routes.ts", import.meta.url)),
     "utf8",
   );
+  const registered = parseRegisteredRoutes(routesSource);
   for (const expected of [
-    'route("moderation/decisions", "routes/moderation.decisions.tsx")',
-    'route("admin/moderation", "routes/admin.moderation.tsx")',
-    'route("api/authoring/moderation/reports", "routes/api.moderation.reports.ts")',
-    'route("api/authoring/moderation/decisions/:id/appeals", "routes/api.moderation.decisions.$id.appeals.ts")',
-    'route("api/authoring/admin/moderation/cases", "routes/api.admin.moderation.cases.ts")',
-    'route("api/authoring/admin/moderation/appeals/:id/resolutions", "routes/api.admin.moderation.appeals.$id.resolutions.ts")',
+    { path: "moderation/decisions", file: "routes/moderation.decisions.tsx" },
+    { path: "admin/moderation", file: "routes/admin.moderation.tsx" },
+    {
+      path: "api/authoring/moderation/reports",
+      file: "routes/api.moderation.reports.ts",
+    },
+    {
+      path: "api/authoring/moderation/decisions/:id/appeals",
+      file: "routes/api.moderation.decisions.$id.appeals.ts",
+    },
+    {
+      path: "api/authoring/admin/moderation/cases",
+      file: "routes/api.admin.moderation.cases.ts",
+    },
+    {
+      path: "api/authoring/admin/moderation/appeals/:id/resolutions",
+      file: "routes/api.admin.moderation.appeals.$id.resolutions.ts",
+    },
   ]) {
-    assert.ok(routesSource.includes(expected), `Missing route registration: ${expected}`);
+    assert.ok(
+      registered.some(
+        (entry) => entry.path === expected.path && entry.file === expected.file,
+      ),
+      `Missing route registration: route("${expected.path}", "${expected.file}")`,
+    );
   }
 });
 
@@ -148,7 +200,10 @@ test("public article route wires ArticleReportAction strictly gated by MODERATIO
 
   const articleViewSource = readFileSync(
     fileURLToPath(
-      new URL("../../../packages/web-ui/src/components/public/article-view.tsx", import.meta.url),
+      new URL(
+        "../../../packages/web-ui/src/components/public/article-view.tsx",
+        import.meta.url,
+      ),
     ),
     "utf8",
   );
@@ -165,6 +220,9 @@ test("public article route wires ArticleReportAction strictly gated by MODERATIO
     "utf8",
   );
   assert.match(reportActionSource, /if \(!enabled\)\s+return null;/);
-  assert.match(reportActionSource, /endpoint="\/api\/authoring\/moderation\/reports"/);
+  assert.match(
+    reportActionSource,
+    /endpoint="\/api\/authoring\/moderation\/reports"/,
+  );
   assert.match(reportActionSource, /data-testid="article-moderation-entry"/);
 });

@@ -149,4 +149,33 @@ describe("series-dossier", () => {
     assert.ok(markdown.includes("01. **第一章 雾中车站**"));
     assert.ok(markdown.includes("`/articles/winter-letters-3`"));
   });
+
+  it("does not falsely group pure numeric date slugs and exports localized English article paths", () => {
+    assert.equal(extractSeriesSignal("January Note", "2026-01"), null);
+    assert.equal(extractSeriesSignal("February Note", "2026-02"), null);
+
+    const enEditions: AuthoringWorkSnapshot[] = [
+      {
+        id: "e1",
+        slug: "harbor-letters-1",
+        title: "Harbor Letters — Part 1",
+        locale: "en",
+        status: "published",
+        contentBlocks: [{ id: "p1", type: "paragraph", text: "Opening note." }],
+      },
+      {
+        id: "e2",
+        slug: "harbor-letters-2",
+        title: "Harbor Letters — Part 2",
+        locale: "en",
+        status: "published",
+        contentBlocks: [{ id: "p2", type: "paragraph", text: "Second note." }],
+      },
+    ];
+    const dossiers = buildLiterarySeriesDossiers(enEditions);
+    assert.equal(dossiers.length, 1);
+    const md = exportSeriesDossierMarkdown(dossiers[0]!);
+    assert.ok(md.includes("`/en/articles/harbor-letters-1`"));
+    assert.ok(md.includes("`/en/articles/harbor-letters-2`"));
+  });
 });

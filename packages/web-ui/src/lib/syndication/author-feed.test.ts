@@ -119,10 +119,25 @@ describe("author-feed", () => {
     assert.ok(atom.body.includes('<feed xmlns="http://www.w3.org/2005/Atom"'));
     assert.ok(atom.body.includes("鲁迅 · 无浪潮"));
     assert.ok(atom.body.includes("现代文学与杂文作者。"));
-    assert.ok(
-      atom.body.includes("https://nowave.example/authors/lu-xun/feed.atom"),
+
+    const atomHrefs = Array.from(
+      atom.body.matchAll(/<link\b[^>]*\bhref="([^"]+)"/g),
+      (match) => new URL(match[1]!),
     );
-    assert.ok(atom.body.includes("https://nowave.example/articles/wild-grass"));
+    assert.ok(
+      atomHrefs.some(
+        (url) =>
+          url.origin === "https://nowave.example" &&
+          url.pathname === "/authors/lu-xun/feed.atom",
+      ),
+    );
+    assert.ok(
+      atomHrefs.some(
+        (url) =>
+          url.origin === "https://nowave.example" &&
+          url.pathname === "/articles/wild-grass",
+      ),
+    );
 
     const rss = renderAuthorFeed({
       author: sampleAuthor,
@@ -134,9 +149,43 @@ describe("author-feed", () => {
     assert.ok(rss.contentType.includes("application/rss+xml"));
     assert.ok(rss.body.includes('<rss version="2.0"'));
     assert.ok(rss.body.includes("<title>野草</title>"));
-    assert.ok(
-      rss.body.includes("https://nowave.example/authors/lu-xun/feed.xml"),
-    );
+    const rssSelfMatch = /<atom:link\b[^>]*\bhref="([^"]+)"/.exec(rss.body);
+    assert.ok(rssSelfMatch?.[1]);
+    const rssSelfUrl = new URL(rssSelfMatch[1]);
+    assert.equal(rssSelfUrl.origin, "https://nowave.example");
+    assert.equal(rssSelfUrl.pathname, "/authors/lu-xun/feed.xml");
+  });
+
+  it("defensively filters out cross-locale or other-author articles when rendering", () => {
+    const otherAuthor: AuthorView = {
+      ...sampleAuthor,
+      username: "other-writer",
+      displayName: "其他作者",
+    };
+    const atom = renderAuthorFeed({
+      author: sampleAuthor,
+      articles: [
+        sampleArticles[0]!,
+        {
+          ...sampleArticles[1]!,
+          slug: "english-edition",
+          title: "English Edition",
+          locale: "en",
+        },
+        {
+          ...sampleArticles[1]!,
+          slug: "foreign-author-work",
+          title: "他者作品",
+          author: otherAuthor,
+        },
+      ],
+      locale: "zh-CN",
+      siteUrl: "https://nowave.example",
+      format: "atom",
+    });
+    assert.ok(atom.body.includes('<title type="text">野草</title>'));
+    assert.equal(atom.body.includes("English Edition"), false);
+    assert.equal(atom.body.includes("他者作品"), false);
   });
 
   it("falls back to default localized subtitle when author bio is empty", () => {
@@ -184,7 +233,7 @@ describe("author-feed", () => {
     assert.equal(await loadAuthorFeedData("../bad", "zh-CN", source), null);
   });
 
-  it("builds safe absolute URLs and falls back on non-HTTP origins", () => {
+  it("builds safe absolute URLs and rejects unsafe relative paths or non-HTTP origins", () => {
     assert.equal(
       buildAbsoluteFeedUrl(
         "/authors/lu-xun/feed.atom",
@@ -197,8 +246,44 @@ describe("author-feed", () => {
       "/authors/lu-xun/feed.atom",
     );
     assert.equal(
+      buildAbsoluteFeedUrl(
+        "/authors/lu-xun/feed.atom",
+        "https://user:pass@nowave.example",
+      ),
+      "/authors/lu-xun/feed.atom",
+    );
+    assert.equal(
       buildAbsoluteFeedUrl("/authors/lu-xun/feed.atom", "not-a-url"),
       "/authors/lu-xun/feed.atom",
+    );
+    // Reject protocol-relative, absolute-URL, backslash, and control-char path injection
+    assert.equal(
+      buildAbsoluteFeedUrl(
+        "//evil.example/feed.atom",
+        "https://nowave.example",
+      ),
+      "",
+    );
+    assert.equal(
+      buildAbsoluteFeedUrl(
+        "https://evil.example/feed.atom",
+        "https://nowave.example",
+      ),
+      "",
+    );
+    assert.equal(
+      buildAbsoluteFeedUrl(
+        "/\\evil.example/feed.atom",
+        "https://nowave.example",
+      ),
+      "",
+    );
+    assert.equal(
+      buildAbsoluteFeedUrl(
+        "/authors/lu-xun\n/feed.atom",
+        "https://nowave.example",
+      ),
+      "",
     );
   });
 });
