@@ -10,6 +10,7 @@ import type { ShelfWriteResult } from "@/lib/reading-shelf-store.ts";
 import { useConfirm } from "@/components/ui/confirm-dialog.tsx";
 import { useReadingShelf } from "./reading-shelf-provider.tsx";
 import { ReadingShelfTransfer } from "./reading-shelf-transfer.tsx";
+import { ReadingShelfInsights } from "./reading-shelf-insights.tsx";
 
 const PAGE_SIZE = 20;
 
@@ -137,6 +138,9 @@ export function ReadingListPage({ locale }: { locale: Locale }) {
       {snapshot.status === "unavailable" ? <p role="alert">{copy.unavailable} <button type="button" onClick={retry}>{copy.retry}</button></p> : null}
       {snapshot.status === "ready" && !canWrite ? <p role="status">{copy.readOnly}</p> : null}
       {snapshot.invalid ? <p role="alert">{copy.invalid(snapshot.invalid)}</p> : null}
+      {snapshot.status === "ready" ? (
+        <ReadingShelfInsights locale={locale} entries={snapshot.entries} filteredEntries={filtered} />
+      ) : null}
       <div className="nw-shelf-filters" role="search" aria-label={copy.query}>
         <label>{copy.query}<input type="search" maxLength={200} value={filters.query} placeholder={copy.searchHint} onChange={event => changeFilters({ query: event.target.value })} /></label>
         <label>{copy.edition}<select value={filters.edition} onChange={event => changeFilters({ edition: event.target.value as ShelfFilters["edition"] })}>
