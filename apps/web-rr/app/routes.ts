@@ -22,14 +22,22 @@ export default [
   // and a dot can never appear in an article slug, so neither can shadow the other.
   route("articles/feed.atom", "routes/site-feed.ts", { id: "site-feed-atom" }),
   route("articles/feed.xml", "routes/site-feed.ts", { id: "site-feed-rss" }),
-  route("en/articles/feed.atom", "routes/site-feed.ts", { id: "en-site-feed-atom" }),
-  route("en/articles/feed.xml", "routes/site-feed.ts", { id: "en-site-feed-rss" }),
+  route("en/articles/feed.atom", "routes/site-feed.ts", {
+    id: "en-site-feed-atom",
+  }),
+  route("en/articles/feed.xml", "routes/site-feed.ts", {
+    id: "en-site-feed-rss",
+  }),
   // The directory first: `/authors` is a collection (ADR 0024), and a reader who
   // asks for the index must not be routed into `/authors/:username`.
   route("authors", "routes/authors.tsx"),
   route("en/authors", "routes/authors.tsx", { id: "en-authors" }),
   route("authors/:username", "routes/author.tsx"),
   route("en/authors/:username", "routes/author.tsx", { id: "en-author" }),
+  route("authors/:username/:feed", "routes/author-feed.ts"),
+  route("en/authors/:username/:feed", "routes/author-feed.ts", {
+    id: "en-author-feed",
+  }),
   route("categories", "routes/categories.tsx"),
   route("en/categories", "routes/categories.tsx", { id: "en-categories" }),
   route("categories/:slug", "routes/category.tsx"),
@@ -45,23 +53,31 @@ export default [
   route("search", "routes/search.tsx"),
   route("en/search", "routes/search.tsx", { id: "en-search" }),
   route("reading-list", "routes/reading-list.tsx"),
-  route("en/reading-list", "routes/reading-list.tsx", { id: "en-reading-list" }),
+  route("en/reading-list", "routes/reading-list.tsx", {
+    id: "en-reading-list",
+  }),
   // 关注流（#198）：私有页，loader 只按 session marker 决定是否重定向到登录。
   route("feed", "routes/feed.tsx"),
   route("en/feed", "routes/feed.tsx", { id: "en-feed" }),
   // 私信读侧（#198）：与 /feed 同样的私有页模式——loader 只按 session marker
   // 决定是否重定向，内容由浏览器带着自己的 cookie 去取。
   route("notifications", "routes/notifications.tsx"),
-  route("en/notifications", "routes/notifications.tsx", { id: "en-notifications" }),
+  route("en/notifications", "routes/notifications.tsx", {
+    id: "en-notifications",
+  }),
   route("messages", "routes/messages.tsx"),
   route("en/messages", "routes/messages.tsx", { id: "en-messages" }),
   route("messages/:id", "routes/messages.$id.tsx"),
-  route("en/messages/:id", "routes/messages.$id.tsx", { id: "en-message-thread" }),
+  route("en/messages/:id", "routes/messages.$id.tsx", {
+    id: "en-message-thread",
+  }),
   // 我的互动（ADR 0072）：关注与评论的「我的」一面。和 /feed、/messages 一样的
   // 私有页模式——loader 只按 session marker 决定是否重定向，内容由浏览器带着
   // 自己的 cookie 去取。
   route("interactions", "routes/interactions.tsx"),
-  route("en/interactions", "routes/interactions.tsx", { id: "en-interactions" }),
+  route("en/interactions", "routes/interactions.tsx", {
+    id: "en-interactions",
+  }),
   route("articles/:slug", "routes/article.tsx"),
   route("en/articles/:slug", "routes/article.tsx", { id: "en-article" }),
   route("sign-in", "routes/sign-in.tsx"),
@@ -73,6 +89,7 @@ export default [
   route("verify-email", "routes/verify-email.tsx"),
   route("write", "routes/write.tsx"),
   route("write/library", "routes/write.library.tsx"),
+  route("write/insights", "routes/write.insights.tsx"),
   route("write/collections", "routes/write.collections.tsx"),
   route("write/overlap", "routes/write.overlap.tsx"),
   route("write/terms", "routes/write.terms.tsx"),
@@ -82,7 +99,10 @@ export default [
   route("write/vault", "routes/write.vault.tsx"),
   route("write/media", "routes/write.media.tsx"),
   route("write/notion", "routes/write.notion.tsx"),
-  route("write/notion/oauth/callback", "routes/write.notion.oauth.callback.tsx"),
+  route(
+    "write/notion/oauth/callback",
+    "routes/write.notion.oauth.callback.tsx",
+  ),
   route("account", "routes/account.tsx"),
   route("moderation/decisions", "routes/moderation.decisions.tsx"),
   route("admin/featured", "routes/admin.featured.tsx"),
@@ -101,30 +121,63 @@ export default [
   route("api/authoring/sessions", "routes/api.authoring.sessions.ts"),
   route("api/authoring/sessions/:id", "routes/api.authoring.sessions.$id.ts"),
   route("api/authoring/featured", "routes/api.authoring.featured.ts"),
-  route("api/authoring/featured/candidates", "routes/api.authoring.featured.candidates.ts"),
-  route("api/authoring/email-verification", "routes/api.authoring.email-verification.ts"),
-route("api/authoring/password", "routes/api.authoring.password.ts"),
-route("api/authoring/email", "routes/api.authoring.email.ts"),
-route("api/authoring/notifications", "routes/api.authoring.notifications.ts"),
-route("api/authoring/notifications/unread-count", "routes/api.authoring.notifications.unread-count.ts"),
-route("api/authoring/notifications/read-all", "routes/api.authoring.notifications.read-all.ts"),
-route("api/authoring/notifications/:id/read", "routes/api.authoring.notifications.$id.read.ts"),
+  route(
+    "api/authoring/featured/candidates",
+    "routes/api.authoring.featured.candidates.ts",
+  ),
+  route(
+    "api/authoring/email-verification",
+    "routes/api.authoring.email-verification.ts",
+  ),
+  route("api/authoring/password", "routes/api.authoring.password.ts"),
+  route("api/authoring/email", "routes/api.authoring.email.ts"),
+  route("api/authoring/notifications", "routes/api.authoring.notifications.ts"),
+  route(
+    "api/authoring/notifications/unread-count",
+    "routes/api.authoring.notifications.unread-count.ts",
+  ),
+  route(
+    "api/authoring/notifications/read-all",
+    "routes/api.authoring.notifications.read-all.ts",
+  ),
+  route(
+    "api/authoring/notifications/:id/read",
+    "routes/api.authoring.notifications.$id.read.ts",
+  ),
   route("api/authoring/catalogue", "routes/api.authoring.catalogue.ts"),
   route("api/authoring/catalogue/:id", "routes/api.authoring.catalogue.$id.ts"),
-  route("api/authoring/catalogue/:id/editions", "routes/api.authoring.catalogue.$id.editions.ts"),
-  route("api/authoring/catalogue/:id/restore", "routes/api.authoring.catalogue.$id.restore.ts"),
+  route(
+    "api/authoring/catalogue/:id/editions",
+    "routes/api.authoring.catalogue.$id.editions.ts",
+  ),
+  route(
+    "api/authoring/catalogue/:id/restore",
+    "routes/api.authoring.catalogue.$id.restore.ts",
+  ),
   route("api/authoring/articles", "routes/api.authoring.articles.ts"),
   route("api/authoring/articles/:id", "routes/api.authoring.articles.$id.ts"),
-  route("api/authoring/articles/:id/restore", "routes/api.authoring.articles.$id.restore.ts"),
-  route("api/authoring/deleted-articles", "routes/api.authoring.deleted-articles.ts"),
+  route(
+    "api/authoring/articles/:id/restore",
+    "routes/api.authoring.articles.$id.restore.ts",
+  ),
+  route(
+    "api/authoring/deleted-articles",
+    "routes/api.authoring.deleted-articles.ts",
+  ),
   // Notion exchange (ADR 0036): the import is a `POST` to the API from the desk's
   // own client; the export is a download, so the browser needs a URL it can follow.
   route("api/authoring/notion-export", "routes/api.authoring.notion-export.ts"),
   // 直接拉取（ADR 0052）：作者粘贴的 token 只经由这里转给我们自己的 API，不落盘。
   route("api/authoring/notion-fetch", "routes/api.authoring.notion-fetch.ts"),
   route("api/authoring/notion-oauth", "routes/api.authoring.notion-oauth.ts"),
-  route("api/authoring/notion-oauth/start", "routes/api.authoring.notion-oauth.start.ts"),
-  route("api/authoring/notion-oauth/exchange", "routes/api.authoring.notion-oauth.exchange.ts"),
+  route(
+    "api/authoring/notion-oauth/start",
+    "routes/api.authoring.notion-oauth.start.ts",
+  ),
+  route(
+    "api/authoring/notion-oauth/exchange",
+    "routes/api.authoring.notion-oauth.exchange.ts",
+  ),
   route("api/authoring/notion-import", "routes/api.authoring.notion-import.ts"),
   route("api/authoring/notion-jobs", "routes/api.authoring.notion-jobs.ts"),
   route("api/authoring/notion-jobs/:id", "routes/api.authoring.notion-job.ts"),
@@ -148,12 +201,32 @@ route("api/authoring/notifications/:id/read", "routes/api.authoring.notification
   // 评论的写路径同样要在 /api/authoring 下再登记一次（#242）：浏览器只会把
   // nw_access 发给这个前缀，否则每次发评都要先吃一个 401 再轮换刷新令牌。
   // 读仍然是公开的 /api/articles/:slug/comments，不动。
-  route("api/authoring/articles/:slug/comments", "routes/api.articles.comments.ts", { id: "authoring-article-comments" }),
-  route("api/authoring/comments/:id", "routes/api.comments.$id.ts", { id: "authoring-comment" }),
-  route("api/authoring/articles/:slug/like", "routes/api.articles.$slug.like.ts", { id: "authoring-article-like" }),
-  route("api/authoring/articles/:slug/views", "routes/api.articles.$slug.views.ts", { id: "authoring-article-views" }),
-  route("api/authoring/authors/:userId", "routes/api.authors.$userId.ts", { id: "authoring-author-profile" }),
-  route("api/authoring/users/:userId/follow", "routes/api.users.$userId.follow.ts", { id: "authoring-user-follow" }),
+  route(
+    "api/authoring/articles/:slug/comments",
+    "routes/api.articles.comments.ts",
+    { id: "authoring-article-comments" },
+  ),
+  route("api/authoring/comments/:id", "routes/api.comments.$id.ts", {
+    id: "authoring-comment",
+  }),
+  route(
+    "api/authoring/articles/:slug/like",
+    "routes/api.articles.$slug.like.ts",
+    { id: "authoring-article-like" },
+  ),
+  route(
+    "api/authoring/articles/:slug/views",
+    "routes/api.articles.$slug.views.ts",
+    { id: "authoring-article-views" },
+  ),
+  route("api/authoring/authors/:userId", "routes/api.authors.$userId.ts", {
+    id: "authoring-author-profile",
+  }),
+  route(
+    "api/authoring/users/:userId/follow",
+    "routes/api.users.$userId.follow.ts",
+    { id: "authoring-user-follow" },
+  ),
   route("api/authoring/feed", "routes/api.feed.ts", { id: "authoring-feed" }),
   // 私信读侧（#198）：收件箱、单个会话、消息分页。三处都必须登记，否则模块
   // 只是躺在 routes/ 下的普通文件——#201 的收藏正是这样漏掉的。
@@ -163,27 +236,63 @@ route("api/authoring/notifications/:id/read", "routes/api.authoring.notification
   route("api/inbox/:id/read", "routes/api.inbox.$id.read.ts"),
   // ADR 0070：撤回（写侧）、屏蔽、接收偏好与账号停用。撤回挂在消息下面，
   // 因为撤回的对象就是那一条消息；其余三个是账户级的事实。
-  route("api/inbox/:id/messages/:messageId/revoke", "routes/api.inbox.$id.messages.$messageId.revoke.ts"),
+  route(
+    "api/inbox/:id/messages/:messageId/revoke",
+    "routes/api.inbox.$id.messages.$messageId.revoke.ts",
+  ),
   route("api/blocks", "routes/api.blocks.ts"),
   route("api/blocks/:userId", "routes/api.blocks.$userId.ts"),
   route("api/message-preferences", "routes/api.message-preferences.ts"),
   route("api/me/deactivation", "routes/api.me.deactivation.ts"),
   // Browser calls use the authoring prefix so the scoped access cookie is sent.
   // Keep the original /api/inbox endpoints for existing callers.
-  route("api/authoring/inbox", "routes/api.inbox.ts", { id: "authoring-inbox" }),
-  route("api/authoring/inbox/:id", "routes/api.inbox.$id.ts", { id: "authoring-inbox-item" }),
-  route("api/authoring/inbox/:id/messages", "routes/api.inbox.$id.messages.ts", { id: "authoring-inbox-messages" }),
-  route("api/authoring/inbox/:id/read", "routes/api.inbox.$id.read.ts", { id: "authoring-inbox-read" }),
-  route("api/authoring/inbox/:id/messages/:messageId/revoke", "routes/api.inbox.$id.messages.$messageId.revoke.ts", { id: "authoring-inbox-message-revoke" }),
-  route("api/authoring/blocks", "routes/api.blocks.ts", { id: "authoring-blocks" }),
-  route("api/authoring/blocks/:userId", "routes/api.blocks.$userId.ts", { id: "authoring-block-item" }),
-  route("api/authoring/message-preferences", "routes/api.message-preferences.ts", { id: "authoring-message-preferences" }),
-  route("api/authoring/me/deactivation", "routes/api.me.deactivation.ts", { id: "authoring-me-deactivation" }),
+  route("api/authoring/inbox", "routes/api.inbox.ts", {
+    id: "authoring-inbox",
+  }),
+  route("api/authoring/inbox/:id", "routes/api.inbox.$id.ts", {
+    id: "authoring-inbox-item",
+  }),
+  route(
+    "api/authoring/inbox/:id/messages",
+    "routes/api.inbox.$id.messages.ts",
+    { id: "authoring-inbox-messages" },
+  ),
+  route("api/authoring/inbox/:id/read", "routes/api.inbox.$id.read.ts", {
+    id: "authoring-inbox-read",
+  }),
+  route(
+    "api/authoring/inbox/:id/messages/:messageId/revoke",
+    "routes/api.inbox.$id.messages.$messageId.revoke.ts",
+    { id: "authoring-inbox-message-revoke" },
+  ),
+  route("api/authoring/blocks", "routes/api.blocks.ts", {
+    id: "authoring-blocks",
+  }),
+  route("api/authoring/blocks/:userId", "routes/api.blocks.$userId.ts", {
+    id: "authoring-block-item",
+  }),
+  route(
+    "api/authoring/message-preferences",
+    "routes/api.message-preferences.ts",
+    { id: "authoring-message-preferences" },
+  ),
+  route("api/authoring/me/deactivation", "routes/api.me.deactivation.ts", {
+    id: "authoring-me-deactivation",
+  }),
   // 我的互动（ADR 0072）：账户自己的关注图与评论。必须登记，否则模块只是躺在
   // routes/ 下的普通文件——#201 的收藏正是这样漏掉的。
-  route("api/authoring/interactions/following", "routes/api.interactions.following.ts"),
-  route("api/authoring/interactions/followers", "routes/api.interactions.followers.ts"),
-  route("api/authoring/interactions/comments", "routes/api.interactions.comments.ts"),
+  route(
+    "api/authoring/interactions/following",
+    "routes/api.interactions.following.ts",
+  ),
+  route(
+    "api/authoring/interactions/followers",
+    "routes/api.interactions.followers.ts",
+  ),
+  route(
+    "api/authoring/interactions/comments",
+    "routes/api.interactions.comments.ts",
+  ),
   route("api/media/:id", "routes/api.media.ts"),
   route("api/authoring/media", "routes/api.authoring.media.ts"),
   // One asset is deleted by id; the collection is both the upload target and the
@@ -192,11 +301,32 @@ route("api/authoring/notifications/:id/read", "routes/api.authoring.notification
   // Moderation reporting, subject appeals, and admin review (ADR 0026).
   // Served under `/api/authoring/*` so the scoped HttpOnly access cookie is attached.
   route("api/authoring/moderation/reports", "routes/api.moderation.reports.ts"),
-  route("api/authoring/moderation/reports/:id", "routes/api.moderation.reports.$id.ts"),
-  route("api/authoring/moderation/decisions/:id", "routes/api.moderation.decisions.$id.ts"),
-  route("api/authoring/moderation/decisions/:id/appeals", "routes/api.moderation.decisions.$id.appeals.ts"),
-  route("api/authoring/admin/moderation/cases", "routes/api.admin.moderation.cases.ts"),
-  route("api/authoring/admin/moderation/cases/:id", "routes/api.admin.moderation.cases.$id.ts"),
-  route("api/authoring/admin/moderation/cases/:id/decisions", "routes/api.admin.moderation.cases.$id.decisions.ts"),
-  route("api/authoring/admin/moderation/appeals/:id/resolutions", "routes/api.admin.moderation.appeals.$id.resolutions.ts"),
+  route(
+    "api/authoring/moderation/reports/:id",
+    "routes/api.moderation.reports.$id.ts",
+  ),
+  route(
+    "api/authoring/moderation/decisions/:id",
+    "routes/api.moderation.decisions.$id.ts",
+  ),
+  route(
+    "api/authoring/moderation/decisions/:id/appeals",
+    "routes/api.moderation.decisions.$id.appeals.ts",
+  ),
+  route(
+    "api/authoring/admin/moderation/cases",
+    "routes/api.admin.moderation.cases.ts",
+  ),
+  route(
+    "api/authoring/admin/moderation/cases/:id",
+    "routes/api.admin.moderation.cases.$id.ts",
+  ),
+  route(
+    "api/authoring/admin/moderation/cases/:id/decisions",
+    "routes/api.admin.moderation.cases.$id.decisions.ts",
+  ),
+  route(
+    "api/authoring/admin/moderation/appeals/:id/resolutions",
+    "routes/api.admin.moderation.appeals.$id.resolutions.ts",
+  ),
 ] satisfies RouteConfig;
