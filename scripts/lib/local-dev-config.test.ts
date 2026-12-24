@@ -27,6 +27,7 @@ import {
 test("Node.js support matches the pinned engines range", () => {
   assert.equal(evaluateNodeVersion("v24.16.0").supported, true);
   assert.equal(evaluateNodeVersion("v24.15.0").supported, true);
+  assert.equal(evaluateNodeVersion("v25.9.0").supported, true);
   assert.equal(
     evaluateNodeVersion("v24.16.0").message.includes("Release Candidate"),
     true,

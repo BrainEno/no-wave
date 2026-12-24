@@ -430,8 +430,10 @@ const IDENTITY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
       read.checkpoint();
       // A follow list is a profile projection too.
       const held = await heldTargetIds(services, "profile");
+      ctx.socialObservability?.observeGraphQuery("ok");
       sendJson(response, 200, { data: users.map((entry) => maskHeldProfile(entry, held)) });
     } catch (error: unknown) {
+      ctx.socialObservability?.observeGraphQuery("error");
       sendServiceError(response, error);
     }
   },
@@ -453,18 +455,23 @@ const IDENTITY_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Obje
         sendUnauthenticated(response);
         return;
       }
-      if (request.method === "POST") {
+      const followAction = request.method === "POST" ? "follow" : "unfollow";
+      if (followAction === "follow") {
         await services.followUser({ actorId, targetUserId });
       } else {
         await services.unfollowUser({ actorId, targetUserId });
       }
       const profile = await services.getAuthorProfile({ userId: targetUserId, locale, viewerId: actorId });
       if (!profile) {
+        ctx.socialObservability?.observeFollowMutation({ action: followAction, outcome: "error" });
         sendJson(response, 404, { error: { code: "NOT_FOUND", message: "The author was not found." } });
       } else {
+        ctx.socialObservability?.observeFollowMutation({ action: followAction, outcome: "ok" });
         sendJson(response, 200, { data: profile });
       }
     } catch (error: unknown) {
+      const followAction = request.method === "POST" ? "follow" : "unfollow";
+      ctx.socialObservability?.observeFollowMutation({ action: followAction, outcome: "error" });
       sendServiceError(response, error);
     }
   },

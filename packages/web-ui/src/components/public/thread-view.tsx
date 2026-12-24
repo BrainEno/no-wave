@@ -2,12 +2,31 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@/lib/framework/link.tsx";
 import type { Locale } from "@/lib/content.ts";
 import { getUi } from "@/lib/ui-copy.ts";
-import { dateLabel } from "@/lib/format.ts";
 import { apiErrorCode } from "@/lib/api-error.ts";
 import type { MessagingController } from "@/lib/messaging-intent.ts";
 import { MessagingActorNotice, MessagingPendingGuard, useMessagingActor, useMessagingWrite } from "@/components/public/messaging-controls.tsx";
 import { PageIntro } from "@/components/ui/parts.tsx";
 import { MarkConversationRead } from "@/components/public/mark-conversation-read.tsx";
+import { ChatMessageList } from "@/components/messaging/chat-message-list.tsx";
+import { ChatComposer } from "@/components/messaging/chat-composer.tsx";
+import { ChatSearchNavigator } from "@/components/messaging/chat-search-navigator.tsx";
+import { ChatExportButton } from "@/components/messaging/chat-export-button.tsx";
+import { searchThreadMessages, stepSearchMatchIndex } from "@/lib/messaging/message-search.ts";
+import {
+  buildThreadTimeline,
+  mergeIncomingMessages,
+  type ThreadMessageRecord,
+} from "@/lib/messaging/thread-model.ts";
+import {
+  clearConversationDraft,
+  loadConversationDraft,
+  saveConversationDraft,
+} from "@/lib/messaging/draft-store.ts";
+import {
+  createLiveSyncController,
+  formatSyncStatusLabel,
+  type LiveSyncSnapshot,
+} from "@/lib/messaging/live-sync.ts";
 
 /**
  * 私信线程 — one conversation's messages (#198).
@@ -45,6 +64,8 @@ type Message = {
    * recognise a magic string to know the message is gone.
    */
   revokedAt: string | null;
+  replyToMessageId?: string | null;
+  quotedMessageId?: string | null;
 };
 
 type ThreadState =
@@ -77,6 +98,19 @@ export function ThreadView({
     [loaded, actor.epoch],
   );
   const [draft, setDraft] = useState("");
+  const [replyTarget, setReplyTarget] = useState<ThreadMessageRecord | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [threadQuery, setThreadQuery] = useState("");
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+  const [syncSnapshot, setSyncSnapshot] = useState<LiveSyncSnapshot>({
+    status: "idle",
+    intervalMs: 4_000,
+    consecutiveNoChange: 0,
+    consecutiveErrors: 0,
+    lastSuccessAt: null,
+    lastChangeAt: null,
+  });
+  const syncRef = useRef<ReturnType<typeof createLiveSyncController> | null>(null);
   const [withdrawing, setWithdrawing] = useState<string | null>(null);
   const [withdrawProblem, setWithdrawProblem] = useState<"failed" | "closed" | "missing" | "signed-out" | null>(null);
   const [blocking, setBlocking] = useState(false);
@@ -167,10 +201,102 @@ export function ThreadView({
   );
 
   useEffect(() => {
+    if (!viewerId) return;
+    const saved = loadConversationDraft({ actorId: viewerId, conversationId });
+    if (saved && saved.body.trim().length > 0) {
+      setDraft(saved.body);
+      setDraftRestored(true);
+    } else {
+      setDraftRestored(false);
+    }
+  }, [viewerId, conversationId]);
+
+  const updateDraft = useCallback(
+    (next: string) => {
+      setDraft(next);
+      setDraftRestored(false);
+      write.dismissProblem();
+      if (!viewerId) return;
+      if (next.trim().length === 0) {
+        clearConversationDraft({ actorId: viewerId, conversationId });
+      } else {
+        saveConversationDraft({
+          actorId: viewerId,
+          conversationId,
+          body: next,
+          replyToMessageId: replyTarget?.id ?? null,
+        });
+      }
+    },
+    [viewerId, conversationId, replyTarget, write],
+  );
+
+  useEffect(() => {
     if (actor.readable) void load(null, false);
     else { setLoaded({ epoch: actor.epoch, state: { kind: "loading" } }); setLoadingOlder(false); }
     return () => { generation.current += 1; };
   }, [load, actor.readable, actor.epoch]);
+
+  useEffect(() => {
+    if (!actor.readable) {
+      syncRef.current?.stop();
+      syncRef.current = null;
+      return;
+    }
+    const controller = createLiveSyncController({
+      baseIntervalMs: 4_000,
+      maxIntervalMs: 24_000,
+      maxErrorBackoffMs: 45_000,
+      poll: async () => {
+        const lease = privacy.beginRead();
+        if (!lease) return { ok: false, changed: false };
+        try {
+          const response = await fetch(`/api/authoring/inbox/${encodeURIComponent(conversationId)}/messages?limit=${PAGE_SIZE}`, {
+            headers: lease.headers,
+            credentials: "same-origin",
+            cache: "no-store",
+            redirect: "error",
+            signal: lease.signal,
+          });
+          if (!lease.current() || !response.ok) return { ok: false, changed: false };
+          const payload: unknown = await response.json().catch(() => null);
+          const page = readMessages(payload);
+          if (!page || !lease.current()) return { ok: false, changed: false };
+          let changed = false;
+          setLoaded((previous) => {
+            if (previous.epoch !== lease.epoch || previous.state.kind !== "ready") return previous;
+            const merged = mergeIncomingMessages(previous.state.messages, page);
+            if (merged.addedCount === 0 && merged.updatedCount === 0) return previous;
+            changed = true;
+            return { epoch: previous.epoch, state: { ...previous.state, messages: [...merged.messages] } };
+          });
+          return { ok: true, changed };
+        } catch {
+          return { ok: false, changed: false };
+        } finally {
+          lease.finish();
+        }
+      },
+      onSnapshot: (snap) => setSyncSnapshot(snap),
+    });
+    syncRef.current = controller;
+    controller.start();
+    const onVisibility = () => {
+      if (typeof document !== "undefined") {
+        controller.setVisible(document.visibilityState !== "hidden");
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
+    return () => {
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
+      controller.stop();
+      syncRef.current = null;
+    };
+  }, [actor.readable, conversationId, privacy]);
 
   const send = useCallback(async () => {
     const epoch = privacy.getSnapshot().epoch;
@@ -178,6 +304,9 @@ export function ThreadView({
     if (receipt?.kind !== "reply") return;
     const created = receipt.message;
     setDraft("");
+    setReplyTarget(null);
+    setDraftRestored(false);
+    if (viewerId) clearConversationDraft({ actorId: viewerId, conversationId });
     if (!privacy.accepts(epoch)) return;
     setLoaded((previous) => {
       if (!privacy.accepts(epoch) || previous.epoch !== epoch || previous.state.kind !== "ready" || previous.state.messages.some((message) => message.id === created.id)) return previous;
@@ -376,36 +505,36 @@ export function ThreadView({
   const composer = (
     <>
       <MessagingActorNotice actor={actor} locale={locale} />
-      <form className="nw-compose" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-        <label className="nw-m nw-compose-label" htmlFor="nw-compose-body">{ui.compose}</label>
-        <textarea
-          id="nw-compose-body"
-          className="nw-compose-box"
-          value={draft}
-          onChange={(event) => { setDraft(event.target.value); write.dismissProblem(); }}
-          placeholder={ui.placeholder}
-          rows={3}
-          disabled={sending}
-        />
-        <div className="nw-compose-actions">
-          <button type="submit" className="nw-thread-btn" disabled={sending || draft.trim() === "" || !viewerId}>
-            {sending ? ui.sending : ui.send}
-          </button>
-          {sendError === "failed" ? (
-            <p className="nw-m nw-compose-error" role="alert">{ui.sendFailed}{" "}
-              <button type="button" className="nw-compose-retry" onClick={() => void send()}>{ui.sendRetry}</button>
-            </p>
-          ) : null}
-          {sendError === "too-long" ? <p className="nw-m nw-compose-error" role="alert">{ui.sendTooLong}</p> : null}
-          {sendError === "invalid" ? <p className="nw-m nw-compose-error" role="alert">{ui.sendInvalid}</p> : null}
-          {sendError === "signed-out" ? (
-            <p className="nw-m nw-compose-error" role="alert">{ui.sendSignIn}{" "}
-              <Link target="_blank" rel="noopener noreferrer" href={`/sign-in?next=${encodeURIComponent(`${backHref}/${conversationId}`)}`}>
-                {getUi(locale).reader.saveSignInAction}
-              </Link>
-            </p>
-          ) : null}
-        </div>
+      <ChatComposer
+        locale={locale}
+        draft={draft}
+        onDraftChange={updateDraft}
+        onSubmit={() => { void send(); }}
+        sending={sending}
+        disabled={!viewerId}
+        replyTarget={replyTarget}
+        replyAuthorLabel={replyTarget ? (replyTarget.senderId === viewerId ? ui.you : replyTarget.senderId) : ""}
+        onClearReply={() => setReplyTarget(null)}
+        placeholder={ui.placeholder}
+        submitLabel={ui.send}
+        sendingLabel={ui.sending}
+        draftRestored={draftRestored}
+      />
+      <div className="nw-compose-actions">
+        {sendError === "failed" ? (
+          <p className="nw-m nw-compose-error" role="alert">{ui.sendFailed}{" "}
+            <button type="button" className="nw-compose-retry" onClick={() => void send()}>{ui.sendRetry}</button>
+          </p>
+        ) : null}
+        {sendError === "too-long" ? <p className="nw-m nw-compose-error" role="alert">{ui.sendTooLong}</p> : null}
+        {sendError === "invalid" ? <p className="nw-m nw-compose-error" role="alert">{ui.sendInvalid}</p> : null}
+        {sendError === "signed-out" ? (
+          <p className="nw-m nw-compose-error" role="alert">{ui.sendSignIn}{" "}
+            <Link target="_blank" rel="noopener noreferrer" href={`/sign-in?next=${encodeURIComponent(`${backHref}/${conversationId}`)}`}>
+              {getUi(locale).reader.saveSignInAction}
+            </Link>
+          </p>
+        ) : null}
         {sendError === "changed" || sendError === "conflict" ? (
           <div className="nw-m nw-compose-error" role="alert">
             <p>{sendError === "changed" ? ui.sendChanged : ui.sendConflict}</p>
@@ -419,7 +548,7 @@ export function ThreadView({
           </div>
         ) : null}
         {writeState.intent && !sending ? <button type="button" className="nw-compose-retry" onClick={() => write.discard()}>{ui.discardPending}</button> : null}
-      </form>
+      </div>
     </>
   );
 
@@ -527,34 +656,75 @@ export function ThreadView({
           ) : (
             <p className="nw-m nw-thread-end">{ui.oldest}</p>
           )}
-          {state.messages.map((message) => (
-            <article
-              key={message.id}
-              className={`nw-msg${message.senderId === viewerId ? " nw-msg-mine" : ""}`}
-            >
-              <p className="nw-m nw-msg-meta">
-                {message.senderId === viewerId ? ui.you : message.senderId} · {dateLabel(message.createdAt, locale)}
-              </p>
-              {/* A withdrawn message keeps its place in the thread and loses
-                  its body. The marker says so in words rather than leaving an
-                  empty bubble the reader has to interpret (ADR 0070 §6). */}
-              {message.revokedAt !== null
-                ? <p className="nw-msg-body nw-msg-withdrawn">{ui.withdrawn}</p>
-                : <p className="nw-msg-body">{message.body}</p>}
-              {message.senderId === viewerId && message.revokedAt === null ? (
-                <p className="nw-m nw-msg-actions">
-                  <button
-                    type="button"
-                    className="nw-thread-btn"
-                    disabled={withdrawing !== null}
-                    onClick={() => void withdraw(message.id)}
-                  >
-                    {withdrawing === message.id ? ui.withdrawing : ui.withdraw}
-                  </button>
-                </p>
-              ) : null}
-            </article>
-          ))}
+          {(() => {
+            const searchResult = searchThreadMessages(state.messages, { query: threadQuery });
+            const safeMatchIndex = searchResult.matches.length === 0
+              ? 0
+              : Math.min(activeMatchIndex, searchResult.matches.length - 1);
+            const jumpToMatch = (nextIndex: number) => {
+              setActiveMatchIndex(nextIndex);
+              const match = searchResult.matches[nextIndex];
+              if (match && typeof document !== "undefined") {
+                document.getElementById(`chat-msg-${match.messageId}`)?.scrollIntoView({
+                  behavior: "smooth",
+                  block: "center",
+                });
+              }
+            };
+            const filtered = threadQuery.trim()
+              ? state.messages.filter((m) => searchResult.matchedIds.has(m.id))
+              : state.messages;
+            const entries = buildThreadTimeline({
+              messages: filtered,
+              viewerId,
+              locale,
+            });
+            return (
+              <>
+                <div className="nw-chat-thread-bar">
+                  <ChatSearchNavigator
+                    locale={locale}
+                    query={threadQuery}
+                    result={searchResult}
+                    activeIndex={safeMatchIndex}
+                    onQueryChange={(next) => {
+                      setThreadQuery(next);
+                      setActiveMatchIndex(0);
+                    }}
+                    onStep={(dir) => {
+                      const nextIdx = stepSearchMatchIndex(safeMatchIndex, searchResult.matches.length, dir);
+                      if (nextIdx >= 0) jumpToMatch(nextIdx);
+                    }}
+                    onClear={() => {
+                      setThreadQuery("");
+                      setActiveMatchIndex(0);
+                    }}
+                  />
+                  <ChatExportButton conversationId={conversationId} messages={state.messages} viewerId={viewerId} locale={locale} />
+                  <span className="nw-m nw-chat-sync-status">
+                    <span className={`nw-sync-dot is-${syncSnapshot.status}`} aria-hidden="true" />
+                    {formatSyncStatusLabel(syncSnapshot, locale)}
+                  </span>
+                </div>
+            return (
+              <ChatMessageList
+                entries={entries}
+                locale={locale}
+                senderLabels={new Map()}
+                withdrawingId={withdrawing}
+                onReplyTo={(msg) => setReplyTarget(msg)}
+                onWithdraw={(id) => { void withdraw(id); }}
+                onJumpToMessage={(id) => {
+                  const target = typeof document !== "undefined" ? document.getElementById(`chat-msg-${id}`) : null;
+                  target?.scrollIntoView({ behavior: "smooth", block: "center" });
+                }}
+                withdrawButtonLabel={withdrawing ? ui.withdrawing : ui.withdraw}
+                withdrawnNotice={ui.withdrawn}
+                youLabel={ui.you}
+              />
+              </>
+            );
+          })()}
           {withdrawProblem !== null ? (
             <p className="nw-m nw-compose-error" role="alert">
               {withdrawProblem === "closed" ? ui.withdrawClosed
@@ -637,6 +807,8 @@ function readMessages(payload: unknown): Message[] | null {
       // A withdrawn message is read as an empty body plus this marker; the
       // tombstone text the database holds never reaches the browser.
       revokedAt: typeof record.revokedAt === "string" && record.revokedAt.length > 0 ? record.revokedAt : null,
+      replyToMessageId: typeof record.replyToMessageId === "string" ? record.replyToMessageId : null,
+      quotedMessageId: typeof record.quotedMessageId === "string" ? record.quotedMessageId : null,
     });
   }
   if (data.length > 0 && messages.length === 0) return null;

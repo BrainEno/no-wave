@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@/lib/framework/link.tsx";
 import type { Locale } from "@/lib/content.ts";
 import { getUi } from "@/lib/ui-copy.ts";
@@ -7,23 +7,28 @@ import { EmptyState, PageIntro } from "@/components/ui/parts.tsx";
 import { StartConversation } from "@/components/public/start-conversation.tsx";
 import { MessagingActorNotice, useMessagingActor } from "@/components/public/messaging-controls.tsx";
 import { ReceivingPreferences } from "@/components/public/receiving-preferences.tsx";
+import { ChatInboxToolbar } from "@/components/messaging/chat-inbox-toolbar.tsx";
+import { ChatInboxRow } from "@/components/messaging/chat-inbox-row.tsx";
+import {
+  computeInboxSignature,
+  enrichInboxRows,
+  filterAndSortInbox,
+  summarizeInbox,
+  type InboxConversationRow,
+  type InboxFilterTab,
+  type InboxParticipantProfile,
+  type InboxSortMode,
+} from "@/lib/messaging/inbox-model.ts";
+import {
+  createLiveSyncController,
+  type LiveSyncSnapshot,
+} from "@/lib/messaging/live-sync.ts";
+import { readInteractionGraph } from "@/lib/interaction-lists.ts";
+import { summarizeFollowGraph } from "@/lib/social/relationship-state.ts";
 
 /**
- * 私信收件箱 — the read half of messages (#198).
- *
- * The conversations API has been complete for a while and no Web surface called
- * it, so "私信" existed only for clients that already knew the endpoints.
- *
- * Three states again, and they must not collapse into one another:
- *
- *   - **401** — signed out. A sign-in link, not an empty inbox.
- *   - **empty** — signed in with no conversations. Point at the fact that
- *     conversations start between two readers.
- *   - **failed** — the read broke. Say so and offer a retry.
- *
- * The inbox is per-viewer and the page shell cannot see the access token, so the
- * list is fetched here with the browser's own cookie — the same split the feed
- * page uses, for the same reason.
+ * 私信收件箱 — the read half of messages (#198) + Round 7 live sync, search,
+ * mutual-follow enrichment, and v3 "铅字与朱印" inbox polish.
  */
 
 type ConversationRow = {
@@ -33,6 +38,7 @@ type ConversationRow = {
   lastActivityAt: string;
   lastMessageBody: string;
   lastMessageSenderId: string;
+  lastMessageRevokedAt: string | null;
 };
 type InboxState =
   | { kind: "loading" }
@@ -41,23 +47,78 @@ type InboxState =
   | { kind: "failed" };
 const INBOX_LIMIT = 50;
 
+const INITIAL_SYNC_SNAPSHOT: LiveSyncSnapshot = {
+  status: "idle",
+  intervalMs: 6_000,
+  consecutiveNoChange: 0,
+  consecutiveErrors: 0,
+  lastSuccessAt: null,
+  lastChangeAt: null,
+};
+
 export function MessagesView({ locale, initialRecipient = "" }: { locale: Locale; initialRecipient?: string }) {
   const ui = getUi(locale).messages;
   const actor = useMessagingActor();
   const viewerId = actor.id;
   const [loaded, setLoaded] = useState<{ epoch: number; state: InboxState }>({ epoch: -1, state: { kind: "loading" } });
   const state: InboxState = loaded.epoch === actor.epoch ? loaded.state : { kind: "loading" };
+  const [tab, setTab] = useState<InboxFilterTab>("all");
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<InboxSortMode>("recent");
+  const [profilesById, setProfilesById] = useState<ReadonlyMap<string, InboxParticipantProfile>>(() => new Map());
+  const [mutualIds, setMutualIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [syncSnapshot, setSyncSnapshot] = useState<LiveSyncSnapshot>(INITIAL_SYNC_SNAPSHOT);
   const generation = useRef(0);
+  const signatureRef = useRef("");
+  const syncRef = useRef<ReturnType<typeof createLiveSyncController> | null>(null);
   const privacy = actor.privacy;
 
-  const load = useCallback(async () => {
+  const hydrateParticipantGraph = useCallback(async () => {
+    try {
+      const q = `?locale=${encodeURIComponent(locale)}&limit=100`;
+      const [followingRes, followersRes] = await Promise.all([
+        fetch(`/api/authoring/interactions/following${q}`, {
+          headers: { accept: "application/json" },
+          credentials: "same-origin",
+          cache: "no-store",
+        }),
+        fetch(`/api/authoring/interactions/followers${q}`, {
+          headers: { accept: "application/json" },
+          credentials: "same-origin",
+          cache: "no-store",
+        }),
+      ]);
+      if (!followingRes.ok || !followersRes.ok) return;
+      const [followingPayload, followersPayload]: [unknown, unknown] = await Promise.all([
+        followingRes.json().catch(() => null),
+        followersRes.json().catch(() => null),
+      ]);
+      const graph = readInteractionGraph(followingPayload, followersPayload);
+      if (!graph) return;
+      const summary = summarizeFollowGraph(graph);
+      const nextProfiles = new Map<string, InboxParticipantProfile>();
+      for (const entry of [...graph.following, ...graph.followers]) {
+        nextProfiles.set(entry.userId, {
+          userId: entry.userId,
+          displayName: entry.displayName,
+          bio: entry.bio,
+        });
+      }
+      setProfilesById(nextProfiles);
+      setMutualIds(summary.mutualIds);
+    } catch {
+      // Enrichment is best-effort; inbox rows fall back to participant IDs.
+    }
+  }, [locale]);
+
+  const load = useCallback(async (options?: { silent?: boolean }): Promise<{ ok: boolean; changed: boolean }> => {
     const lease = privacy.beginRead();
-    if (!lease) return;
+    if (!lease) return { ok: false, changed: false };
     const mine = ++generation.current;
     // Store the generation with its payload: a deferred React update cannot
     // relabel an old response with the epoch of a later successful check.
     const setState = (next: InboxState) => setLoaded({ epoch: lease.epoch, state: next });
-    setState({ kind: "loading" });
+    if (!options?.silent) setState({ kind: "loading" });
     try {
       const response = await fetch(`/api/authoring/inbox?limit=${INBOX_LIMIT}`, {
         headers: lease.headers,
@@ -66,41 +127,102 @@ export function MessagesView({ locale, initialRecipient = "" }: { locale: Locale
         redirect: "error",
         signal: lease.signal,
       });
-      if (mine !== generation.current || !lease.current()) return;
+      if (mine !== generation.current || !lease.current()) return { ok: false, changed: false };
       if (response.status === 401) {
         setState({ kind: "signed-out" });
         lease.fail("unauthenticated");
-        return;
+        return { ok: false, changed: false };
       }
       if (response.status === 409) {
         const payload: unknown = await response.json().catch(() => null);
-        if (mine !== generation.current || !lease.current()) return;
+        if (mine !== generation.current || !lease.current()) return { ok: false, changed: false };
         if (apiErrorCode(payload) === "ACCOUNT_CHANGED") lease.fail("account-changed");
-        else setState({ kind: "failed" });
-        return;
+        else if (!options?.silent) setState({ kind: "failed" });
+        return { ok: false, changed: false };
       }
       if (!response.ok) {
-        setState({ kind: "failed" });
-        return;
+        if (!options?.silent) setState({ kind: "failed" });
+        return { ok: false, changed: false };
       }
       const payload: unknown = await response.json().catch(() => null);
-      if (mine !== generation.current || !lease.current()) return;
+      if (mine !== generation.current || !lease.current()) return { ok: false, changed: false };
       const rows = readInbox(payload);
       if (rows === null) {
-        setState({ kind: "failed" });
-        return;
+        if (!options?.silent) setState({ kind: "failed" });
+        return { ok: false, changed: false };
       }
+      const nextSignature = computeInboxSignature(rows);
+      const changed = nextSignature !== signatureRef.current;
+      signatureRef.current = nextSignature;
       setState({ kind: "ready", rows });
+      return { ok: true, changed };
     } catch {
-      if (mine === generation.current && lease.current()) setState({ kind: "failed" });
+      if (mine === generation.current && lease.current() && !options?.silent) setState({ kind: "failed" });
+      return { ok: false, changed: false };
     } finally { lease.finish(); }
   }, [privacy]);
 
   useEffect(() => {
-    if (actor.readable) void load();
-    else setLoaded({ epoch: actor.epoch, state: { kind: "loading" } });
+    if (actor.readable) {
+      void load();
+      void hydrateParticipantGraph();
+    } else {
+      signatureRef.current = "";
+      setLoaded({ epoch: actor.epoch, state: { kind: "loading" } });
+    }
     return () => { generation.current += 1; };
-  }, [load, actor.readable, actor.epoch]);
+  }, [load, hydrateParticipantGraph, actor.readable, actor.epoch]);
+
+  useEffect(() => {
+    if (!actor.readable) {
+      syncRef.current?.stop();
+      syncRef.current = null;
+      return;
+    }
+    const controller = createLiveSyncController({
+      baseIntervalMs: 6_000,
+      maxIntervalMs: 30_000,
+      maxErrorBackoffMs: 45_000,
+      poll: async () => load({ silent: true }),
+      onSnapshot: (snap) => setSyncSnapshot(snap),
+    });
+    syncRef.current = controller;
+    controller.start();
+    const onVisibility = () => {
+      if (typeof document !== "undefined") {
+        controller.setVisible(document.visibilityState !== "hidden");
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
+    return () => {
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
+      controller.stop();
+      syncRef.current = null;
+    };
+  }, [actor.readable, load]);
+
+  const enrichedRows = useMemo(() => {
+    if (state.kind !== "ready") return [];
+    return enrichInboxRows({
+      rows: state.rows,
+      viewerId,
+      locale,
+      youLabel: ui.you,
+      profilesById,
+      mutualIds,
+    });
+  }, [state, viewerId, locale, ui.you, profilesById, mutualIds]);
+
+  const summary = useMemo(() => summarizeInbox(enrichedRows), [enrichedRows]);
+
+  const visibleRows = useMemo(
+    () => filterAndSortInbox({ rows: enrichedRows, tab, query, sort }),
+    [enrichedRows, tab, query, sort],
+  );
 
   const signInHref = `/sign-in?next=${encodeURIComponent(locale === "zh-CN" ? "/messages" : `/${locale}/messages`)}`;
   function body() {
@@ -130,24 +252,50 @@ export function MessagesView({ locale, initialRecipient = "" }: { locale: Locale
       {actor.readable ? <ReceivingPreferences locale={locale} actor={actor} /> : null}
       {/* Keep the controller and its navigation guard mounted when history is concealed. */}
       <StartConversation locale={locale} initialRecipient={initialRecipient} actor={actor} visible={actor.readable && state.kind === "ready"} />
-      {actor.readable && state.kind === "ready" ? (
-        <div>
-          {state.rows.map((row) => {
-            const others = row.participantIds.filter((id) => id !== viewerId);
-            return (
-              <Link key={row.id} className="nw-cr" href={`${locale === "zh-CN" ? "" : `/${locale}`}/messages/${row.id}`}>
-                <span className="nw-m">
-                  {row.unreadCount > 0 ? <span className="nw-thread-unread">{ui.unread(row.unreadCount)}</span> : ui.none}
-                </span>
-                <span className="nw-zh">
-                  {others.length > 0 ? others.join("、") : ui.you}
-                  <span className="nw-thread-preview"> — {row.lastMessageBody}</span>
-                </span>
-                <span className="nw-m">{ui.participants(row.participantIds.length)}</span>
-              </Link>
-            );
-          })}
-        </div>
+      {actor.readable && state.kind === "ready" && state.rows.length > 0 ? (
+        <>
+          <ChatInboxToolbar
+            locale={locale}
+            summary={summary}
+            tab={tab}
+            onTabChange={setTab}
+            query={query}
+            onQueryChange={setQuery}
+            sort={sort}
+            onSortChange={setSort}
+            syncSnapshot={syncSnapshot}
+            onRefresh={() => {
+              if (syncRef.current) void syncRef.current.triggerNow();
+              else void load();
+            }}
+          />
+          {visibleRows.length === 0 ? (
+            <p className="nw-m nw-thread-note">
+              {locale === "en" ? "No matching conversations." : "没有符合当前筛选条件的会话。"}
+            </p>
+          ) : (
+            <div className="nw-chat-inbox-list">
+              {visibleRows.map((item) => {
+                const row = item.row;
+                const others = row.participantIds.filter((id) => id !== viewerId);
+                const unreadText = row.unreadCount > 0 ? ui.unread(row.unreadCount) : ui.none;
+                return (
+                  <ChatInboxRow
+                    key={row.id}
+                    item={{
+                      ...item,
+                      primaryLabel: item.primaryLabel || (others.length > 0 ? others.join("、") : ui.you),
+                    }}
+                    locale={locale}
+                    unreadLabel={() => unreadText}
+                    noneLabel={ui.none}
+                    participantsLabel={ui.participants}
+                  />
+                );
+              })}
+            </div>
+          )}
+        </>
       ) : null}
     </main>
   );
@@ -155,15 +303,8 @@ export function MessagesView({ locale, initialRecipient = "" }: { locale: Locale
 
 /**
  * Read the inbox payload.
- *
- * A conversation without an id is dropped rather than rendered as a row that
- * links nowhere. `participantIds` and `unreadCount` default to safe values: a
- * missing count must not read as "5 unread", and a missing participant list must
- * not crash the row.
- *
- * A page where every entry was malformed is a broken read, not an empty inbox.
  */
-function readInbox(payload: unknown): ConversationRow[] | null {
+function readInbox(payload: unknown): InboxConversationRow[] | null {
   if (typeof payload !== "object" || payload === null) return null;
   const data = (payload as { data?: unknown }).data;
   if (!Array.isArray(data)) return null;
@@ -184,6 +325,7 @@ function readInbox(payload: unknown): ConversationRow[] | null {
       lastActivityAt: typeof record.lastActivityAt === "string" ? record.lastActivityAt : "",
       lastMessageBody: typeof lastMessage.body === "string" ? lastMessage.body : "",
       lastMessageSenderId: typeof lastMessage.senderId === "string" ? lastMessage.senderId : "",
+      lastMessageRevokedAt: typeof lastMessage.revokedAt === "string" ? lastMessage.revokedAt : null,
     });
   }
   if (data.length > 0 && rows.length === 0) return null;

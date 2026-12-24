@@ -22,13 +22,13 @@ const { checkNodeVersion } = require("./preflight.cjs") as {
 const ok: CommandResult = { code: 0, stdout: "", stderr: "" };
 
 test("preflight runs without dependencies and provides actionable Node instructions", () => {
-  for (const version of ["v22.23.4", "v23.9.0", "v25.0.0", "invalid", "24"]) {
+  for (const version of ["v22.23.4", "v23.9.0", "v26.0.0", "invalid", "24"]) {
     const result = checkNodeVersion(version);
     assert.equal(result.ok, false, version);
-    assert.match(result.message, /Node.js 24.x is required/);
+    assert.match(result.message, /Node.js 24.x–25.x is required/);
     assert.match(result.message, /corepack enable.*pnpm install/);
   }
-  for (const version of ["v24.0.0", "24.15.0", "v24.22.1", "v24.0.0-rc.1"]) {
+  for (const version of ["v24.0.0", "24.15.0", "v24.22.1", "v24.0.0-rc.1", "v25.0.0", "v25.9.0"]) {
     assert.equal(checkNodeVersion(version).ok, true, version);
   }
   const cli = spawnSync(
@@ -38,7 +38,7 @@ test("preflight runs without dependencies and provides actionable Node instructi
     { encoding: "utf8" },
   );
   assert.equal(cli.status, 0);
-  assert.match(cli.stdout, /satisfies the 24.x requirement/);
+  assert.match(cli.stdout, /satisfies the 24.x–25.x requirement/);
 });
 
 test("the suite uses the package inventories without loading local env files or interpreting shell", () => {

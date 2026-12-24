@@ -180,3 +180,22 @@ carry a connection string.
 The API and worker metrics are process-local and reset when their process restarts. The API trace ID is correlation metadata only; it does not create distributed spans and there is no OpenTelemetry exporter in this change. Optional OTLP tracing can be evaluated separately once an endpoint, sampling policy, and sensitive-attribute allowlist are specified.
 
 For a production release, configure a metrics scraper, retention, dashboards, alert thresholds, log collection, and restricted network access in the actual deployment environment. The repository does not configure external alerting services or production infrastructure automatically.
+
+## Social and Messaging Metrics
+
+When `API_METRICS_ENABLED=true`, `/metrics` also exports low-cardinality, PII-free counters for direct messaging, mutual-follow social graph operations, and article comments:
+
+| Metric | Labels | Description |
+| --- | --- | --- |
+| `no_wave_messaging_conversations_created_total` | none | Direct-message conversations created |
+| `no_wave_messaging_messages_sent_total` | `kind="standard"\|"reply"` | Messages accepted by the API |
+| `no_wave_messaging_messages_revoked_total` | none | Messages withdrawn by their sender |
+| `no_wave_messaging_read_marks_total` | none | Conversation read-cursor updates |
+| `no_wave_messaging_errors_total` | none | Failed messaging API operations |
+| `no_wave_social_follows_total` | `action="follow"\|"unfollow"` | Completed follow/unfollow mutations |
+| `no_wave_social_graph_queries_total` | none | Completed follower/following graph reads |
+| `no_wave_social_graph_errors_total` | none | Failed social graph operations |
+| `no_wave_comments_mutations_total` | `action="create"\|"reply"\|"edit"\|"delete"` | Completed article comment mutations |
+| `no_wave_comments_errors_total` | none | Failed article comment mutations |
+
+Executable alert rules (`social_messaging_error_rate`, `social_graph_error_spike`, `social_comment_error_rate`) and deterministic drill scenario `social-messaging-and-comment-degradation` are enforced in `scripts/ops/alert-rules.ts` and `scripts/ops/alert-drill-runner.ts`.

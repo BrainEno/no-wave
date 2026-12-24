@@ -161,8 +161,10 @@ async function answerFollowGraph(
     // A follow list is a profile projection, so a held profile is masked here
     // exactly as it is in the public directory (ADR 0026 §4, Profile row).
     const held = await heldTargetIds(services, "profile");
+    ctx.socialObservability?.observeGraphQuery("ok");
     sendJson(response, 200, { data: users.map((entry) => maskHeldProfile(entry, held)) });
   } catch (error: unknown) {
+    ctx.socialObservability?.observeGraphQuery("error");
     sendServiceError(response, error);
   }
 }

@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "engines": {
-    "node": ">=24 <25"
+    "node": ">=24 <26"
   },
   "dependencies": {
     "@isaacs/nonrecursive-glob-match": "1.1.9",
