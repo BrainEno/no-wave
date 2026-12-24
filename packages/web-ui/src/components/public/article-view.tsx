@@ -16,6 +16,8 @@ import { ArticleReportAction } from "@/components/moderation/article-report-acti
 import { ArticleViewBeacon } from "@/components/public/article-view-beacon.tsx";
 import { ArticleReadingList } from "@/components/reader/article-reading-list.tsx";
 import { ReaderFind } from "@/components/reader/reader-find.tsx";
+import { ReaderTypographyStudio } from "@/components/reader/reader-typography-studio.tsx";
+import { ArticleCitationPanel } from "@/components/reader/article-citation-panel.tsx";
 import { SectionHeading, TypeChip, WorkRow } from "@/components/ui/parts.tsx";
 import { InlineRuns } from "@/components/ui/inline-runs.tsx";
 import { blockInlineRuns, blockItemInlines, type InlineRun } from "@/lib/content-inline.ts";
@@ -132,6 +134,7 @@ export function ArticlePageView({
       <div className="nw-reader-tools">
         <ArticleReadingList article={article} />
         <ReaderFind key={`${locale}:${article.slug}`} locale={locale} edition={`${locale}:${article.slug}`} />
+        <ReaderTypographyStudio locale={locale} totalMinutes={readingMinutes(length, locale)} />
       </div>
 
       <div className="nw-rg">
@@ -156,6 +159,8 @@ export function ArticlePageView({
 
       {/* 收藏紧接正文之后。资源 key 隔离页面切换时尚未返回的写入。 */}
       <ArticleLike key={`${locale}:${article.slug}`} slug={article.slug} locale={locale} />
+
+      <ArticleCitationPanel key={`cite:${locale}:${article.slug}`} article={article} />
 
       <ArticleReportAction
         enabled={moderationEnabled}

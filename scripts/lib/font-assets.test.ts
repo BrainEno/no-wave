@@ -814,7 +814,11 @@ test("standalone reading-tool dictionaries enter UI shards without forcing defer
     ...repertoire.readerUi,
     ...repertoire.readerDeferred,
   ]);
-  for (const file of ["reading-shelf-copy.ts", "reader-find-copy.ts"]) {
+  for (const file of [
+    "reading-shelf-copy.ts",
+    "reader-find-copy.ts",
+    "reader/reader-studio-copy.ts",
+  ]) {
     const source = await readFile(
       new URL(`../../packages/web-ui/src/lib/${file}`, import.meta.url),
       "utf8",
@@ -832,7 +836,7 @@ test("standalone reading-tool dictionaries enter UI shards without forcing defer
     );
   const initial = new Set([...repertoire.sans, ...repertoire.readerUi]);
   for (const point of codepoints(
-    "正在读取本机清单加入阅读打开已在中在本文查找",
+    "正在读取本机清单加入阅读打开已在中在本文查找版式与专注预计剩余分钟引用摘录",
   ))
     assert.ok(
       initial.has(point),
