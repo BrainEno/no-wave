@@ -1,6 +1,7 @@
 /**
- * Per-account, per-conversation message draft persistence with safe storage
- * fallback, TTL expiry, and cross-account isolation.
+ * Per-account, per-conversation volatile in-memory message draft cache with
+ * TTL expiry and cross-account isolation. Private message drafts must never be
+ * persisted to browser localStorage or sessionStorage (ADR 0070 privacy rule).
  */
 
 export type StoredChatDraft = Readonly<{
@@ -14,17 +15,31 @@ export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem" | "
 const DRAFT_PREFIX = "nw.chat.draft.v1:";
 const DRAFT_TTL_MS = 7 * 24 * 60 * 60_000;
 
+const volatileDraftMap = new Map<string, string>();
+const volatileStorage: StorageLike = {
+  get length() {
+    return volatileDraftMap.size;
+  },
+  key(index: number) {
+    return [...volatileDraftMap.keys()][index] ?? null;
+  },
+  getItem(k: string) {
+    return volatileDraftMap.get(k) ?? null;
+  },
+  setItem(k: string, v: string) {
+    volatileDraftMap.set(k, v);
+  },
+  removeItem(k: string) {
+    volatileDraftMap.delete(k);
+  },
+};
+
 function draftKey(actorId: string, conversationId: string): string {
   return `${DRAFT_PREFIX}${encodeURIComponent(actorId)}:${encodeURIComponent(conversationId)}`;
 }
 
-function defaultStorage(): StorageLike | null {
-  try {
-    if (typeof globalThis === "undefined" || !("localStorage" in globalThis)) return null;
-    return globalThis.localStorage;
-  } catch {
-    return null;
-  }
+function defaultStorage(): StorageLike {
+  return volatileStorage;
 }
 
 export function readChatDraft(

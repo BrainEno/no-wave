@@ -43,8 +43,7 @@ export function ChatComposer({
   const canSend =
     !sending &&
     !disabled &&
-    draft.trim().length > 0 &&
-    lengthInfo.status !== "exceeded";
+    draft.trim().length > 0;
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -91,7 +90,6 @@ export function ChatComposer({
         className="nw-chat-textarea"
         rows={3}
         value={draft}
-        maxLength={MESSAGE_MAX_CHARS + 50}
         disabled={sending}
         onChange={(event) => onDraftChange(event.target.value)}
         onKeyDown={handleKeyDown}
