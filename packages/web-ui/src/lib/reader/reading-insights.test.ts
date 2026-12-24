@@ -120,22 +120,41 @@ describe("reading-insights", () => {
   it("builds structured Markdown reading dossiers for zh-CN and en", () => {
     const fixedDate = new Date("2026-12-24T00:00:00Z");
     const mdZh = buildShelfMarkdownDossier(SAMPLE_SHELF, "zh-CN", "https://nowave.example", fixedDate);
-    assert.ok(mdZh.includes("# 无浪潮 · 个人书架文献档案"));
-    assert.ok(mdZh.includes("## 正在阅读 (2)"));
-    assert.ok(mdZh.includes("[冬港书简](https://nowave.example/articles/winter-harbor) — 沈青 [ZH · 60%]"));
-    assert.ok(mdZh.includes("[Salt and Glass](https://nowave.example/en/articles/salt-and-glass) — Clara Vance [EN · 20%]"));
+    const mdZhLines = mdZh.split("\n");
+    assert.ok(mdZhLines.includes("# 无浪潮 · 个人书架文献档案"));
+    assert.ok(mdZhLines.includes("## 正在阅读 (2)"));
+    assert.ok(
+      mdZhLines.some(
+        (line) =>
+          line === "- [冬港书简](https://nowave.example/articles/winter-harbor) — 沈青 [ZH · 60%]",
+      ),
+    );
+    assert.ok(
+      mdZhLines.some(
+        (line) =>
+          line === "- [Salt and Glass](https://nowave.example/en/articles/salt-and-glass) — Clara Vance [EN · 20%]",
+      ),
+    );
 
     const mdEn = buildShelfMarkdownDossier(SAMPLE_SHELF, "en", "https://nowave.example", fixedDate);
-    assert.ok(mdEn.includes("# No Wave Reading Shelf Dossier"));
-    assert.ok(mdEn.includes("## Currently Reading (2)"));
-    assert.ok(mdEn.includes("## Finished (1)"));
+    const mdEnLines = mdEn.split("\n");
+    assert.ok(mdEnLines.includes("# No Wave Reading Shelf Dossier"));
+    assert.ok(mdEnLines.includes("## Currently Reading (2)"));
+    assert.ok(mdEnLines.includes("## Finished (1)"));
   });
 
   it("builds combined BibTeX and numbered plain-text bibliographies", () => {
     const fixedDate = new Date("2026-12-24T00:00:00Z");
     const bib = buildShelfBibtexCollection(SAMPLE_SHELF.slice(0, 2), "https://nowave.example", fixedDate);
     assert.equal(bib.split("@online{").length - 1, 2);
-    assert.ok(bib.includes("https://nowave.example/articles/winter-harbor"));
+    const urlLines = bib
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith("url = "));
+    assert.deepEqual(urlLines, [
+      "url = {https://nowave.example/articles/winter-harbor},",
+      "url = {https://nowave.example/articles/night-ferry},",
+    ]);
 
     const plainZh = buildShelfPlainBibliography(SAMPLE_SHELF.slice(0, 2), "zh-CN", "https://nowave.example", fixedDate);
     assert.ok(plainZh.includes("[1] 沈青. 冬港书简[EB/OL]."));

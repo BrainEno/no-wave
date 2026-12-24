@@ -10,6 +10,7 @@ import {
   estimateRemainingReading,
   isDefaultTypographyPreferences,
   loadTypographyPreferences,
+  readBrowserStorage,
   saveTypographyPreferences,
   typographyCssVariables,
   type TypographyPreferences,
@@ -30,13 +31,13 @@ export function ReaderTypographyStudio({ locale, totalMinutes }: ReaderTypograph
   const [statusMessage, setStatusMessage] = useState("");
 
   useEffect(() => {
-    setPrefs(loadTypographyPreferences(window.localStorage));
+    setPrefs(loadTypographyPreferences(readBrowserStorage()));
     setHydrated(true);
   }, []);
 
   useEffect(() => {
     if (!hydrated) return;
-    saveTypographyPreferences(window.localStorage, prefs);
+    saveTypographyPreferences(readBrowserStorage(), prefs);
 
     const vars = typographyCssVariables(prefs, locale);
     const root = document.documentElement;

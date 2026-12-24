@@ -92,6 +92,88 @@ function chineseLabels(source: string, keys: readonly string[]): string {
   return labels.join("");
 }
 
+/** Static extraction for nested copy dictionaries (e.g. ZH_COPY.typography.toggleLabel). */
+function nestedChineseLabels(
+  source: string,
+  variableName: string,
+  paths: readonly (readonly string[])[],
+): string {
+  const ast = parse(source, { sourceType: "module", plugins: ["typescript"] });
+  let rootObject: { properties: unknown[] } | null = null;
+  for (const statement of ast.program.body) {
+    if (statement.type !== "VariableDeclaration") continue;
+    for (const declaration of statement.declarations) {
+      if (
+        declaration.id.type === "Identifier" &&
+        declaration.id.name === variableName &&
+        declaration.init?.type === "ObjectExpression"
+      ) {
+        rootObject = declaration.init as unknown as { properties: unknown[] };
+      }
+    }
+  }
+  if (!rootObject)
+    throw new Error(
+      `Reading UI dictionary ${variableName} not found for initial font shard`,
+    );
+  const labels: string[] = [];
+  for (const path of paths) {
+    let current: unknown = rootObject;
+    for (const key of path) {
+      if (
+        !current ||
+        typeof current !== "object" ||
+        !("properties" in current) ||
+        !Array.isArray((current as { properties: unknown[] }).properties)
+      ) {
+        current = null;
+        break;
+      }
+      const prop = (
+        current as {
+          properties: {
+            type: string;
+            key?: { type: string; name?: string };
+            value?: unknown;
+          }[];
+        }
+      ).properties.find(
+        (item) =>
+          item.type === "ObjectProperty" &&
+          item.key?.type === "Identifier" &&
+          item.key.name === key,
+      );
+      current = prop?.value ?? null;
+    }
+    const node = current as {
+      type?: string;
+      value?: string;
+      body?: {
+        type?: string;
+        quasis?: { value: { cooked?: string | null; raw: string } }[];
+      };
+    } | null;
+    if (node?.type === "StringLiteral" && typeof node.value === "string") {
+      labels.push(node.value);
+    } else if (
+      node?.type === "ArrowFunctionExpression" &&
+      node.body?.type === "TemplateLiteral" &&
+      Array.isArray(node.body.quasis)
+    ) {
+      labels.push(
+        node.body.quasis
+          .map((quasi) => quasi.value.cooked ?? quasi.value.raw)
+          .join(""),
+      );
+    } else {
+      throw new Error(
+        `Reading UI needs static Chinese label at ${variableName}.${path.join(".")}`,
+      );
+    }
+  }
+  return labels.join("");
+}
+
 export type Repertoires = {
   sans: number[];
   readerUi: number[];
@@ -132,11 +214,18 @@ export async function applicationRepertoires(
     join(root, "packages/web-ui/src/lib/reader-find-copy.ts"),
     "utf8",
   );
+  const studioDictionary = await readFile(
+    join(root, "packages/web-ui/src/lib/reader/reader-studio-copy.ts"),
+    "utf8",
+  );
   const toolSources = await Promise.all(
     [
+      "packages/web-ui/src/components/reader/article-citation-panel.tsx",
       "packages/web-ui/src/components/reader/article-reading-list.tsx",
       "packages/web-ui/src/components/reader/reader-find.tsx",
+      "packages/web-ui/src/components/reader/reader-typography-studio.tsx",
       "packages/web-ui/src/components/reader/reading-list.tsx",
+      "packages/web-ui/src/components/reader/reading-shelf-insights.tsx",
       "packages/web-ui/src/components/reader/reading-shelf-transfer.tsx",
     ].map(async (path) =>
       literalCjkText(await readFile(join(root, path), "utf8")),
@@ -180,7 +269,16 @@ export async function applicationRepertoires(
       "save",
       "savedAlready",
       "open",
-    ]) + chineseLabels(findDictionary, ["toggle"]);
+    ]) +
+    chineseLabels(findDictionary, ["toggle"]) +
+    nestedChineseLabels(studioDictionary, "ZH_COPY", [
+      ["typography", "toggleLabel"],
+      ["typography", "focusLabel"],
+      ["typography", "remaining"],
+      ["typography", "almostDone"],
+      ["typography", "finished"],
+      ["citation", "toggleLabel"],
+    ]);
   const readerCopy = strings(ui.reader) + initialTools;
   const data = JSON.parse(
     await readFile(
@@ -213,6 +311,7 @@ export async function applicationRepertoires(
     readerDeferred: codepoints(
       literalCjkText(shelfDictionary) +
         literalCjkText(findDictionary) +
+        literalCjkText(studioDictionary) +
         toolSources.join(""),
     ),
     serif: [...ASCII, ...PUNCTUATION, ...codepoints(sources[1]! + signInCopy)],

@@ -61,6 +61,18 @@ export function serializeTypographyPreferences(prefs: TypographyPreferences): st
   });
 }
 
+export function readBrowserStorage(
+  host: { readonly localStorage?: Storage } | null | undefined =
+    typeof window !== "undefined" ? window : null,
+): Pick<Storage, "getItem" | "setItem"> | null {
+  if (!host) return null;
+  try {
+    return host.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function loadTypographyPreferences(
   storage: Pick<Storage, "getItem"> | null | undefined,
 ): TypographyPreferences {

@@ -7,6 +7,7 @@ import {
   isDefaultTypographyPreferences,
   loadTypographyPreferences,
   parseTypographyPreferences,
+  readBrowserStorage,
   saveTypographyPreferences,
   serializeTypographyPreferences,
   typographyCssVariables,
@@ -104,6 +105,16 @@ describe("typography-preferences", () => {
     };
     assert.deepEqual(loadTypographyPreferences(brokenStorage), DEFAULT_TYPOGRAPHY_PREFERENCES);
     assert.equal(saveTypographyPreferences(brokenStorage, DEFAULT_TYPOGRAPHY_PREFERENCES), false);
+
+    const deniedHost = Object.defineProperty({}, "localStorage", {
+      get() {
+        throw new DOMException("denied", "SecurityError");
+      },
+    }) as { readonly localStorage?: Storage };
+    const safeStorage = readBrowserStorage(deniedHost);
+    assert.equal(safeStorage, null);
+    assert.deepEqual(loadTypographyPreferences(safeStorage), DEFAULT_TYPOGRAPHY_PREFERENCES);
+    assert.equal(saveTypographyPreferences(safeStorage, DEFAULT_TYPOGRAPHY_PREFERENCES), false);
   });
 
   it("detects default preferences accurately", () => {
