@@ -1,14 +1,23 @@
 import { publicContentSource } from "../lib/runtime.ts";
 import { data, useLoaderData } from "react-router";
-import type { HeadersFunction, LoaderFunctionArgs, MetaFunction } from "react-router";
+import type {
+  HeadersFunction,
+  LoaderFunctionArgs,
+  MetaFunction,
+} from "react-router";
 import { authorMetadata } from "@/lib/content.ts";
+import { authorFeedLinks } from "@/lib/syndication/author-feed.ts";
 import { loadAuthorPage } from "@/lib/public-pages.ts";
 import { parsePage, parseWorkType } from "@/lib/work-types.ts";
 import { AuthorPageView } from "@/components/public/author-view.tsx";
 import { PUBLIC_PAGE_HEADERS } from "../lib/http-policy.ts";
 import { entityNotFound, upstreamUnavailable } from "../lib/loader-errors.ts";
 import { localeFor } from "../lib/locale.ts";
-import { metaDescriptors, siteUrlFromMatches, titleWithSite } from "../lib/meta.ts";
+import {
+  metaDescriptors,
+  siteUrlFromMatches,
+  titleWithSite,
+} from "../lib/meta.ts";
 
 /**
  * Public author profile for `/authors/:username` and `/en/authors/:username`.
@@ -23,7 +32,10 @@ export async function loader({ request, params, url }: LoaderFunctionArgs) {
 
   let author;
   try {
-    author = await publicContentSource(request).getPublicAuthor(params.username ?? "", locale);
+    author = await publicContentSource(request).getPublicAuthor(
+      params.username ?? "",
+      locale,
+    );
   } catch (error: unknown) {
     throw upstreamUnavailable(error);
   }
@@ -32,12 +44,15 @@ export async function loader({ request, params, url }: LoaderFunctionArgs) {
   if (!author) throw entityNotFound("author-not-found");
 
   try {
-    return await loadAuthorPage({
-      locale,
-      author,
-      page: parsePage(url.searchParams.get("page") ?? undefined),
-      type: parseWorkType(url.searchParams.get("type") ?? undefined),
-    }, publicContentSource(request));
+    return await loadAuthorPage(
+      {
+        locale,
+        author,
+        page: parsePage(url.searchParams.get("page") ?? undefined),
+        type: parseWorkType(url.searchParams.get("type") ?? undefined),
+      },
+      publicContentSource(request),
+    );
   } catch (error: unknown) {
     throw upstreamUnavailable(error);
   }
@@ -47,7 +62,20 @@ export const headers: HeadersFunction = () => PUBLIC_PAGE_HEADERS;
 
 export const meta: MetaFunction<typeof loader> = ({ loaderData, matches }) => {
   if (!loaderData) return [{ title: titleWithSite(undefined) }];
-  return metaDescriptors(authorMetadata(loaderData.author, siteUrlFromMatches(matches)));
+  const metadata = authorMetadata(
+    loaderData.author,
+    siteUrlFromMatches(matches),
+  );
+  return [
+    ...metaDescriptors(metadata),
+    ...authorFeedLinks(loaderData.author, loaderData.locale).map((link) => ({
+      tagName: "link" as const,
+      rel: "alternate",
+      type: link.type,
+      title: link.title,
+      href: new URL(link.href, metadata.alternates.canonical).toString(),
+    })),
+  ];
 };
 
 export default function AuthorRoute() {

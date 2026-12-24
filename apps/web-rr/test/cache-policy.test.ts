@@ -31,7 +31,16 @@ const routesDir = new URL("../app/routes/", import.meta.url);
  * Pages whose HTML depends only on public data. `s-maxage` is the whole point:
  * a free instance that sleeps cannot keep a page warm, an edge can.
  */
-const PUBLIC_PAGES = ["article", "archive", "author", "authors", "categories", "category", "home", "tag"];
+const PUBLIC_PAGES = [
+  "article",
+  "archive",
+  "author",
+  "authors",
+  "categories",
+  "category",
+  "home",
+  "tag",
+];
 
 /**
  * Pages rendered per visitor or per query. `no-store`, because a shared cache
@@ -59,6 +68,7 @@ const PRIVATE_PAGES = [
   "tags",
   "verify-email",
   "write",
+  "write.insights",
   "write.media",
   "write.library",
   "write.collections",
@@ -84,7 +94,10 @@ async function pageRouteModules(): Promise<string[]> {
 
 test("every page route declares whether it may be cached", async () => {
   const modules = await pageRouteModules();
-  assert.ok(modules.length >= 19, `expected the page routes to be found, saw ${modules.length}`);
+  assert.ok(
+    modules.length >= 19,
+    `expected the page routes to be found, saw ${modules.length}`,
+  );
 
   // Both directions: an unlisted route is an unclassified one, and a listed
   // route with no file is a list that has drifted from the router.
@@ -119,8 +132,16 @@ for (const [kind, modules] of [
       // the policy belongs in `app/lib/http-policy.ts` and nowhere else.
       if (source.includes('"Cache-Control"')) respelled.push(name);
     }
-    assert.deepEqual(missing, [], "these routes render without stating a cache policy");
+    assert.deepEqual(
+      missing,
+      [],
+      "these routes render without stating a cache policy",
+    );
     assert.deepEqual(wrong, [], `these routes do not use ${kind}_PAGE_HEADERS`);
-    assert.deepEqual(respelled, [], "these routes spell the header themselves instead of using http-policy.ts");
+    assert.deepEqual(
+      respelled,
+      [],
+      "these routes spell the header themselves instead of using http-policy.ts",
+    );
   });
 }

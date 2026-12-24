@@ -1,5 +1,6 @@
 @import "./social-chat-comments.css";
 @import "./reader-studio.css";
+@import "./creator-studio.css";
 /* 无浪潮 No Wave · 全局样式 v3「铅字与朱印」。规范见 packages/web-ui/docs/UI_DESIGN_SYSTEM.md。 */
 :root {
   color-scheme: light dark;
