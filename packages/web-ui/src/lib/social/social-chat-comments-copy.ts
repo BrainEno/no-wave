@@ -123,7 +123,7 @@ export function getSocialChatCommentsCopy(locale: Locale) {
       expandAll: isEn ? "Expand all" : "展开全部",
       collapseReplies: isEn ? "Collapse replies" : "收起回复",
       reply: isEn ? "Reply" : "回复",
-      edit: isEn ? "Edit" : "修改",
+      edit: isEn ? "Edit" : "编辑",
       remove: isEn ? "Remove" : "撤回",
       removing: isEn ? "Removing…" : "撤回中…",
       confirmRemove: isEn ? "Confirm remove" : "确认撤回",
