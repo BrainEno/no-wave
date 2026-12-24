@@ -74,7 +74,7 @@ test("stepSearchMatchIndex wraps forward and backward safely", () => {
 test("participantDirectory caches profiles with TTL and tracks mutual status", () => {
   const dir = createParticipantDirectory({ ttlMs: 1_000 });
   dir.upsert(
-    [{ userId: "u1", displayName: "北岛", bio: "诗人" }],
+    [{ id: "u1", displayName: "北岛", username: "beidao" }],
     new Set(["u1"]),
     10_000,
   );

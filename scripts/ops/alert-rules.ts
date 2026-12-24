@@ -364,7 +364,8 @@ export const DEFAULT_ALERT_RULES: readonly AlertRule[] = [
     severity: "ticket",
     forSamples: 2,
     resolveSamples: 2,
-    runbookRef: "docs/operations/api-observability.md#social-and-messaging-metrics",
+    runbookRef:
+      "docs/operations/api-observability.md#social-and-messaging-metrics",
     evaluate: (snapshot) => {
       const social = snapshot.social;
       if (!social || social.messagingOperations < 10) {
@@ -373,10 +374,12 @@ export const DEFAULT_ALERT_RULES: readonly AlertRule[] = [
           observedValue: 0,
           threshold: 5,
           unit: "%",
-          summary: "Messaging traffic below minimum error-rate evaluation floor.",
+          summary:
+            "Messaging traffic below minimum error-rate evaluation floor.",
         };
       }
-      const ratePct = (social.messagingErrors / social.messagingOperations) * 100;
+      const ratePct =
+        (social.messagingErrors / social.messagingOperations) * 100;
       return {
         breached: ratePct >= 5,
         observedValue: Math.round(ratePct * 100) / 100,
@@ -392,7 +395,8 @@ export const DEFAULT_ALERT_RULES: readonly AlertRule[] = [
     severity: "ticket",
     forSamples: 2,
     resolveSamples: 2,
-    runbookRef: "docs/operations/api-observability.md#social-and-messaging-metrics",
+    runbookRef:
+      "docs/operations/api-observability.md#social-and-messaging-metrics",
     evaluate: (snapshot) => {
       const errors = snapshot.social?.socialGraphErrors ?? 0;
       return {
@@ -410,7 +414,8 @@ export const DEFAULT_ALERT_RULES: readonly AlertRule[] = [
     severity: "ticket",
     forSamples: 2,
     resolveSamples: 2,
-    runbookRef: "docs/operations/api-observability.md#social-and-messaging-metrics",
+    runbookRef:
+      "docs/operations/api-observability.md#social-and-messaging-metrics",
     evaluate: (snapshot) => {
       const social = snapshot.social;
       if (!social || social.commentMutations < 10) {

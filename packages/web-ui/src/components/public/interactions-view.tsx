@@ -3,6 +3,7 @@ import { InteractionsTabs } from "@/components/social/interactions-tabs.tsx";
 import { SocialProfileCard } from "@/components/social/social-profile-card.tsx";
 import { SocialFollowBackBanner } from "@/components/social/social-follow-back-banner.tsx";
 import { SocialStatsStrip } from "@/components/social/social-stats-strip.tsx";
+import { getSocialChatCommentsCopy } from "@/lib/social/social-chat-comments-copy.ts";
 import {
   computeMutualGraphMetrics,
   rankFollowBackSuggestions,
@@ -321,22 +322,19 @@ export function InteractionsView({ locale }: { locale: Locale }) {
     profiles: graphSummary.mutuals,
     query,
     sort,
-    locale,
   });
   const filteredFollowing = filterAndSortProfiles({
     profiles: graph.following,
     query,
     sort,
-    locale,
   });
   const filteredFollowers = filterAndSortProfiles({
     profiles: graph.followers,
     query,
     sort,
-    locale,
   });
   const filteredComments = filterInteractionComments(comments.comments, query);
-  const isEn = locale === "en";
+  const socialCopy = getSocialChatCommentsCopy(locale).interactionsTabs;
 
   return (
     <main id="top" tabIndex={-1} lang={locale} className="nw-w">
@@ -371,9 +369,9 @@ export function InteractionsView({ locale }: { locale: Locale }) {
       {followProblem ? <p className="nw-m nw-compose-error" role="alert">{followProblem}</p> : null}
 
       {activeTab === "mutuals" ? (
-        <section className="nw-sec2" role="tabpanel" aria-label={isEn ? "Mutual follows" : "互相关注"}>
+        <section className="nw-sec2" role="tabpanel" aria-label={socialCopy.mutuals}>
           <SectionHeading
-            zh={isEn ? "Mutual follows" : "互相关注"}
+            zh={socialCopy.mutuals}
             latin="Mutuals"
             locale={locale}
             aside={<span className="nw-m">{graphSummary.mutuals.length}</span>}
@@ -381,15 +379,11 @@ export function InteractionsView({ locale }: { locale: Locale }) {
           {graphSummary.mutuals.length === 0 ? (
             <EmptyState
               level={3}
-              title={isEn ? "No mutual follows yet" : "还没有互相关注的读者或作者"}
-              body={
-                isEn
-                  ? "When you and another reader follow each other, they appear here for quick messaging."
-                  : "当你与某位作者或读者彼此关注后，对方会出现在这里，方便直接发私信交流。"
-              }
+              title={socialCopy.mutualsEmptyTitle}
+              body={socialCopy.mutualsEmptyBody}
             />
           ) : filteredMutuals.length === 0 ? (
-            <p className="nw-m nw-thread-note">{isEn ? "No matching mutual follows." : "没有符合搜索条件的互关好友。"}</p>
+            <p className="nw-m nw-thread-note">{socialCopy.mutualsNoMatch}</p>
           ) : (
             <div className="nw-social-grid">
               {filteredMutuals.map((profile) => (
@@ -413,7 +407,7 @@ export function InteractionsView({ locale }: { locale: Locale }) {
           {graph.following.length === 0 ? (
             <EmptyState level={3} title={ui.followingEmpty} body={ui.followingEmptyHint} />
           ) : filteredFollowing.length === 0 ? (
-            <p className="nw-m nw-thread-note">{isEn ? "No matching accounts." : "没有符合搜索条件的关注对象。"}</p>
+            <p className="nw-m nw-thread-note">{socialCopy.followingNoMatch}</p>
           ) : (
             <div className="nw-social-grid">
               {filteredFollowing.map((profile) => (
@@ -437,7 +431,7 @@ export function InteractionsView({ locale }: { locale: Locale }) {
           {graph.followers.length === 0 ? (
             <EmptyState level={3} title={ui.followersEmpty} body={ui.followersEmptyHint} />
           ) : filteredFollowers.length === 0 ? (
-            <p className="nw-m nw-thread-note">{isEn ? "No matching followers." : "没有符合搜索条件的关注者。"}</p>
+            <p className="nw-m nw-thread-note">{socialCopy.followersNoMatch}</p>
           ) : (
             <div className="nw-social-grid">
               {filteredFollowers.map((profile) => (
@@ -462,7 +456,7 @@ export function InteractionsView({ locale }: { locale: Locale }) {
           {comments.comments.length === 0 ? (
             <EmptyState level={3} title={ui.commentsEmpty} body={ui.commentsEmptyHint} />
           ) : filteredComments.length === 0 ? (
-            <p className="nw-m nw-thread-note">{isEn ? "No matching comments." : "没有符合搜索条件的评论。"}</p>
+            <p className="nw-m nw-thread-note">{socialCopy.commentsNoMatch}</p>
           ) : (
             <ul className="nw-interaction-list">
               {filteredComments.map((comment) => (

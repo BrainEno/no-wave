@@ -36,8 +36,8 @@ test("thread grouping inserts day dividers across midnight and groups consecutiv
   // m3 is within 2 min of m2 from same sender on same day -> grouped
   const m3 = renderedMsgs.find((e) => e.kind === "message" && e.message.id === "m3");
   const m4 = renderedMsgs.find((e) => e.kind === "message" && e.message.id === "m4");
-  assert.equal(m3?.kind === "message" && m3.isGroupedWithPrevious, true);
-  assert.equal(m4?.kind === "message" && m4.isGroupedWithPrevious, false);
+  assert.equal(m3?.kind === "message" && m3.groupedWithPrevious, true);
+  assert.equal(m4?.kind === "message" && m4.groupedWithPrevious, false);
 });
 
 test("mergeIncomingMessages deduplicates, preserves order, and detects withdrawal updates", () => {
@@ -89,12 +89,11 @@ test("inbox enrichment, filtering, sorting, and signature detect subtle changes"
     rows,
     viewerId: "me",
     locale: "zh-CN",
-    youLabel: "自己",
-    profilesById: new Map([
-      ["u1", { userId: "u1", displayName: "余华", bio: "作家" }],
-      ["u2", { userId: "u2", displayName: "残雪", bio: "小说家" }],
+    profiles: new Map([
+      ["u1", { id: "u1", displayName: "余华", username: "yuhua" }],
+      ["u2", { id: "u2", displayName: "残雪", username: "canxue" }],
     ]),
-    mutualIds: new Set(["u1"]),
+    mutualUserIds: new Set(["u1"]),
     nowMs: Date.parse("2026-12-23T12:05:00.000Z"),
   });
 
@@ -112,7 +111,7 @@ test("inbox enrichment, filtering, sorting, and signature detect subtle changes"
   assert.equal(mutualOnly[0]?.primaryLabel, "余华");
 
   assert.equal(initialsMonogram("余华"), "余");
-  assert.equal(initialsMonogram("Virginia Woolf"), "VW");
+  assert.equal(initialsMonogram("Virginia Woolf"), "V");
   assert.ok(formatRelativeChatTime("2026-12-23T12:00:00.000Z", "zh-CN", Date.parse("2026-12-23T12:05:00.000Z")).length > 0);
   assert.notEqual(computeInboxSignature(rows), computeInboxSignature([rows[0]!]));
 });

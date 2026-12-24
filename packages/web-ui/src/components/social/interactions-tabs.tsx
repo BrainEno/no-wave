@@ -3,6 +3,7 @@ import type {
   InteractionsTab,
   ProfileSortMode,
 } from "@/lib/social/interactions-filter.ts";
+import { getSocialChatCommentsCopy } from "@/lib/social/social-chat-comments-copy.ts";
 
 export function InteractionsTabs({
   locale,
@@ -28,17 +29,17 @@ export function InteractionsTabs({
   sort: ProfileSortMode;
   onSortChange: (sort: ProfileSortMode) => void;
 }) {
-  const isEn = locale === "en";
+  const copy = getSocialChatCommentsCopy(locale).interactionsTabs;
   const tabs: ReadonlyArray<{ id: InteractionsTab; label: string; count: number }> = [
-    { id: "mutuals", label: isEn ? "Mutual follows" : "互相关注", count: counts.mutuals },
-    { id: "following", label: isEn ? "Following" : "我关注的人", count: counts.following },
-    { id: "followers", label: isEn ? "Followers" : "关注我的人", count: counts.followers },
-    { id: "comments", label: isEn ? "My comments" : "我写的评论", count: counts.comments },
+    { id: "mutuals", label: copy.mutuals, count: counts.mutuals },
+    { id: "following", label: copy.following, count: counts.following },
+    { id: "followers", label: copy.followers, count: counts.followers },
+    { id: "comments", label: copy.comments, count: counts.comments },
   ];
 
   return (
-    <section className="nw-social-toolbar" aria-label={isEn ? "Social filters" : "互动与关系筛选"}>
-      <div className="nw-chat-tabs" role="tablist" aria-label={isEn ? "Relationship views" : "关系视图"}>
+    <section className="nw-social-toolbar" aria-label={copy.toolbarAria}>
+      <div className="nw-chat-tabs" role="tablist" aria-label={copy.tablistAria}>
         {tabs.map((item) => (
           <button
             key={item.id}
@@ -57,13 +58,7 @@ export function InteractionsTabs({
       <div className="nw-chat-toolbar-controls">
         <label className="nw-chat-search-wrap">
           <span className="nw-sr">
-            {activeTab === "comments"
-              ? isEn
-                ? "Search my comments"
-                : "搜索我的评论或作品标题"
-              : isEn
-                ? "Search authors"
-                : "搜索作者昵称、@用户名或简介"}
+            {activeTab === "comments" ? copy.searchCommentsSr : copy.searchAuthorsSr}
           </span>
           <input
             type="search"
@@ -72,27 +67,23 @@ export function InteractionsTabs({
             onChange={(event) => onQueryChange(event.target.value)}
             placeholder={
               activeTab === "comments"
-                ? isEn
-                  ? "Filter comments by text or work title…"
-                  : "按评论内容或作品标题筛选…"
-                : isEn
-                  ? "Search by name, @handle, or bio…"
-                  : "按昵称、@用户名或简介搜索…"
+                ? copy.searchCommentsPlaceholder
+                : copy.searchAuthorsPlaceholder
             }
           />
         </label>
 
         {activeTab !== "comments" ? (
           <label className="nw-chat-sort-wrap">
-            <span className="nw-m">{isEn ? "Sort" : "排序"}</span>
+            <span className="nw-m">{copy.sortLabel}</span>
             <select
               className="nw-chat-sort-select"
               value={sort}
               onChange={(event) => onSortChange(event.target.value as ProfileSortMode)}
             >
-              <option value="recent">{isEn ? "Default order" : "默认顺序"}</option>
-              <option value="followers">{isEn ? "Most followers" : "按关注者数"}</option>
-              <option value="name">{isEn ? "Name A–Z" : "按昵称"}</option>
+              <option value="recent">{copy.sortRecent}</option>
+              <option value="followers">{copy.sortFollowers}</option>
+              <option value="name">{copy.sortName}</option>
             </select>
           </label>
         ) : null}

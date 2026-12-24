@@ -63,11 +63,11 @@ export function flattenVisibleCommentIds<T extends CommentNode>(
   collapsedIds: ReadonlySet<string>,
 ): readonly string[] {
   const ids: string[] = [];
-  function visit(nodes: readonly T[]) {
+  function visit(nodes: readonly CommentNode[]) {
     for (const node of nodes) {
       ids.push(node.id);
       if (!collapsedIds.has(node.id) && node.replies && node.replies.length > 0) {
-        visit(node.replies as readonly T[]);
+        visit(node.replies);
       }
     }
   }

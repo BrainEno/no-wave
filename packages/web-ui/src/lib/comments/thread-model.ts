@@ -14,6 +14,8 @@ export type CommentNodeLike = {
   replies?: CommentNodeLike[];
 };
 
+export type CommentNode = CommentNodeLike;
+
 export type CommentSortOrder = "newest" | "oldest" | "most-replies";
 export type CommentFilterMode = "all" | "author" | "mine";
 

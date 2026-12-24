@@ -28,7 +28,14 @@ test("preflight runs without dependencies and provides actionable Node instructi
     assert.match(result.message, /Node.js 24.x–25.x is required/);
     assert.match(result.message, /corepack enable.*pnpm install/);
   }
-  for (const version of ["v24.0.0", "24.15.0", "v24.22.1", "v24.0.0-rc.1", "v25.0.0", "v25.9.0"]) {
+  for (const version of [
+    "v24.0.0",
+    "24.15.0",
+    "v24.22.1",
+    "v24.0.0-rc.1",
+    "v25.0.0",
+    "v25.9.0",
+  ]) {
     assert.equal(checkNodeVersion(version).ok, true, version);
   }
   const cli = spawnSync(

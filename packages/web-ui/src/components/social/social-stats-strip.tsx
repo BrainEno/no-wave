@@ -1,5 +1,6 @@
 import type { Locale } from "@/lib/content.ts";
 import type { MutualGraphMetrics } from "@/lib/social/mutual-graph-analytics.ts";
+import { getSocialChatCommentsCopy } from "@/lib/social/social-chat-comments-copy.ts";
 
 export function SocialStatsStrip({
   locale,
@@ -10,17 +11,17 @@ export function SocialStatsStrip({
   metrics: MutualGraphMetrics;
   commentCount: number;
 }) {
-  const isEn = locale === "en";
+  const copy = getSocialChatCommentsCopy(locale).socialStats;
   const cells = [
-    { label: isEn ? "Mutuals" : "互相关注", value: String(metrics.mutualCount), accent: true },
-    { label: isEn ? "Following" : "正在关注", value: String(metrics.followingCount), accent: false },
-    { label: isEn ? "Followers" : "关注者", value: String(metrics.followersCount), accent: false },
-    { label: isEn ? "Reciprocity" : "互关率", value: `${Math.round(metrics.reciprocityRatio * 100)}%`, accent: false },
-    { label: isEn ? "Comments" : "我的评论", value: String(commentCount), accent: false },
+    { label: copy.mutuals, value: String(metrics.mutualCount), accent: true },
+    { label: copy.following, value: String(metrics.followingCount), accent: false },
+    { label: copy.followers, value: String(metrics.followersCount), accent: false },
+    { label: copy.reciprocity, value: `${Math.round(metrics.reciprocityRatio * 100)}%`, accent: false },
+    { label: copy.comments, value: String(commentCount), accent: false },
   ];
 
   return (
-    <dl className="nw-social-stats-strip" aria-label={isEn ? "Social overview" : "互动数据概览"}>
+    <dl className="nw-social-stats-strip" aria-label={copy.overviewAria}>
       {cells.map((cell) => (
         <div key={cell.label} className={`nw-social-stat-cell${cell.accent ? " is-accent" : ""}`}>
           <dt className="nw-m">{cell.label}</dt>

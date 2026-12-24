@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Locale } from "@/lib/content.ts";
+import { getSocialChatCommentsCopy } from "@/lib/social/social-chat-comments-copy.ts";
 
 export function CommentActionBar({
   locale,
@@ -31,19 +32,19 @@ export function CommentActionBar({
   onToggleCollapse: () => void;
 }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const isEn = locale === "en";
+  const copy = getSocialChatCommentsCopy(locale).comments;
 
   return (
     <div className="nw-comment-actions">
       {canReply ? (
         <button type="button" className="nw-chat-inline-action" onClick={onReply}>
-          {isEn ? "Reply" : "回复"}
+          {copy.reply}
         </button>
       ) : null}
 
       {canEdit ? (
         <button type="button" className="nw-chat-inline-action" onClick={onEdit}>
-          {isEn ? "Edit" : "修改"}
+          {copy.edit}
         </button>
       ) : null}
 
@@ -59,7 +60,7 @@ export function CommentActionBar({
                 onDelete();
               }}
             >
-              {deleting ? (isEn ? "Removing…" : "撤回中…") : isEn ? "Confirm remove" : "确认撤回"}
+              {deleting ? copy.removing : copy.confirmRemove}
             </button>
             <button
               type="button"
@@ -67,7 +68,7 @@ export function CommentActionBar({
               disabled={deleting}
               onClick={() => setConfirmingDelete(false)}
             >
-              {isEn ? "Cancel" : "取消"}
+              {copy.cancel}
             </button>
           </span>
         ) : (
@@ -77,13 +78,13 @@ export function CommentActionBar({
             disabled={deleting}
             onClick={() => setConfirmingDelete(true)}
           >
-            {isEn ? "Remove" : "撤回"}
+            {copy.remove}
           </button>
         )
       ) : null}
 
       <button type="button" className="nw-chat-inline-action" onClick={onCopyLink}>
-        {copied ? (isEn ? "Link copied" : "已复制链接") : isEn ? "Copy link" : "复制链接"}
+        {copied ? copy.copied : copy.copyLink}
       </button>
 
       {replyCount > 0 ? (
@@ -93,13 +94,7 @@ export function CommentActionBar({
           aria-expanded={!collapsed}
           onClick={onToggleCollapse}
         >
-          {collapsed
-            ? isEn
-              ? `Show ${replyCount} ${replyCount === 1 ? "reply" : "replies"}`
-              : `展开 ${replyCount} 条回复`
-            : isEn
-              ? `Hide ${replyCount} ${replyCount === 1 ? "reply" : "replies"}`
-              : `收起 ${replyCount} 条回复`}
+          {collapsed ? copy.showReplies(replyCount) : copy.hideReplies(replyCount)}
         </button>
       ) : null}
     </div>

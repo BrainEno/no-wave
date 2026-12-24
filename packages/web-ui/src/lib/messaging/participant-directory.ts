@@ -31,11 +31,11 @@ export function createParticipantDirectory(options?: { ttlMs?: number }): Partic
   return Object.freeze({
     upsert(profiles, mutualIds, nowMs = Date.now()) {
       for (const profile of profiles) {
-        const previous = entries.get(profile.userId);
-        entries.set(profile.userId, Object.freeze({
+        const previous = entries.get(profile.id);
+        entries.set(profile.id, Object.freeze({
           profile: Object.freeze({ ...profile }),
           fetchedAtMs: nowMs,
-          isMutual: mutualIds ? mutualIds.has(profile.userId) : (previous?.isMutual ?? false),
+          isMutual: mutualIds ? mutualIds.has(profile.id) : (previous?.isMutual ?? false),
         }));
       }
       if (mutualIds) {

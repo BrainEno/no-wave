@@ -10,7 +10,9 @@ import { expect, test } from "@playwright/test";
 const WEB_URL = process.env.E2E_WEB_URL ?? "http://127.0.0.1:3000";
 
 test.describe("Social, Chat, and Comments UX polish", () => {
-  test("signed-out /interactions and /messages preserve privacy gates cleanly", async ({ page }) => {
+  test("signed-out /interactions and /messages preserve privacy gates cleanly", async ({
+    page,
+  }) => {
     await page.goto(`${WEB_URL}/interactions`, { waitUntil: "networkidle" });
     await expect(page.locator("main")).toBeVisible();
     await expect(page.locator('a[href*="/sign-in"]')).toBeVisible();
@@ -20,7 +22,9 @@ test.describe("Social, Chat, and Comments UX polish", () => {
     await expect(page.locator('a[href*="/sign-in"]')).toBeVisible();
   });
 
-  test("public article page renders comments section with accessible heading and sign-in prompt when signed out", async ({ page }) => {
+  test("public article page renders comments section with accessible heading and sign-in prompt when signed out", async ({
+    page,
+  }) => {
     await page.goto(`${WEB_URL}/`, { waitUntil: "networkidle" });
     const firstArticleLink = page.locator('a[href^="/articles/"]').first();
     const count = await firstArticleLink.count();
@@ -33,7 +37,9 @@ test.describe("Social, Chat, and Comments UX polish", () => {
     await expect(commentsHeading).toContainText(/回应|Comments/);
   });
 
-  test("English locale routes for /en/interactions and /en/messages render cleanly", async ({ page }) => {
+  test("English locale routes for /en/interactions and /en/messages render cleanly", async ({
+    page,
+  }) => {
     await page.goto(`${WEB_URL}/en/interactions`, { waitUntil: "networkidle" });
     await expect(page.locator('main[lang="en"]')).toBeVisible();
 

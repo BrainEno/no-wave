@@ -3,6 +3,7 @@ import type {
   CommentFilterMode,
   CommentSortOrder,
 } from "@/lib/comments/thread-model.ts";
+import { getSocialChatCommentsCopy } from "@/lib/social/social-chat-comments-copy.ts";
 
 export function CommentToolbar({
   locale,
@@ -27,20 +28,18 @@ export function CommentToolbar({
   hasCollapsedThreads: boolean;
   onToggleCollapseAll: () => void;
 }) {
-  const isEn = locale === "en";
+  const copy = getSocialChatCommentsCopy(locale).comments;
   const filters: ReadonlyArray<{ id: CommentFilterMode; label: string; visible: boolean }> = [
-    { id: "all", label: isEn ? "All" : "全部评论", visible: true },
-    { id: "author", label: isEn ? "Author's notes" : "作者回复", visible: hasArticleAuthor },
-    { id: "mine", label: isEn ? "Mine" : "我的评论", visible: isSignedIn },
+    { id: "all", label: copy.all, visible: true },
+    { id: "author", label: copy.author, visible: hasArticleAuthor },
+    { id: "mine", label: copy.mine, visible: isSignedIn },
   ];
 
   return (
-    <div className="nw-comment-toolbar" role="region" aria-label={isEn ? "Comment controls" : "评论筛选与排序"}>
+    <div className="nw-comment-toolbar" role="region" aria-label={copy.controlsAria}>
       <div className="nw-comment-toolbar-left">
-        <span className="nw-m nw-comment-total">
-          {isEn ? `${totalCount} comments` : `共 ${totalCount} 条评论`}
-        </span>
-        <div className="nw-comment-filter-group" role="group" aria-label={isEn ? "Filter comments" : "筛选评论"}>
+        <span className="nw-m nw-comment-total">{copy.totalComments(totalCount)}</span>
+        <div className="nw-comment-filter-group" role="group" aria-label={copy.filterGroupAria}>
           {filters
             .filter((item) => item.visible)
             .map((item) => (
@@ -59,15 +58,15 @@ export function CommentToolbar({
 
       <div className="nw-comment-toolbar-right">
         <label className="nw-chat-sort-wrap">
-          <span className="nw-m">{isEn ? "Sort" : "排序"}</span>
+          <span className="nw-m">{copy.sortLabel}</span>
           <select
             className="nw-chat-sort-select"
             value={sort}
             onChange={(event) => onSortChange(event.target.value as CommentSortOrder)}
           >
-            <option value="newest">{isEn ? "Newest" : "最新优先"}</option>
-            <option value="oldest">{isEn ? "Oldest" : "最早优先"}</option>
-            <option value="most-replies">{isEn ? "Most discussed" : "回复最多"}</option>
+            <option value="newest">{copy.sortNewest}</option>
+            <option value="oldest">{copy.sortOldest}</option>
+            <option value="most-replies">{copy.sortMostReplies}</option>
           </select>
         </label>
 
@@ -77,13 +76,7 @@ export function CommentToolbar({
             className="nw-chat-inline-action"
             onClick={onToggleCollapseAll}
           >
-            {hasCollapsedThreads
-              ? isEn
-                ? "Expand all"
-                : "展开全部"
-              : isEn
-                ? "Collapse replies"
-                : "收起回复"}
+            {hasCollapsedThreads ? copy.expandAll : copy.collapseReplies}
           </button>
         ) : null}
       </div>

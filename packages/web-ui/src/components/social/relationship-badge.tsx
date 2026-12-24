@@ -5,6 +5,7 @@ import {
   relationshipActionCopy,
   type RelationshipStatus,
 } from "@/lib/social/relationship-state.ts";
+import { getSocialChatCommentsCopy } from "@/lib/social/social-chat-comments-copy.ts";
 
 export function RelationshipBadge({
   status,
@@ -21,7 +22,7 @@ export function RelationshipBadge({
 }) {
   const [hovered, setHovered] = useState(false);
   const copy = relationshipActionCopy(status, locale);
-  const isEn = locale === "en";
+  const badgeCopy = getSocialChatCommentsCopy(locale).socialBadges;
   const isFollowing = status === "following" || status === "mutual";
   const displayLabel = hovered && isFollowing ? copy.hoverLabel : copy.label;
 
@@ -41,7 +42,7 @@ export function RelationshipBadge({
       </button>
       {messageHref ? (
         <Link className="nw-rel-dm-link" href={messageHref}>
-          {isEn ? "Message" : "发私信"}
+          {badgeCopy.messageShort}
         </Link>
       ) : null}
     </span>

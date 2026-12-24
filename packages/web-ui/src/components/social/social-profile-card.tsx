@@ -3,6 +3,7 @@ import type { Locale } from "@/lib/content.ts";
 import type { InteractionProfile } from "@/lib/interaction-lists.ts";
 import { initialsMonogram } from "@/lib/messaging/inbox-model.ts";
 import { deriveRelationshipStatus } from "@/lib/social/relationship-state.ts";
+import { getSocialChatCommentsCopy } from "@/lib/social/social-chat-comments-copy.ts";
 import { RelationshipBadge } from "@/components/social/relationship-badge.tsx";
 
 export function SocialProfileCard({
@@ -18,7 +19,7 @@ export function SocialProfileCard({
   busy: boolean;
   onToggleFollow: (profile: InteractionProfile, nextFollowing: boolean) => void;
 }) {
-  const isEn = locale === "en";
+  const copy = getSocialChatCommentsCopy(locale).socialBadges;
   const prefix = locale === "zh-CN" ? "" : `/${locale}`;
   const authorHref = `${prefix}/authors/${encodeURIComponent(profile.userId)}`;
   const messageHref = `${prefix}/messages?to=${encodeURIComponent(profile.userId)}`;
@@ -40,16 +41,14 @@ export function SocialProfileCard({
               {displayName}
             </Link>
             {status === "mutual" ? (
-              <span className="nw-seal-pill">{isEn ? "Mutual" : "互相关注"}</span>
+              <span className="nw-seal-pill">{copy.mutualShort}</span>
             ) : status === "followed_by" ? (
-              <span className="nw-soft-pill">{isEn ? "Follows you" : "关注了你"}</span>
+              <span className="nw-soft-pill">{copy.followsYou}</span>
             ) : null}
           </div>
           {profile.bio ? <p className="nw-social-card-bio">{profile.bio}</p> : null}
           <p className="nw-m nw-social-card-stats">
-            {isEn
-              ? `${profile.followerCount} followers · ${profile.followingCount} following`
-              : `${profile.followerCount} 位关注者 · 关注 ${profile.followingCount} 人`}
+            {copy.profileStats(profile.followerCount, profile.followingCount)}
           </p>
         </div>
       </div>

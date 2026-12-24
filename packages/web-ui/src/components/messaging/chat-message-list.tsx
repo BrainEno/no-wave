@@ -4,6 +4,7 @@ import type {
   ThreadMessageRecord,
   ThreadRenderEntry,
 } from "@/lib/messaging/thread-model.ts";
+import { getSocialChatCommentsCopy } from "@/lib/social/social-chat-comments-copy.ts";
 
 export function ChatMessageList({
   entries,
@@ -28,7 +29,7 @@ export function ChatMessageList({
   withdrawnNotice: string;
   youLabel: string;
 }) {
-  const isEn = locale === "en";
+  const copy = getSocialChatCommentsCopy(locale).chatThread;
 
   return (
     <div className="nw-chat-timeline" role="log" aria-live="polite">
@@ -44,11 +45,7 @@ export function ChatMessageList({
         if (entry.kind === "unread-divider") {
           return (
             <div key={entry.key} className="nw-chat-unread-divider" role="separator">
-              <span className="nw-m">
-                {isEn
-                  ? `${entry.unreadCount} new message${entry.unreadCount === 1 ? "" : "s"}`
-                  : `以下为 ${entry.unreadCount} 条新消息`}
-              </span>
+              <span className="nw-m">{copy.unreadDivider(entry.unreadCount)}</span>
             </div>
           );
         }
@@ -92,9 +89,7 @@ export function ChatMessageList({
                   <span className="nw-m nw-chat-quote-author">
                     {quote.senderId
                       ? senderLabels.get(quote.senderId) || quote.senderId
-                      : isEn
-                        ? "Quoted message"
-                        : "引用消息"}
+                      : copy.quotedMessageFallback}
                   </span>
                   <span className="nw-chat-quote-snippet">{quote.snippet}</span>
                 </button>
@@ -113,7 +108,7 @@ export function ChatMessageList({
                     className="nw-chat-inline-action"
                     onClick={() => onReplyTo(message)}
                   >
-                    {isEn ? "Reply" : "回复"}
+                    {copy.replyAction}
                   </button>
                   {isOwn ? (
                     <button

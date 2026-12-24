@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Locale } from "@/lib/content.ts";
 import type { NotificationCluster, NotificationRecord } from "@/lib/notifications/notification-grouping.ts";
+import { getSocialChatCommentsCopy } from "@/lib/social/social-chat-comments-copy.ts";
 
 export function NotificationClusterCard<T extends NotificationRecord>({
   cluster,
@@ -12,21 +13,9 @@ export function NotificationClusterCard<T extends NotificationRecord>({
   renderItem: (item: T) => React.ReactNode;
 }) {
   const [expanded, setExpanded] = useState(cluster.items.length <= 1);
-  const isEn = locale === "en";
+  const copy = getSocialChatCommentsCopy(locale).notifications;
   const count = cluster.items.length;
-
-  const categoryLabel = (() => {
-    if (isEn) {
-      if (cluster.category === "comment") return "Comments";
-      if (cluster.category === "follow") return "Follows";
-      if (cluster.category === "message") return "Messages";
-      return "System";
-    }
-    if (cluster.category === "comment") return "评论动态";
-    if (cluster.category === "follow") return "关注动态";
-    if (cluster.category === "message") return "私信动态";
-    return "系统通知";
-  })();
+  const categoryLabel = copy.clusterCategory(cluster.category);
 
   if (count === 1) {
     return <div className="nw-notif-cluster-single">{renderItem(cluster.items[0]!)}</div>;
@@ -36,10 +25,8 @@ export function NotificationClusterCard<T extends NotificationRecord>({
     <section className={`nw-notif-cluster${cluster.unreadCount > 0 ? " is-unread" : ""}`}>
       <header className="nw-notif-cluster-head">
         <span className="nw-m">
-          {categoryLabel} · {isEn ? `${count} updates` : `${count} 条合并动态`}
-          {cluster.unreadCount > 0
-            ? (isEn ? ` (${cluster.unreadCount} unread)` : `（${cluster.unreadCount} 条未读）`)
-            : ""}
+          {categoryLabel} · {copy.clusterUpdates(count)}
+          {cluster.unreadCount > 0 ? copy.clusterUnread(cluster.unreadCount) : ""}
         </span>
         <button
           type="button"
@@ -47,7 +34,7 @@ export function NotificationClusterCard<T extends NotificationRecord>({
           aria-expanded={expanded}
           onClick={() => setExpanded((v) => !v)}
         >
-          {expanded ? (isEn ? "Collapse" : "收起") : (isEn ? "Expand" : "展开")}
+          {expanded ? copy.collapse : copy.expand}
         </button>
       </header>
       {expanded ? (

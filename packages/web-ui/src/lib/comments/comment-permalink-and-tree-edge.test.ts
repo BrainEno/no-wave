@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  countCommentTree,
-  filterAndSortCommentTree,
-  findAncestorCommentIds,
-  insertReplyIntoTree,
+  countAllComments,
+  filterAndSortComments,
+  findAncestorIds,
+  insertReplyInTree,
   removeCommentFromTree,
   type CommentNode,
 } from "./thread-model.ts";
@@ -47,35 +47,35 @@ const TREE: readonly CommentNode[] = [
 ];
 
 test("comment tree counting, ancestor resolution, insertion, and deletion preserve immutability", () => {
-  assert.equal(countCommentTree(TREE), 4);
-  assert.deepEqual(findAncestorCommentIds(TREE, "r-1-1-1"), ["root-1", "r-1-1"]);
-  assert.deepEqual(findAncestorCommentIds(TREE, "root-2"), []);
-  assert.deepEqual(findAncestorCommentIds(TREE, "non-existent"), []);
+  assert.equal(countAllComments(TREE), 4);
+  assert.deepEqual(findAncestorIds(TREE, "r-1-1-1"), ["root-1", "r-1-1"]);
+  assert.deepEqual(findAncestorIds(TREE, "root-2"), []);
+  assert.deepEqual(findAncestorIds(TREE, "non-existent"), []);
 
-  const inserted = insertReplyIntoTree(TREE, "r-1-1-1", {
+  const inserted = insertReplyInTree(TREE, "r-1-1-1", {
     id: "r-1-1-1-1",
     authorId: "reader-a",
     content: "Level 4 reply",
     createdAt: "2026-12-23T10:00:00.000Z",
   });
-  assert.equal(countCommentTree(inserted), 5);
-  assert.equal(countCommentTree(TREE), 4);
+  assert.equal(countAllComments(inserted), 5);
+  assert.equal(countAllComments(TREE), 4);
 
   const removed = removeCommentFromTree(inserted, "r-1-1");
-  assert.equal(countCommentTree(removed), 2);
+  assert.equal(countAllComments(removed), 2);
 });
 
-test("filterAndSortCommentTree handles newest, oldest, most-replies, author, and mine modes", () => {
-  const newest = filterAndSortCommentTree({ comments: TREE, sort: "newest", filter: "all" });
+test("filterAndSortComments handles newest, oldest, most-replies, author, and mine modes", () => {
+  const newest = filterAndSortComments({ comments: TREE, sort: "newest", filter: "all" });
   assert.deepEqual(newest.map((c) => c.id), ["root-2", "root-1"]);
 
-  const oldest = filterAndSortCommentTree({ comments: TREE, sort: "oldest", filter: "all" });
+  const oldest = filterAndSortComments({ comments: TREE, sort: "oldest", filter: "all" });
   assert.deepEqual(oldest.map((c) => c.id), ["root-1", "root-2"]);
 
-  const mostReplies = filterAndSortCommentTree({ comments: TREE, sort: "most-replies", filter: "all" });
+  const mostReplies = filterAndSortComments({ comments: TREE, sort: "most-replies", filter: "all" });
   assert.deepEqual(mostReplies.map((c) => c.id), ["root-1", "root-2"]);
 
-  const authorOnly = filterAndSortCommentTree({
+  const authorOnly = filterAndSortComments({
     comments: TREE,
     sort: "newest",
     filter: "author",
@@ -83,7 +83,7 @@ test("filterAndSortCommentTree handles newest, oldest, most-replies, author, and
   });
   assert.deepEqual(authorOnly.map((c) => c.id), ["root-1"]);
 
-  const mineOnly = filterAndSortCommentTree({
+  const mineOnly = filterAndSortComments({
     comments: TREE,
     sort: "newest",
     filter: "mine",

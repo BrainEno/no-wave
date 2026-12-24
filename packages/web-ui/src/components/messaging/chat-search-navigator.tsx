@@ -1,5 +1,6 @@
 import type { Locale } from "@/lib/content.ts";
 import type { MessageSearchResult } from "@/lib/messaging/message-search.ts";
+import { getSocialChatCommentsCopy } from "@/lib/social/social-chat-comments-copy.ts";
 
 export function ChatSearchNavigator({
   locale,
@@ -18,33 +19,31 @@ export function ChatSearchNavigator({
   onStep: (direction: "next" | "prev") => void;
   onClear: () => void;
 }) {
-  const isEn = locale === "en";
+  const copy = getSocialChatCommentsCopy(locale).chatThread;
   const hasQuery = query.trim().length > 0;
   const total = result.matches.length;
 
   return (
-    <div className="nw-chat-search-nav" role="search" aria-label={isEn ? "Search in thread" : "会话内搜索"}>
+    <div className="nw-chat-search-nav" role="search" aria-label={copy.searchRegionAria}>
       <input
         type="search"
         className="nw-chat-search"
         value={query}
         onChange={(event) => onQueryChange(event.target.value)}
-        placeholder={isEn ? "Search in conversation…" : "搜索本会话内的消息…"}
-        aria-label={isEn ? "Search messages" : "搜索会话消息"}
+        placeholder={copy.searchPlaceholder}
+        aria-label={copy.searchInputAria}
       />
       {hasQuery ? (
         <div className="nw-chat-search-controls">
           <span className="nw-m" role="status">
-            {total === 0
-              ? isEn ? "0 matches" : "无匹配"
-              : `${activeIndex + 1} / ${total}`}
+            {total === 0 ? copy.zeroMatches : `${activeIndex + 1} / ${total}`}
           </span>
           <button
             type="button"
             className="nw-chat-inline-action"
             disabled={total <= 1}
             onClick={() => onStep("prev")}
-            aria-label={isEn ? "Previous match" : "上一条匹配"}
+            aria-label={copy.prevMatchAria}
           >
             ↑
           </button>
@@ -53,7 +52,7 @@ export function ChatSearchNavigator({
             className="nw-chat-inline-action"
             disabled={total <= 1}
             onClick={() => onStep("next")}
-            aria-label={isEn ? "Next match" : "下一条匹配"}
+            aria-label={copy.nextMatchAria}
           >
             ↓
           </button>
@@ -62,7 +61,7 @@ export function ChatSearchNavigator({
             className="nw-chat-inline-action"
             onClick={onClear}
           >
-            {isEn ? "Clear" : "清除"}
+            {copy.clearSearch}
           </button>
         </div>
       ) : null}

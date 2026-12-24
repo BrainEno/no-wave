@@ -49,15 +49,16 @@ export function findNewCommentIdsSince<T extends CommentNode>(
 ): ReadonlySet<string> {
   const ids = new Set<string>();
   if (lastSeenMs === null) return ids;
+  const cutoff = lastSeenMs;
 
-  function visit(nodes: readonly T[]) {
+  function visit(nodes: readonly CommentNode[]) {
     for (const node of nodes) {
       const createdMs = Date.parse(node.createdAt);
-      if (Number.isFinite(createdMs) && createdMs > lastSeenMs) {
+      if (Number.isFinite(createdMs) && createdMs > cutoff) {
         ids.add(node.id);
       }
       if (node.replies && node.replies.length > 0) {
-        visit(node.replies as readonly T[]);
+        visit(node.replies);
       }
     }
   }

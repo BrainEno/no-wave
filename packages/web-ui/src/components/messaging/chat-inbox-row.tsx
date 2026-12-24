@@ -1,6 +1,7 @@
 import { Link } from "@/lib/framework/link.tsx";
 import type { Locale } from "@/lib/content.ts";
 import type { EnrichedInboxRow } from "@/lib/messaging/inbox-model.ts";
+import { getSocialChatCommentsCopy } from "@/lib/social/social-chat-comments-copy.ts";
 
 export function ChatInboxRow({
   item,
@@ -15,7 +16,7 @@ export function ChatInboxRow({
   noneLabel: string;
   participantsLabel: (count: number) => string;
 }) {
-  const isEn = locale === "en";
+  const copy = getSocialChatCommentsCopy(locale);
   const href = `${locale === "zh-CN" ? "" : `/${locale}`}/messages/${item.row.id}`;
 
   return (
@@ -34,14 +35,14 @@ export function ChatInboxRow({
             <span className="nw-m nw-chat-row-handle">{item.secondaryHandle}</span>
           ) : null}
           {item.isMutual ? (
-            <span className="nw-seal-pill">{isEn ? "Mutual" : "互相关注"}</span>
+            <span className="nw-seal-pill">{copy.socialBadges.mutualShort}</span>
           ) : null}
         </span>
 
         <span
           className={`nw-thread-preview nw-chat-row-preview${item.isPreviewWithdrawn ? " is-withdrawn" : ""}`}
         >
-          {item.isLastFromViewer ? (isEn ? "You: " : "我：") : ""}
+          {item.isLastFromViewer ? copy.chatInbox.youPrefix : ""}
           {item.previewText}
         </span>
       </span>

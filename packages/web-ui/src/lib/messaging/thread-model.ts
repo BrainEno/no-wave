@@ -224,7 +224,12 @@ export function buildThreadTimeline(input: {
 export function mergeIncomingMessages(
   existing: readonly ThreadMessageRecord[],
   incoming: readonly ThreadMessageRecord[],
-): { messages: ThreadMessageRecord[]; addedCount: number; firstNewId: string | null } {
+): {
+  messages: ThreadMessageRecord[];
+  addedCount: number;
+  updatedCount: number;
+  firstNewId: string | null;
+} {
   const byId = new Map<string, ThreadMessageRecord>();
   const existingIds = new Set<string>();
   for (const item of existing) {
@@ -232,11 +237,21 @@ export function mergeIncomingMessages(
     existingIds.add(item.id);
   }
   let addedCount = 0;
+  let updatedCount = 0;
   let firstNewId: string | null = null;
   for (const item of incoming) {
+    const previous = byId.get(item.id);
     if (!existingIds.has(item.id)) {
       addedCount += 1;
       if (firstNewId === null) firstNewId = item.id;
+    } else if (
+      previous &&
+      (previous.body !== item.body ||
+        previous.revokedAt !== item.revokedAt ||
+        previous.replyToMessageId !== item.replyToMessageId ||
+        previous.quotedMessageId !== item.quotedMessageId)
+    ) {
+      updatedCount += 1;
     }
     byId.set(item.id, item);
   }
@@ -246,7 +261,7 @@ export function mergeIncomingMessages(
     if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
     return a.id.localeCompare(b.id);
   });
-  return { messages: merged, addedCount, firstNewId };
+  return { messages: merged, addedCount, updatedCount, firstNewId };
 }
 
 export function evaluateDraftLength(draft: string): Readonly<{

@@ -595,7 +595,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  color: var(--ink-soft, var(--ink));
+  color: var(--ink);
 }
 
 /* Social follow-back suggestion banner */
@@ -625,7 +625,7 @@
 .nw-social-followback-sub {
   margin: 0;
   font-size: 0.875rem;
-  color: var(--ink-soft, var(--ink));
+  color: var(--ink);
 }
 
 .nw-social-followback-list {

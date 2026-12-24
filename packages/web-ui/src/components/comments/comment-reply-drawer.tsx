@@ -5,6 +5,7 @@ import {
   readCommentReplyDraft,
   writeCommentReplyDraft,
 } from "@/lib/comments/draft-storage.ts";
+import { getSocialChatCommentsCopy } from "@/lib/social/social-chat-comments-copy.ts";
 
 const MAX_REPLY_CHARS = 2_000;
 
@@ -23,7 +24,7 @@ export function CommentReplyDrawer({
   onSubmitReply: (parentCommentId: string, text: string) => Promise<boolean>;
   onCancel: () => void;
 }) {
-  const isEn = locale === "en";
+  const copy = getSocialChatCommentsCopy(locale).comments;
   const [text, setText] = useState(() => readCommentReplyDraft(articleSlug, parentCommentId));
   const [busy, setBusy] = useState(false);
 
@@ -70,9 +71,7 @@ export function CommentReplyDrawer({
   return (
     <form className="nw-comment-reply-drawer" onSubmit={handleFormSubmit}>
       <label className="nw-comment-reply-label">
-        <span className="nw-m">
-          {isEn ? `Replying to ${targetAuthorName}` : `回复 ${targetAuthorName}`}
-        </span>
+        <span className="nw-m">{copy.replyingTo(targetAuthorName)}</span>
         <textarea
           className="nw-chat-textarea"
           rows={3}
@@ -81,20 +80,20 @@ export function CommentReplyDrawer({
           disabled={busy}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={isEn ? "Write a thoughtful reply…" : "写下你的回复…"}
+          placeholder={copy.replyPlaceholder}
         />
       </label>
 
       <div className="nw-chat-composer-footer">
         <span className="nw-m">
-          {text.length} / {MAX_REPLY_CHARS} · {isEn ? "Cmd/Ctrl + Enter" : "Cmd/Ctrl + Enter 发送"}
+          {text.length} / {MAX_REPLY_CHARS} · {copy.replyShortcut}
         </span>
         <div className="nw-comment-reply-btns">
           <button type="button" className="nw-btn" disabled={busy} onClick={onCancel}>
-            {isEn ? "Cancel" : "取消"}
+            {copy.cancel}
           </button>
           <button type="submit" className="nw-btn nw-btn-primary" disabled={!canSubmit}>
-            {busy ? (isEn ? "Posting…" : "发送中…") : isEn ? "Post reply" : "发送回复"}
+            {busy ? copy.posting : copy.postReply}
           </button>
         </div>
       </div>

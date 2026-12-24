@@ -18,9 +18,9 @@ import {
   type ThreadMessageRecord,
 } from "@/lib/messaging/thread-model.ts";
 import {
-  clearConversationDraft,
-  loadConversationDraft,
-  saveConversationDraft,
+  clearChatDraft,
+  readChatDraft,
+  writeChatDraft,
 } from "@/lib/messaging/draft-store.ts";
 import {
   createLiveSyncController,
@@ -104,11 +104,14 @@ export function ThreadView({
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
   const [syncSnapshot, setSyncSnapshot] = useState<LiveSyncSnapshot>({
     status: "idle",
-    intervalMs: 4_000,
-    consecutiveNoChange: 0,
+    pollCount: 0,
+    successCount: 0,
+    errorCount: 0,
     consecutiveErrors: 0,
-    lastSuccessAt: null,
-    lastChangeAt: null,
+    consecutiveNoChange: 0,
+    currentIntervalMs: 4_000,
+    lastSyncedAt: null,
+    lastErrorAt: null,
   });
   const syncRef = useRef<ReturnType<typeof createLiveSyncController> | null>(null);
   const [withdrawing, setWithdrawing] = useState<string | null>(null);
@@ -202,7 +205,7 @@ export function ThreadView({
 
   useEffect(() => {
     if (!viewerId) return;
-    const saved = loadConversationDraft({ actorId: viewerId, conversationId });
+    const saved = readChatDraft(viewerId, conversationId);
     if (saved && saved.body.trim().length > 0) {
       setDraft(saved.body);
       setDraftRestored(true);
@@ -218,11 +221,9 @@ export function ThreadView({
       write.dismissProblem();
       if (!viewerId) return;
       if (next.trim().length === 0) {
-        clearConversationDraft({ actorId: viewerId, conversationId });
+        clearChatDraft(viewerId, conversationId);
       } else {
-        saveConversationDraft({
-          actorId: viewerId,
-          conversationId,
+        writeChatDraft(viewerId, conversationId, {
           body: next,
           replyToMessageId: replyTarget?.id ?? null,
         });
@@ -243,11 +244,8 @@ export function ThreadView({
       syncRef.current = null;
       return;
     }
-    const controller = createLiveSyncController({
-      baseIntervalMs: 4_000,
-      maxIntervalMs: 24_000,
-      maxErrorBackoffMs: 45_000,
-      poll: async () => {
+    const controller = createLiveSyncController(
+      async () => {
         const lease = privacy.beginRead();
         if (!lease) return { ok: false, changed: false };
         try {
@@ -277,13 +275,19 @@ export function ThreadView({
           lease.finish();
         }
       },
-      onSnapshot: (snap) => setSyncSnapshot(snap),
-    });
+      {
+        baseIntervalMs: 4_000,
+        maxIdleIntervalMs: 24_000,
+        maxErrorBackoffMs: 45_000,
+        onStatusChange: (snap) => setSyncSnapshot(snap),
+      },
+    );
     syncRef.current = controller;
     controller.start();
     const onVisibility = () => {
       if (typeof document !== "undefined") {
-        controller.setVisible(document.visibilityState !== "hidden");
+        if (document.visibilityState === "hidden") controller.pause();
+        else controller.resume(true);
       }
     };
     if (typeof document !== "undefined") {
@@ -306,13 +310,13 @@ export function ThreadView({
     setDraft("");
     setReplyTarget(null);
     setDraftRestored(false);
-    if (viewerId) clearConversationDraft({ actorId: viewerId, conversationId });
+    if (viewerId) clearChatDraft(viewerId, conversationId);
     if (!privacy.accepts(epoch)) return;
     setLoaded((previous) => {
       if (!privacy.accepts(epoch) || previous.epoch !== epoch || previous.state.kind !== "ready" || previous.state.messages.some((message) => message.id === created.id)) return previous;
       return { epoch, state: { ...previous.state, messages: [...previous.state.messages, created] } };
     });
-  }, [write, draft, currentId, privacy]);
+  }, [write, draft, currentId, privacy, viewerId, conversationId]);
 
   /**
    * Withdraw one of your own messages (ADR 0070 §6).
@@ -703,7 +707,7 @@ export function ThreadView({
                   <ChatExportButton conversationId={conversationId} messages={state.messages} viewerId={viewerId} locale={locale} />
                   <span className="nw-m nw-chat-sync-status">
                     <span className={`nw-sync-dot is-${syncSnapshot.status}`} aria-hidden="true" />
-                    {formatSyncStatusLabel(syncSnapshot, locale)}
+                    {formatSyncStatusLabel(locale, syncSnapshot)}
                   </span>
                 </div>
             return (

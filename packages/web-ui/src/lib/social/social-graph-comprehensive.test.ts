@@ -54,10 +54,10 @@ test("profile and comment filters handle sorting, case-insensitive matching, and
     makeProfile("u2", "Alpha", 50, true),
     makeProfile("u3", "Beta", 12, false),
   ];
-  const byFollowers = filterAndSortProfiles({ profiles, query: "", sort: "followers", locale: "en" });
+  const byFollowers = filterAndSortProfiles({ profiles, query: "", sort: "followers" });
   assert.deepEqual(byFollowers.map((p) => p.userId), ["u2", "u3", "u1"]);
 
-  const byName = filterAndSortProfiles({ profiles, query: "", sort: "name", locale: "en" });
+  const byName = filterAndSortProfiles({ profiles, query: "", sort: "name" });
   assert.deepEqual(byName.map((p) => p.userId), ["u2", "u3", "u1"]);
 
   const comments: InteractionComment[] = [

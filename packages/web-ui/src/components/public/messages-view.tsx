@@ -33,12 +33,12 @@ import { summarizeFollowGraph } from "@/lib/social/relationship-state.ts";
 
 type ConversationRow = {
   id: string;
-  participantIds: string[];
+  participantIds: readonly string[];
   unreadCount: number;
   lastActivityAt: string;
   lastMessageBody: string;
   lastMessageSenderId: string;
-  lastMessageRevokedAt: string | null;
+  lastMessageRevokedAt?: string | null;
 };
 type InboxState =
   | { kind: "loading" }
@@ -49,11 +49,14 @@ const INBOX_LIMIT = 50;
 
 const INITIAL_SYNC_SNAPSHOT: LiveSyncSnapshot = {
   status: "idle",
-  intervalMs: 6_000,
-  consecutiveNoChange: 0,
+  pollCount: 0,
+  successCount: 0,
+  errorCount: 0,
   consecutiveErrors: 0,
-  lastSuccessAt: null,
-  lastChangeAt: null,
+  consecutiveNoChange: 0,
+  currentIntervalMs: 6_000,
+  lastSyncedAt: null,
+  lastErrorAt: null,
 };
 
 export function MessagesView({ locale, initialRecipient = "" }: { locale: Locale; initialRecipient?: string }) {
@@ -61,7 +64,10 @@ export function MessagesView({ locale, initialRecipient = "" }: { locale: Locale
   const actor = useMessagingActor();
   const viewerId = actor.id;
   const [loaded, setLoaded] = useState<{ epoch: number; state: InboxState }>({ epoch: -1, state: { kind: "loading" } });
-  const state: InboxState = loaded.epoch === actor.epoch ? loaded.state : { kind: "loading" };
+  const state: InboxState = useMemo(
+    () => (loaded.epoch === actor.epoch ? loaded.state : { kind: "loading" }),
+    [loaded, actor.epoch],
+  );
   const [tab, setTab] = useState<InboxFilterTab>("all");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<InboxSortMode>("recent");
@@ -99,9 +105,10 @@ export function MessagesView({ locale, initialRecipient = "" }: { locale: Locale
       const nextProfiles = new Map<string, InboxParticipantProfile>();
       for (const entry of [...graph.following, ...graph.followers]) {
         nextProfiles.set(entry.userId, {
-          userId: entry.userId,
+          id: entry.userId,
           displayName: entry.displayName,
-          bio: entry.bio,
+          username: entry.userId,
+          isMutual: summary.mutualIds.has(entry.userId),
         });
       }
       setProfilesById(nextProfiles);
@@ -179,18 +186,21 @@ export function MessagesView({ locale, initialRecipient = "" }: { locale: Locale
       syncRef.current = null;
       return;
     }
-    const controller = createLiveSyncController({
-      baseIntervalMs: 6_000,
-      maxIntervalMs: 30_000,
-      maxErrorBackoffMs: 45_000,
-      poll: async () => load({ silent: true }),
-      onSnapshot: (snap) => setSyncSnapshot(snap),
-    });
+    const controller = createLiveSyncController(
+      async () => load({ silent: true }),
+      {
+        baseIntervalMs: 6_000,
+        maxIdleIntervalMs: 30_000,
+        maxErrorBackoffMs: 45_000,
+        onStatusChange: (snap) => setSyncSnapshot(snap),
+      },
+    );
     syncRef.current = controller;
     controller.start();
     const onVisibility = () => {
       if (typeof document !== "undefined") {
-        controller.setVisible(document.visibilityState !== "hidden");
+        if (document.visibilityState === "hidden") controller.pause();
+        else controller.resume(true);
       }
     };
     if (typeof document !== "undefined") {
@@ -211,11 +221,10 @@ export function MessagesView({ locale, initialRecipient = "" }: { locale: Locale
       rows: state.rows,
       viewerId,
       locale,
-      youLabel: ui.you,
-      profilesById,
-      mutualIds,
+      profiles: profilesById,
+      mutualUserIds: mutualIds,
     });
-  }, [state, viewerId, locale, ui.you, profilesById, mutualIds]);
+  }, [state, viewerId, locale, profilesById, mutualIds]);
 
   const summary = useMemo(() => summarizeInbox(enrichedRows), [enrichedRows]);
 

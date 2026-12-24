@@ -25,9 +25,9 @@ import { CommentReplyDrawer } from "@/components/comments/comment-reply-drawer.t
 import { CommentDiscussionSummary } from "@/components/comments/comment-discussion-summary.tsx";
 import { analyzeDiscussion } from "@/lib/comments/discussion-insights.ts";
 import {
-  countCommentTree,
-  filterAndSortCommentTree,
-  findAncestorCommentIds,
+  countAllComments,
+  filterAndSortComments,
+  findAncestorIds,
   removeCommentFromTree,
   type CommentFilterMode,
   type CommentSortOrder,
@@ -707,7 +707,7 @@ export function ArticleComments({
     if (state !== "ready" || typeof window === "undefined") return;
     const targetId = parseCommentPermalinkHash(window.location.hash);
     if (!targetId) return;
-    const ancestors = findAncestorCommentIds(comments, targetId);
+    const ancestors = findAncestorIds(comments, targetId);
     if (ancestors.length > 0) {
       setCollapsedIds((prev) => {
         const next = new Set(prev);
@@ -822,14 +822,14 @@ export function ArticleComments({
     }, 2_000);
   }
 
-  const totalCount = useMemo(() => countCommentTree(comments), [comments]);
+  const totalCount = useMemo(() => countAllComments(comments), [comments]);
   const discussionSummary = useMemo(
     () => analyzeDiscussion(comments, articleAuthorId),
     [comments, articleAuthorId],
   );
   const visibleComments = useMemo(
     () =>
-      filterAndSortCommentTree({
+      filterAndSortComments({
         comments,
         sort,
         filter,
@@ -851,7 +851,7 @@ export function ArticleComments({
             locale={locale}
             summary={discussionSummary}
             onJumpToComment={(commentId) => {
-              const ancestors = findAncestorCommentIds(comments, commentId);
+              const ancestors = findAncestorIds(comments, commentId);
               if (ancestors.length > 0) {
                 setCollapsedIds((prev) => {
                   const next = new Set(prev);

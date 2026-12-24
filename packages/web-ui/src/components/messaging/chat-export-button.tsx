@@ -5,6 +5,7 @@ import {
   formatConversationTranscript,
   sanitizeExportFilename,
 } from "@/lib/messaging/conversation-export.ts";
+import { getSocialChatCommentsCopy } from "@/lib/social/social-chat-comments-copy.ts";
 
 export function ChatExportButton({
   conversationId,
@@ -20,7 +21,7 @@ export function ChatExportButton({
   locale: Locale;
 }) {
   const [exported, setExported] = useState(false);
-  const isEn = locale === "en";
+  const copy = getSocialChatCommentsCopy(locale).chatThread;
 
   function handleExport() {
     if (typeof document === "undefined" || messages.length === 0) return;
@@ -52,9 +53,7 @@ export function ChatExportButton({
       disabled={messages.length === 0}
       onClick={handleExport}
     >
-      {exported
-        ? (isEn ? "Exported (.md)" : "已导出 (.md)")
-        : (isEn ? "Export transcript" : "导出对话 (.md)")}
+      {exported ? copy.exportDone : copy.exportAction}
     </button>
   );
 }

@@ -8,6 +8,7 @@ import {
   formatSyncStatusLabel,
   type LiveSyncSnapshot,
 } from "@/lib/messaging/live-sync.ts";
+import { getSocialChatCommentsCopy } from "@/lib/social/social-chat-comments-copy.ts";
 
 export function ChatInboxToolbar({
   locale,
@@ -32,17 +33,17 @@ export function ChatInboxToolbar({
   syncSnapshot: LiveSyncSnapshot;
   onRefresh: () => void;
 }) {
-  const isEn = locale === "en";
+  const copy = getSocialChatCommentsCopy(locale).chatInbox;
   const tabs: ReadonlyArray<{ id: InboxFilterTab; label: string; count: number }> = [
-    { id: "all", label: isEn ? "All" : "全部对话", count: summary.all },
-    { id: "unread", label: isEn ? "Unread" : "未读", count: summary.unreadThreads },
-    { id: "mutual", label: isEn ? "Mutuals" : "互关好友", count: summary.mutualThreads },
+    { id: "all", label: copy.all, count: summary.all },
+    { id: "unread", label: copy.unread, count: summary.unreadThreads },
+    { id: "mutual", label: copy.mutual, count: summary.mutualThreads },
   ];
 
   return (
-    <section className="nw-chat-toolbar" aria-label={isEn ? "Inbox filters" : "收件箱筛选"}>
+    <section className="nw-chat-toolbar" aria-label={copy.toolbarAria}>
       <div className="nw-chat-toolbar-top">
-        <div className="nw-chat-tabs" role="tablist" aria-label={isEn ? "Conversation filter" : "会话分类"}>
+        <div className="nw-chat-tabs" role="tablist" aria-label={copy.tablistAria}>
           {tabs.map((item) => (
             <button
               key={item.id}
@@ -67,32 +68,32 @@ export function ChatInboxToolbar({
             onClick={onRefresh}
             disabled={syncSnapshot.status === "syncing"}
           >
-            {isEn ? "Refresh" : "刷新"}
+            {copy.refresh}
           </button>
         </div>
       </div>
 
       <div className="nw-chat-toolbar-controls">
         <label className="nw-chat-search-wrap">
-          <span className="nw-sr">{isEn ? "Search conversations" : "搜索会话或消息内容"}</span>
+          <span className="nw-sr">{copy.searchSr}</span>
           <input
             type="search"
             className="nw-chat-search-input"
             value={query}
             onChange={(event) => onQueryChange(event.target.value)}
-            placeholder={isEn ? "Search by reader, @handle, or message…" : "按作者昵称、@用户名或消息关键词搜索…"}
+            placeholder={copy.searchPlaceholder}
           />
         </label>
 
         <label className="nw-chat-sort-wrap">
-          <span className="nw-m">{isEn ? "Sort" : "排序"}</span>
+          <span className="nw-m">{copy.sortLabel}</span>
           <select
             className="nw-chat-sort-select"
             value={sort}
             onChange={(event) => onSortChange(event.target.value as InboxSortMode)}
           >
-            <option value="recent">{isEn ? "Most recent" : "最近活跃"}</option>
-            <option value="unread-first">{isEn ? "Unread first" : "未读优先"}</option>
+            <option value="recent">{copy.sortRecent}</option>
+            <option value="unread-first">{copy.sortUnreadFirst}</option>
           </select>
         </label>
       </div>

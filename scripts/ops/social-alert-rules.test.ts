@@ -5,7 +5,10 @@ import {
   DEFAULT_ALERT_RULES,
   createHealthySnapshot,
 } from "./alert-rules.ts";
-import { buildDefaultAlertDrillScenarios, runAlertDrills } from "./alert-drill-runner.ts";
+import {
+  buildDefaultAlertDrillScenarios,
+  runAlertDrills,
+} from "./alert-drill-runner.ts";
 
 test("social alert rules fire after 2 breached samples and resolve after 2 healthy samples", () => {
   const evaluator = new AlertEvaluator(DEFAULT_ALERT_RULES);
@@ -46,7 +49,9 @@ test("social alert rules fire after 2 breached samples and resolve after 2 healt
 
 test("default alert drill suite includes social degradation scenario and passes 100%", () => {
   const scenarios = buildDefaultAlertDrillScenarios();
-  assert.ok(scenarios.some((s) => s.id === "social-messaging-and-comment-degradation"));
+  assert.ok(
+    scenarios.some((s) => s.id === "social-messaging-and-comment-degradation"),
+  );
   const report = runAlertDrills(scenarios, DEFAULT_ALERT_RULES);
   assert.equal(report.allPassed, true);
   assert.equal(report.passedScenarios, report.totalScenarios);

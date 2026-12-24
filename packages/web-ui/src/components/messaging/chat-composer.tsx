@@ -5,6 +5,7 @@ import {
   MESSAGE_MAX_CHARS,
   type ThreadMessageRecord,
 } from "@/lib/messaging/thread-model.ts";
+import { getSocialChatCommentsCopy } from "@/lib/social/social-chat-comments-copy.ts";
 
 export function ChatComposer({
   locale,
@@ -35,7 +36,7 @@ export function ChatComposer({
   sendingLabel: string;
   draftRestored: boolean;
 }) {
-  const isEn = locale === "en";
+  const copy = getSocialChatCommentsCopy(locale).chatThread;
   const lengthInfo = evaluateDraftLength(draft);
   const canSend =
     !sending &&
@@ -63,9 +64,7 @@ export function ChatComposer({
       {replyTarget ? (
         <div className="nw-chat-reply-banner" role="status">
           <div className="nw-chat-reply-banner-body">
-            <span className="nw-m">
-              {isEn ? `Replying to ${replyAuthorLabel}` : `正在回复 ${replyAuthorLabel}`}
-            </span>
+            <span className="nw-m">{copy.replyingTo(replyAuthorLabel)}</span>
             <span className="nw-chat-reply-banner-snippet">
               {replyTarget.body.slice(0, 80)}
               {replyTarget.body.length > 80 ? "…" : ""}
@@ -75,15 +74,15 @@ export function ChatComposer({
             type="button"
             className="nw-chat-inline-action"
             onClick={onClearReply}
-            aria-label={isEn ? "Cancel reply" : "取消回复"}
+            aria-label={copy.cancelReplyAria}
           >
-            {isEn ? "Cancel" : "取消"}
+            {copy.cancel}
           </button>
         </div>
       ) : null}
 
       <textarea
-          id="nw-compose-body"
+        id="nw-compose-body"
         className="nw-chat-textarea"
         rows={3}
         value={draft}
@@ -97,13 +96,9 @@ export function ChatComposer({
 
       <div className="nw-chat-composer-footer">
         <div className="nw-chat-composer-hints">
-          <span className="nw-m">
-            {isEn ? "Cmd/Ctrl + Enter to send" : "Cmd/Ctrl + Enter 发送"}
-          </span>
+          <span className="nw-m">{copy.sendShortcutHint}</span>
           {draftRestored ? (
-            <span className="nw-m nw-chat-draft-tag">
-              {isEn ? "Draft restored" : "已恢复本地草稿"}
-            </span>
+            <span className="nw-m nw-chat-draft-tag">{copy.draftRestoredTag}</span>
           ) : null}
           {lengthInfo.length > 0 ? (
             <span className={`nw-m nw-chat-char-count is-${lengthInfo.status}`}>

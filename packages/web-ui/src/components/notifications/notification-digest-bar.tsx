@@ -3,6 +3,15 @@ import type {
   NotificationCategory,
   NotificationCategoryCounts,
 } from "@/lib/notifications/notification-grouping.ts";
+import { getSocialChatCommentsCopy } from "@/lib/social/social-chat-comments-copy.ts";
+
+const CATEGORIES: readonly NotificationCategory[] = [
+  "all",
+  "comment",
+  "follow",
+  "message",
+  "system",
+];
 
 export function NotificationDigestBar({
   locale,
@@ -15,29 +24,22 @@ export function NotificationDigestBar({
   activeCategory: NotificationCategory;
   onCategoryChange: (category: NotificationCategory) => void;
 }) {
-  const isEn = locale === "en";
-  const items: ReadonlyArray<{ id: NotificationCategory; label: string }> = [
-    { id: "all", label: isEn ? "All" : "全部" },
-    { id: "comment", label: isEn ? "Comments" : "评论" },
-    { id: "follow", label: isEn ? "Follows" : "关注" },
-    { id: "message", label: isEn ? "Messages" : "私信" },
-    { id: "system", label: isEn ? "System" : "系统" },
-  ];
+  const copy = getSocialChatCommentsCopy(locale).notifications;
 
   return (
-    <div className="nw-notif-digest-bar" role="tablist" aria-label={isEn ? "Notification categories" : "通知分类"}>
-      {items.map((item) => {
-        const stat = counts[item.id];
+    <div className="nw-notif-digest-bar" role="tablist" aria-label={copy.tablistAria}>
+      {CATEGORIES.map((id) => {
+        const stat = counts[id];
         return (
           <button
-            key={item.id}
+            key={id}
             type="button"
             role="tab"
-            aria-selected={activeCategory === item.id}
-            className={`nw-chat-tab${activeCategory === item.id ? " is-active" : ""}`}
-            onClick={() => onCategoryChange(item.id)}
+            aria-selected={activeCategory === id}
+            className={`nw-chat-tab${activeCategory === id ? " is-active" : ""}`}
+            onClick={() => onCategoryChange(id)}
           >
-            <span>{item.label}</span>
+            <span>{copy.categoryTab(id)}</span>
             <span className="nw-chat-tab-count">
               {stat.unread > 0 ? `${stat.unread}/${stat.total}` : stat.total}
             </span>
