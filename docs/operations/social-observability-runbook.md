@@ -1,5 +1,7 @@
 # Social, Messaging & Comments Observability Runbook
 
+Status: active
+
 This runbook covers the Prometheus metrics, executable alert rules, and triage procedures for No Wave's direct messaging, mutual-follow social graph, and article comment subsystems.
 
 ## 1. Metrics Exported on `/metrics`

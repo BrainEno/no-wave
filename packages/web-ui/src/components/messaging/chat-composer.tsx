@@ -67,7 +67,7 @@ export function ChatComposer({
             <span className="nw-m">{copy.replyingTo(replyAuthorLabel)}</span>
             <span className="nw-chat-reply-banner-snippet">
               {replyTarget.body.slice(0, 80)}
-              {replyTarget.body.length > 80 ? "…" : ""}
+              {replyTarget.body.length > 80 ? "……" : ""}
             </span>
           </div>
           <button

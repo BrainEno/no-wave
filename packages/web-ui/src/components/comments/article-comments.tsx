@@ -888,7 +888,7 @@ export function ArticleComments({
                   comment={comment}
                   slug={slug}
                   locale={locale}
-                  viewerId={viewerId}
+                  viewerId={viewerId} onEdit={edit}
                   articleAuthorId={articleAuthorId}
                   highlightedId={highlightedId}
                   collapsedIds={collapsedIds}
@@ -896,7 +896,6 @@ export function ArticleComments({
                   copiedId={copiedId}
                   onToggleCollapse={handleToggleCollapse}
                   onCopyLink={handleCopyLink}
-                  onEdit={edit}
                   onReply={replyToComment}
                   onDelete={removeComment}
                 />

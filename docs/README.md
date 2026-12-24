@@ -80,6 +80,7 @@ Architecture decision records and their Accepted/Superseded status live in the [
 - [One portable command: the whole stack on plain Node.js](operations/portable-stack.md) — Status: active
 - [公开站点地图与爬虫资源](operations/public-crawl-resources.md) — Status: active
 - [Scheduled maintenance — the one-shot cleanup run](operations/scheduled-maintenance.md) — Status: active
+- [Social, Messaging & Comments Observability Runbook](operations/social-observability-runbook.md) — Status: active
 - [Web/API upstream contract check](operations/web-api-contract.md) — Status: active
 - [Web article authoring](operations/web-authoring.md) — Status: active
 - [Web 共享刷新协调：迁移、观测与故障处理](operations/web-refresh-coordination.md) — Status: active
