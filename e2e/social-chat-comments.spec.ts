@@ -15,16 +15,12 @@ test.describe("Social, Chat, and Comments UX polish", () => {
     page,
   }) => {
     await page.goto(`${WEB_URL}/interactions`, { waitUntil: "networkidle" });
+    await expect(page).toHaveURL(/\/sign-in\?next=%2Finteractions/);
     await expect(page.locator("main")).toBeVisible();
-    await expect(
-      page.locator('main a[href*="/sign-in"]').first(),
-    ).toBeVisible();
 
     await page.goto(`${WEB_URL}/messages`, { waitUntil: "networkidle" });
+    await expect(page).toHaveURL(/\/sign-in\?next=%2Fmessages/);
     await expect(page.locator("main")).toBeVisible();
-    await expect(
-      page.locator('main a[href*="/sign-in"]').first(),
-    ).toBeVisible();
   });
 
   test("public article page renders comments section with accessible heading and sign-in prompt when signed out", async ({
@@ -42,15 +38,15 @@ test.describe("Social, Chat, and Comments UX polish", () => {
     await expect(commentsHeading).toContainText(/回应|Comments/);
   });
 
-  test("English locale routes for /en/interactions and /en/messages render cleanly", async ({
+  test("English locale routes for /en/interactions and /en/messages preserve locale redirect cleanly", async ({
     page,
   }) => {
     await page.goto(`${WEB_URL}/en/interactions`, { waitUntil: "networkidle" });
-    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page).toHaveURL(/\/sign-in\?next=%2Fen%2Finteractions/);
     await expect(page.locator("main")).toBeVisible();
 
     await page.goto(`${WEB_URL}/en/messages`, { waitUntil: "networkidle" });
-    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page).toHaveURL(/\/sign-in\?next=%2Fen%2Fmessages/);
     await expect(page.locator("main")).toBeVisible();
   });
 });
