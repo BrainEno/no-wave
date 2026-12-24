@@ -519,6 +519,7 @@ export function ThreadView({
         replyTarget={replyTarget}
         replyAuthorLabel={replyTarget ? (replyTarget.senderId === viewerId ? ui.you : replyTarget.senderId) : ""}
         onClearReply={() => setReplyTarget(null)}
+        label={ui.compose}
         placeholder={ui.placeholder}
         submitLabel={ui.send}
         sendingLabel={ui.sending}
@@ -719,7 +720,7 @@ export function ThreadView({
                 onReplyTo={(msg) => setReplyTarget(msg)}
                 onWithdraw={(id) => { void withdraw(id); }}
                 onJumpToMessage={(id) => {
-                  const target = typeof document !== "undefined" ? document.getElementById(`chat-msg-${id}`) : null;
+                  const target = typeof document !== "undefined" ? document.getElementById(`msg-${id}`) : null;
                   target?.scrollIntoView({ behavior: "smooth", block: "center" });
                 }}
                 withdrawButtonLabel={withdrawing ? ui.withdrawing : ui.withdraw}

@@ -60,8 +60,9 @@ export function ChatMessageList({
             key={entry.key}
             id={`msg-${message.id}`}
             className={[
+              "nw-msg",
               "nw-chat-bubble-row",
-              isOwn ? "is-own" : "is-peer",
+              isOwn ? "nw-msg-mine is-own" : "is-peer",
               groupedWithPrevious ? "is-grouped-prev" : "",
               groupedWithNext ? "is-grouped-next" : "",
               isWithdrawn ? "is-withdrawn" : "",
@@ -98,7 +99,7 @@ export function ChatMessageList({
               {isWithdrawn ? (
                 <p className="nw-chat-withdrawn-text">{withdrawnNotice}</p>
               ) : (
-                <p className="nw-chat-body-text">{message.body}</p>
+                <p className="nw-msg-body nw-chat-body-text">{message.body}</p>
               )}
 
               {!isWithdrawn ? (

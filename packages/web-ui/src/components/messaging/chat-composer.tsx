@@ -17,6 +17,7 @@ export function ChatComposer({
   replyTarget,
   replyAuthorLabel,
   onClearReply,
+  label,
   placeholder,
   submitLabel,
   sendingLabel,
@@ -31,6 +32,7 @@ export function ChatComposer({
   replyTarget: ThreadMessageRecord | null;
   replyAuthorLabel: string;
   onClearReply: () => void;
+  label?: string;
   placeholder: string;
   submitLabel: string;
   sendingLabel: string;
@@ -60,7 +62,7 @@ export function ChatComposer({
   }
 
   return (
-    <form className="nw-chat-composer" onSubmit={handleSubmit}>
+    <form className="nw-compose nw-chat-composer" onSubmit={handleSubmit}>
       {replyTarget ? (
         <div className="nw-chat-reply-banner" role="status">
           <div className="nw-chat-reply-banner-body">
@@ -81,17 +83,19 @@ export function ChatComposer({
         </div>
       ) : null}
 
+      <label className="nw-m nw-compose-label" htmlFor="nw-compose-body">
+        {label ?? placeholder}
+      </label>
       <textarea
         id="nw-compose-body"
         className="nw-chat-textarea"
         rows={3}
         value={draft}
         maxLength={MESSAGE_MAX_CHARS + 50}
-        disabled={sending || disabled}
+        disabled={sending}
         onChange={(event) => onDraftChange(event.target.value)}
         onKeyDown={handleKeyDown}
         placeholder={placeholder}
-        aria-label={placeholder}
       />
 
       <div className="nw-chat-composer-footer">
