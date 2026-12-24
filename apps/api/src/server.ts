@@ -9,6 +9,7 @@ import { createPersistenceRuntime, describePersistenceRuntime } from "./infrastr
 import { describeRuntimeIdentity, runtimeIdentityLogEvent } from "./infrastructure/runtime-identity.ts";
 import { sqliteRuntimeLogEvent } from "./infrastructure/runtime-sqlite.ts";
 import { createHttpObservability, writeStructuredLog } from "./infrastructure/http-observability.ts";
+import { createSocialObservability, type SocialObservability } from "./infrastructure/social-observability.ts";
 import { flushOutput } from "./infrastructure/process-output.ts";
 import { redactDiagnostic, secretValues } from "./infrastructure/log-redaction.ts";
 import { createMediaAssetService } from "./application/media-assets.ts";
@@ -37,6 +38,7 @@ export function createApiServer({
   applicationServices = null,
   logger = writeStructuredLog,
   observability: suppliedObservability = null,
+  socialObservability: suppliedSocialObservability = null,
   mediaAssets = null,
   notionWorker: suppliedNotionWorker = null,
   copyNotionImage,
@@ -46,11 +48,13 @@ export function createApiServer({
   applicationServices?: ApplicationServices | null;
   logger?: typeof writeStructuredLog;
   observability?: ReturnType<typeof createHttpObservability> | null;
+  socialObservability?: SocialObservability | null;
   mediaAssets?: ReturnType<typeof createMediaAssetService> | null;
   notionWorker?: NotionImportWorker | null;
   copyNotionImage?: NotionJobImageCopier;
 } = {}) {
   const observability = suppliedObservability ?? createHttpObservability({ logger });
+  const socialObservability = suppliedSocialObservability ?? createSocialObservability();
   // Audit F-22: the cleanup sweeps and the deletion notices are background work,
   // so their failures have no status code to appear in. They go to the same
   // counter and log line as account mail — one call, so the two cannot disagree —
@@ -129,6 +133,7 @@ export function createApiServer({
     onBackgroundFailure,
     onRouteMatched: (request, routeId) => observations.get(request)?.assignRoute(routeId),
     onNotionJobEnqueued: () => notionWorker?.notify(),
+    socialObservability,
   });
 
   const readiness = createApiReadiness({ services, env });
@@ -192,7 +197,7 @@ export function createApiServer({
           "content-type": "text/plain; version=0.0.4; charset=utf-8",
           "cache-control": "no-store",
         });
-        response.end(observability.renderMetrics() + collections.renderMetrics() + await readiness.renderMetrics() + await renderNotionMetrics());
+        response.end(observability.renderMetrics() + collections.renderMetrics() + await readiness.renderMetrics() + await renderNotionMetrics() + socialObservability.renderMetrics());
         return;
       }
       if (probeMethod && pathname === "/ready") {

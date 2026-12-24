@@ -15,10 +15,10 @@
 
 ## 快速开始（本地 SQLite）
 
-日常开发**无需 Docker**，也**不会消耗 Neon 额度**。需 **Node.js 24.x**（推荐 24.15.0+）与 **pnpm 10**。
+日常开发**无需 Docker**，也**不会消耗 Neon 额度**。需 **Node.js 24.x–25.x**（推荐 24.15.0+ 或 25.x）与 **pnpm 10**（亦支持 **Bun 1.4.5+**，详见下方[使用 Bun.js 启动](#使用-bunjs-启动)）。
 
 ```sh
-node scripts/preflight.cjs         # 安装前检查 Node 24 环境
+node scripts/preflight.cjs         # 安装前检查 Node 24.x–25.x 环境
 corepack enable                    # 只需一次；若 pnpm 不在 PATH 中
 pnpm install --frozen-lockfile
 pnpm setup:local                   # 生成 .env.local（SQLite + 随机 JWT secret）
@@ -33,7 +33,34 @@ pnpm check:local
 pnpm verify:publish
 ```
 
-完整的排错步骤、Bun 运行时说明、Docker PostgreSQL 集成测试、环境变量清单与重置命令请查阅：
+## 使用 Bun.js 启动
+
+本仓库与 Node.js + pnpm 并列支持 **Bun 1.4.5+** 作为一等运行时与包管理器（仓库已提交 `bun.lock` 并在 CI 中持续校验）。
+
+```sh
+pnpm install:bun                   # 使用 bun.lock 锁定安装依赖（--frozen-lockfile）
+pnpm setup:local                   # 生成 .env.local（SQLite + 随机 JWT secret）
+pnpm db:migrate                    # 初始化 apps/api/data/no-wave.sqlite
+pnpm dev --runtime bun             # 使用 Bun 启动 API 与通知 Worker（连同 Web）
+```
+
+使用 Bun 运行完整单命令可移植栈（包含 Web 构建、数据库迁移、API、Web、Worker 与 Outbox Drain）：
+
+```sh
+pnpm stack:start:bun               # 启动并保持整条 Bun 链路运行
+pnpm stack:check:bun               # 启动、执行链路冒烟验收并自动清理退出
+```
+
+Bun 测试与锁文件校验命令：
+
+```sh
+pnpm test:bun                      # 快速运行 Bun 测试组（web-http）
+pnpm test:bun:full                 # 使用 Bun 运行完整根测试套件
+pnpm bun:check                     # 校验 bun.lock 一致性（不修改工作区）
+pnpm bun:lock                      # 依赖变更后重新生成 bun.lock
+```
+
+完整的排错步骤、Docker PostgreSQL 集成测试、Docker PostgreSQL 集成测试、环境变量清单与重置命令请查阅：
 
 - [本地开发与验证指南](docs/development/local-development.md)（含[无邮件场景下的发布可见性说明](docs/development/local-development.md#41-publishing-visibility-without-mail)）
 - [配置清单（Configuration Inventory）](docs/operations/configuration-inventory.md)

@@ -103,11 +103,16 @@ const CONVERSATION_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = 
         // A conversation that could not be created (the participants are not
         // there, or the address is blocked) has no shape to answer with.
         if (!conversation) {
+          ctx.socialObservability?.observeConversationCreated("error");
           sendJson(response, 404, { error: { code: "NOT_FOUND", message: "The conversation was not found." } });
           return;
         }
+        ctx.socialObservability?.observeConversationCreated("ok");
         sendJson(response, 201, { data: serializeRestConversation(conversation) });
-      } catch (error: unknown) { sendServiceError(response, error); }
+      } catch (error: unknown) {
+        ctx.socialObservability?.observeConversationCreated("error");
+        sendServiceError(response, error);
+      }
       return;
     }
     const limit = parseInteger(url.searchParams, "limit", 50, 1, 100);
@@ -162,8 +167,15 @@ const CONVERSATION_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = 
         replyToMessageId: normalized.replyToMessageId,
         quotedMessageId: normalized.quotedMessageId,
       });
+      ctx.socialObservability?.observeMessageSent({
+        outcome: "ok",
+        hasReply: Boolean(normalized.replyToMessageId || normalized.quotedMessageId),
+      });
       sendJson(response, 201, { data: serializeRestMessage(message) });
-    } catch (error: unknown) { sendServiceError(response, error); }
+    } catch (error: unknown) {
+      ctx.socialObservability?.observeMessageSent({ outcome: "error" });
+      sendServiceError(response, error);
+    }
   },
   /**
    * Withdraw one of the caller's own messages (ADR 0070 §6).
@@ -189,11 +201,16 @@ const CONVERSATION_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = 
         windowSeconds: messageRevokeWindowSeconds(env),
       });
       if (!message) {
+        ctx.socialObservability?.observeMessageRevoked("error");
         sendJson(response, 404, { error: { code: "NOT_FOUND", message: "The message was not found." } });
         return;
       }
+      ctx.socialObservability?.observeMessageRevoked("ok");
       sendJson(response, 200, { data: serializeRestMessage(message) });
-    } catch (error: unknown) { sendServiceError(response, error); }
+    } catch (error: unknown) {
+      ctx.socialObservability?.observeMessageRevoked("error");
+      sendServiceError(response, error);
+    }
   },
   "conversations.participants": async (ctx: RestRouteContext): Promise<void> => {
     const { request, response, services, env, routeParams } = ctx;
@@ -222,8 +239,12 @@ const CONVERSATION_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = 
       const actorId = await authenticatedActorId(request, services, env);
       if (!actorId) { sendUnauthenticated(response); return; }
       const result = await services.markConversationAsRead({ conversationId, actorId });
+      ctx.socialObservability?.observeConversationRead("ok");
       sendJson(response, 200, { data: result });
-    } catch (error: unknown) { sendServiceError(response, error); }
+    } catch (error: unknown) {
+      ctx.socialObservability?.observeConversationRead("error");
+      sendServiceError(response, error);
+    }
   },
   "conversations.item": async (ctx: RestRouteContext): Promise<void> => {
     const { request, response, services, env, routeParams } = ctx;

@@ -218,6 +218,41 @@ export function buildDefaultAlertDrillScenarios(
         patchSnapshot(baseTimeMs, 6, () => {}),
       ],
     },
+    {
+      id: "social-messaging-and-comment-degradation",
+      name: "Social Messaging, Follow Graph & Comment Error Recovery",
+      description:
+        "Verifies sustained messaging, social graph, and comment mutation failures fire their ticket rules after 2 breached samples and recover cleanly.",
+      expectedFiringRules: [
+        "social_messaging_error_rate",
+        "social_graph_error_spike",
+        "social_comment_error_rate",
+      ],
+      forbiddenFiringRules: ["http_5xx_burn_rate", "db_health_down"],
+      samples: [
+        patchSnapshot(baseTimeMs, 0, () => {}),
+        patchSnapshot(baseTimeMs, 1, (s) => {
+          s.social = {
+            messagingOperations: 100,
+            messagingErrors: 12,
+            socialGraphErrors: 8,
+            commentMutations: 60,
+            commentErrors: 6,
+          };
+        }),
+        patchSnapshot(baseTimeMs, 2, (s) => {
+          s.social = {
+            messagingOperations: 100,
+            messagingErrors: 14,
+            socialGraphErrors: 9,
+            commentMutations: 60,
+            commentErrors: 7,
+          };
+        }),
+        patchSnapshot(baseTimeMs, 3, () => {}),
+        patchSnapshot(baseTimeMs, 4, () => {}),
+      ],
+    },
   ];
 }
 

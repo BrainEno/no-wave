@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { NotionJobService } from "../../../application/notion-job-service.ts";
 import type { createIdentityService } from "../../../application/identity.ts";
 import type { createRateLimitService } from "../../../application/rate-limit.ts";
+import type { SocialObservability } from "../../../infrastructure/social-observability.ts";
 import type { MediaAssetsPort, RestServices } from "../http.ts";
 
 /**
@@ -43,6 +44,7 @@ export type RestRouteContext = {
    * other, and both are charged against the same durable store.
    */
   readonly rateLimiter: ReturnType<typeof createRateLimitService> | null;
+  readonly socialObservability?: SocialObservability | null;
 };
 
 /**

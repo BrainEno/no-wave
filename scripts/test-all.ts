@@ -361,9 +361,9 @@ export async function runSuite(options: SuiteOptions): Promise<void> {
 
 async function main(): Promise<void> {
   const major = Number(process.versions.node.split(".")[0]);
-  if (major !== 24)
+  if (major < 24 || major > 25)
     throw new Error(
-      "Node.js 24.x is required. Run: node scripts/preflight.cjs",
+      "Node.js 24.x–25.x is required. Run: node scripts/preflight.cjs",
     );
   const pnpmCli = process.env.npm_execpath;
   if (!pnpmCli || !existsSync(pnpmCli))

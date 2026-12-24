@@ -19,6 +19,24 @@ import { InlineRuns } from "@/components/ui/inline-runs.tsx";
 import { PromptDialog, type PromptDialogField } from "@/components/ui/prompt-dialog.tsx";
 import { articleBlocksToLexicalEditorState, type LexicalEditorStateJson } from "@/lib/lexical-article-state.ts";
 import { canEditComment, commentCopy, commentCreatePath, commentDocumentToSubmit, commentDraftDocument, commentEditBody, commentEditPath, commentSurfaceDraft, editedMarker, COMMENT_SURFACE_CONTENT_IS_REACT_MANAGED } from "@/lib/comment-edit.ts";
+import { CommentToolbar as CommentFilterToolbar } from "@/components/comments/comment-toolbar.tsx";
+import { CommentActionBar } from "@/components/comments/comment-action-bar.tsx";
+import { CommentReplyDrawer } from "@/components/comments/comment-reply-drawer.tsx";
+import { CommentDiscussionSummary } from "@/components/comments/comment-discussion-summary.tsx";
+import { analyzeDiscussion } from "@/lib/comments/discussion-insights.ts";
+import {
+  countAllComments,
+  filterAndSortComments,
+  findAncestorIds,
+  removeCommentFromTree,
+  type CommentFilterMode,
+  type CommentSortOrder,
+} from "@/lib/comments/thread-model.ts";
+import {
+  buildCommentPermalink,
+  commentElementId,
+  parseCommentPermalinkHash,
+} from "@/lib/comments/permalink.ts";
 
 const COMMENT_LINK_FIELDS: readonly PromptDialogField[] = [
   {
@@ -82,20 +100,53 @@ function blocksForEdit(comment: CommentView): CommentBlock[] {
 }
 
 type EditHandler = (comment: CommentView, editorState: LexicalEditorStateJson) => Promise<boolean>;
+type ReplyHandler = (parentCommentId: string, text: string) => Promise<boolean>;
+type DeleteHandler = (commentId: string) => Promise<boolean>;
 
-function CommentItem({ comment, locale, viewerId, onEdit }: {
+function CommentItem({
+  comment,
+  slug,
+  locale,
+  viewerId,
+  articleAuthorId,
+  highlightedId,
+  collapsedIds,
+  deletingId,
+  copiedId,
+  onToggleCollapse,
+  onCopyLink,
+  onEdit,
+  onReply,
+  onDelete,
+}: {
   comment: CommentView;
+  slug: string;
   locale: Locale;
   viewerId: string | null;
+  articleAuthorId?: string | null;
+  highlightedId: string | null;
+  collapsedIds: ReadonlySet<string>;
+  deletingId: string | null;
+  copiedId: string | null;
+  onToggleCollapse: (commentId: string) => void;
+  onCopyLink: (commentId: string) => void;
   onEdit: EditHandler;
+  onReply: ReplyHandler;
+  onDelete: DeleteHandler;
 }) {
   const copy = commentCopy(locale);
   const [editing, setEditing] = useState(false);
+  const [replying, setReplying] = useState(false);
   const [busy, setBusy] = useState(false);
   const timestamp = Date.parse(comment.createdAt);
   const date = Number.isFinite(timestamp) ? new Date(timestamp).toLocaleString(locale === "en" ? "en-US" : "zh-CN") : "";
   const marker = editedMarker(locale, comment);
   const editable = canEditComment(viewerId, comment);
+  const authorName = comment.author?.displayName || comment.author?.username || (locale === "en" ? "Reader" : "读者");
+  const isArticleAuthor = Boolean(articleAuthorId && comment.authorId === articleAuthorId);
+  const replyCount = comment.replies?.length ?? 0;
+  const collapsed = collapsedIds.has(comment.id);
+  const isHighlighted = highlightedId === comment.id;
 
   async function save(state: LexicalEditorStateJson): Promise<boolean> {
     setBusy(true);
@@ -109,14 +160,17 @@ function CommentItem({ comment, locale, viewerId, onEdit }: {
   }
 
   return (
-    <article className="nw-comment-item">
+    <article
+      id={commentElementId(comment.id)}
+      className={`nw-comment-item${isHighlighted ? " is-highlighted" : ""}`}
+    >
       <header>
-        <strong>{comment.author?.displayName || comment.author?.username || "读者"}</strong>
+        <strong>{authorName}</strong>
+        {isArticleAuthor ? (
+          <span className="nw-seal-pill">{locale === "en" ? "Author" : "作者"}</span>
+        ) : null}
         <time dateTime={comment.createdAt}>{date}</time>
         {marker ? <span className="nw-comment-edited" title={locale === "en" ? "Changed after it was posted" : "发表后修改过"}>· {marker}</span> : null}
-        {editable && !editing ? (
-          <button className="nw-btn nw-comment-edit" type="button" onClick={() => setEditing(true)}>{copy.edit}</button>
-        ) : null}
       </header>
       {editing ? (
         <CommentComposer
@@ -133,10 +187,53 @@ function CommentItem({ comment, locale, viewerId, onEdit }: {
       ) : (
         <div className="nw-comment-body">{renderCommentBlocks(comment)}</div>
       )}
-      {comment.replies?.length ? (
+      {!editing ? (
+        <CommentActionBar
+          locale={locale}
+          canReply={viewerId !== null}
+          canEdit={editable}
+          canDelete={editable}
+          replyCount={replyCount}
+          collapsed={collapsed}
+          deleting={deletingId === comment.id}
+          copied={copiedId === comment.id}
+          onReply={() => setReplying((open) => !open)}
+          onEdit={() => setEditing(true)}
+          onDelete={() => { void onDelete(comment.id); }}
+          onCopyLink={() => onCopyLink(comment.id)}
+          onToggleCollapse={() => onToggleCollapse(comment.id)}
+        />
+      ) : null}
+      {replying ? (
+        <CommentReplyDrawer
+          articleSlug={slug}
+          parentCommentId={comment.id}
+          targetAuthorName={authorName}
+          locale={locale}
+          onSubmitReply={onReply}
+          onCancel={() => setReplying(false)}
+        />
+      ) : null}
+      {replyCount > 0 && !collapsed ? (
         <div className="nw-comment-replies">
-          {comment.replies.map((reply) => (
-            <CommentItem key={reply.id} comment={reply} locale={locale} viewerId={viewerId} onEdit={onEdit} />
+          {comment.replies!.map((reply) => (
+            <CommentItem
+              key={reply.id}
+              comment={reply}
+              slug={slug}
+              locale={locale}
+              viewerId={viewerId}
+              articleAuthorId={articleAuthorId}
+              highlightedId={highlightedId}
+              collapsedIds={collapsedIds}
+              deletingId={deletingId}
+              copiedId={copiedId}
+              onToggleCollapse={onToggleCollapse}
+              onCopyLink={onCopyLink}
+              onEdit={onEdit}
+              onReply={onReply}
+              onDelete={onDelete}
+            />
           ))}
         </div>
       ) : null}
@@ -468,7 +565,15 @@ function CommentComposer({ resetKey, onSubmit, busy, initialBlocks, submitLabel,
   );
 }
 
-export function ArticleComments({ slug, locale }: { slug: string; locale: Locale }) {
+export function ArticleComments({
+  slug,
+  locale,
+  articleAuthorId = null,
+}: {
+  slug: string;
+  locale: Locale;
+  articleAuthorId?: string | null;
+}) {
   const copy = commentCopy(locale);
   const [viewerId, setViewerId] = useState<string | null>(null);
   const [signedOut, setSignedOut] = useState(false);
@@ -478,6 +583,12 @@ export function ArticleComments({ slug, locale }: { slug: string; locale: Locale
   const [resetKey, setResetKey] = useState(0);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const [sort, setSort] = useState<CommentSortOrder>("newest");
+  const [filter, setFilter] = useState<CommentFilterMode>("all");
+  const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     const response = await fetch("/api/articles/" + encodeURIComponent(slug) + "/comments?locale=" + encodeURIComponent(locale), { cache: "no-store", credentials: "same-origin" });
@@ -592,6 +703,142 @@ export function ArticleComments({ slug, locale }: { slug: string; locale: Locale
     }
   }
 
+  useEffect(() => {
+    if (state !== "ready" || typeof window === "undefined") return;
+    const targetId = parseCommentPermalinkHash(window.location.hash);
+    if (!targetId) return;
+    const ancestors = findAncestorIds(comments, targetId);
+    if (ancestors.length > 0) {
+      setCollapsedIds((prev) => {
+        const next = new Set(prev);
+        for (const ancestorId of ancestors) next.delete(ancestorId);
+        return next;
+      });
+    }
+    setHighlightedId(targetId);
+    const el = document.getElementById(commentElementId(targetId));
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [state, comments]);
+
+  async function replyToComment(parentCommentId: string, text: string): Promise<boolean> {
+    setError("");
+    setStatus("");
+    try {
+      const response = await fetch(commentCreatePath(slug, locale), {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({ content: text, parentCommentId }),
+      });
+      const payload: unknown = await response.json().catch(() => null);
+      if (response.status === 401) {
+        setError(locale === "en" ? "Please sign in to reply." : "请先登录后再回复评论。");
+        return false;
+      }
+      if (!response.ok) throw new Error(readError(payload));
+      setStatus(locale === "en" ? "Reply posted." : "回复已发布。");
+      setCollapsedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(parentCommentId);
+        return next;
+      });
+      try { await reload(); } catch {
+        setStatus(copy.staleList);
+      }
+      return true;
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : copy.failed);
+      return false;
+    }
+  }
+
+  async function removeComment(commentId: string): Promise<boolean> {
+    setDeletingId(commentId);
+    setError("");
+    setStatus("");
+    try {
+      const response = await fetch(`/api/authoring/comments/${encodeURIComponent(commentId)}`, {
+        method: "DELETE",
+        headers: { accept: "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const payload: unknown = await response.json().catch(() => null);
+      if (response.status === 401) {
+        setError(copy.signInToEdit);
+        return false;
+      }
+      if (!response.ok) throw new Error(readError(payload));
+      setComments((prev) => [...removeCommentFromTree(prev, commentId)]);
+      setStatus(locale === "en" ? "Comment deleted." : "评论已删除。");
+      return true;
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : copy.failed);
+      return false;
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  function handleToggleCollapse(commentId: string) {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(commentId)) next.delete(commentId);
+      else next.add(commentId);
+      return next;
+    });
+  }
+
+  function handleToggleCollapseAll() {
+    if (collapsedIds.size > 0) {
+      setCollapsedIds(new Set());
+      return;
+    }
+    const next = new Set<string>();
+    const collectParents = (nodes: readonly CommentView[]) => {
+      for (const node of nodes) {
+        if (node.replies && node.replies.length > 0) {
+          next.add(node.id);
+          collectParents(node.replies);
+        }
+      }
+    };
+    collectParents(comments);
+    setCollapsedIds(next);
+  }
+
+  function handleCopyLink(commentId: string) {
+    if (typeof window === "undefined") return;
+    const url = buildCommentPermalink(window.location.href, commentId);
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(url).catch(() => {});
+    }
+    window.history.replaceState(null, "", `#${commentElementId(commentId)}`);
+    setHighlightedId(commentId);
+    setCopiedId(commentId);
+    window.setTimeout(() => {
+      setCopiedId((current) => (current === commentId ? null : current));
+    }, 2_000);
+  }
+
+  const totalCount = useMemo(() => countAllComments(comments), [comments]);
+  const discussionSummary = useMemo(
+    () => analyzeDiscussion(comments, articleAuthorId),
+    [comments, articleAuthorId],
+  );
+  const visibleComments = useMemo(
+    () =>
+      filterAndSortComments({
+        comments,
+        sort,
+        filter,
+        viewerId,
+        articleAuthorId,
+      }),
+    [comments, sort, filter, viewerId, articleAuthorId],
+  );
+
   return (
     <section className="nw-comment-section" aria-labelledby="nw-comments-title">
       <h2 id="nw-comments-title">回应 / Comments</h2>
@@ -599,11 +846,63 @@ export function ArticleComments({ slug, locale }: { slug: string; locale: Locale
       {state === "error" ? <p className="nw-notice-error" role="alert">{error}</p> : null}
       {state === "ready" && comments.length === 0 ? <p className="nw-m">还没有评论，欢迎留下第一条回应。</p> : null}
       {comments.length > 0 ? (
-        <div className="nw-comment-list">
-          {comments.map((comment) => (
-            <CommentItem key={comment.id} comment={comment} locale={locale} viewerId={viewerId} onEdit={edit} />
-          ))}
-        </div>
+        <>
+          <CommentDiscussionSummary
+            locale={locale}
+            summary={discussionSummary}
+            onJumpToComment={(commentId) => {
+              const ancestors = findAncestorIds(comments, commentId);
+              if (ancestors.length > 0) {
+                setCollapsedIds((prev) => {
+                  const next = new Set(prev);
+                  for (const id of ancestors) next.delete(id);
+                  return next;
+                });
+              }
+              setHighlightedId(commentId);
+              const el = typeof document !== "undefined" ? document.getElementById(commentElementId(commentId)) : null;
+              el?.scrollIntoView({ behavior: "smooth", block: "center" });
+            }}
+          />
+          <CommentFilterToolbar
+            locale={locale}
+            totalCount={totalCount}
+            sort={sort}
+            onSortChange={setSort}
+            filter={filter}
+            onFilterChange={setFilter}
+            hasArticleAuthor={Boolean(articleAuthorId)}
+            isSignedIn={viewerId !== null}
+            hasCollapsedThreads={collapsedIds.size > 0}
+            onToggleCollapseAll={handleToggleCollapseAll}
+          />
+          {visibleComments.length === 0 ? (
+            <p className="nw-m">
+              {locale === "en" ? "No comments match the active filter." : "当前筛选条件下没有评论。"}
+            </p>
+          ) : (
+            <div className="nw-comment-list">
+              {visibleComments.map((comment) => (
+                <CommentItem
+                  key={comment.id}
+                  comment={comment}
+                  slug={slug}
+                  locale={locale}
+                  viewerId={viewerId} onEdit={edit}
+                  articleAuthorId={articleAuthorId}
+                  highlightedId={highlightedId}
+                  collapsedIds={collapsedIds}
+                  deletingId={deletingId}
+                  copiedId={copiedId}
+                  onToggleCollapse={handleToggleCollapse}
+                  onCopyLink={handleCopyLink}
+                  onReply={replyToComment}
+                  onDelete={removeComment}
+                />
+              ))}
+            </div>
+          )}
+        </>
       ) : null}
       <h3>写下你的回应</h3>
       {signedOut ? <p className="nw-m">请先登录后再发表评论。 <Link href={"/sign-in?next=" + encodeURIComponent("/articles/" + slug)}>前往登录</Link></p> : null}

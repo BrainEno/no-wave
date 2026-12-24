@@ -437,13 +437,16 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
       sendBadInput(response, "Idempotency-Key must be a non-empty trimmed string no longer than 300 characters.");
       return;
     }
+    const commentAction = normalized.input.parentCommentId ? "reply" : "create";
     try {
       const comment = await services.createArticleComment({
         slug, locale, actorId, ...normalized.input,
         ...(typeof rawIdempotencyKey === "string" ? { idempotencyKey: rawIdempotencyKey } : {}),
       });
+      ctx.socialObservability?.observeCommentMutation({ action: commentAction, outcome: "ok" });
       sendJson(response, 201, { data: await serializeRestComment(services, comment, actorId) });
     } catch (error: unknown) {
+      ctx.socialObservability?.observeCommentMutation({ action: commentAction, outcome: "error" });
       sendServiceError(response, error);
     }
   },
@@ -495,11 +498,14 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
           contentBlocksVersion: normalized.input.contentBlocksVersion,
         });
         if (!updated) {
+          ctx.socialObservability?.observeCommentMutation({ action: "edit", outcome: "error" });
           sendJson(response, 404, { error: { code: "NOT_FOUND", message: "The comment was not found." } });
           return;
         }
+        ctx.socialObservability?.observeCommentMutation({ action: "edit", outcome: "ok" });
         sendJson(response, 200, { data: await serializeRestComment(services, updated, actorId) });
       } catch (error: unknown) {
+        ctx.socialObservability?.observeCommentMutation({ action: "edit", outcome: "error" });
         sendServiceError(response, error);
       }
       return;
@@ -513,11 +519,14 @@ const ARTICLE_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Objec
       const deleted = await services.deleteArticleComment({ commentId, actorId });
       if (!deleted) {
         // The same answer the edit path gives for a comment that is not there.
+        ctx.socialObservability?.observeCommentMutation({ action: "delete", outcome: "error" });
         sendJson(response, 404, { error: { code: "NOT_FOUND", message: "The comment was not found." } });
         return;
       }
+      ctx.socialObservability?.observeCommentMutation({ action: "delete", outcome: "ok" });
       sendJson(response, 200, { data: { deleted } });
     } catch (error: unknown) {
+      ctx.socialObservability?.observeCommentMutation({ action: "delete", outcome: "error" });
       sendServiceError(response, error);
     }
   },

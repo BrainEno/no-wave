@@ -1,4 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { InteractionsTabs } from "@/components/social/interactions-tabs.tsx";
+import { SocialProfileCard } from "@/components/social/social-profile-card.tsx";
+import { SocialFollowBackBanner } from "@/components/social/social-follow-back-banner.tsx";
+import { SocialStatsStrip } from "@/components/social/social-stats-strip.tsx";
+import { getSocialChatCommentsCopy } from "@/lib/social/social-chat-comments-copy.ts";
+import {
+  computeMutualGraphMetrics,
+  rankFollowBackSuggestions,
+} from "@/lib/social/mutual-graph-analytics.ts";
+import {
+  applyFollowMutationToGraph,
+  summarizeFollowGraph,
+} from "@/lib/social/relationship-state.ts";
+import {
+  filterAndSortProfiles,
+  filterInteractionComments,
+  type InteractionsTab,
+  type ProfileSortMode,
+} from "@/lib/social/interactions-filter.ts";
 import { Link } from "@/lib/framework/link.tsx";
 import type { Locale } from "@/lib/content.ts";
 import { getUi } from "@/lib/ui-copy.ts";
@@ -88,6 +107,9 @@ export function InteractionsView({ locale }: { locale: Locale }) {
   const [followProblem, setFollowProblem] = useState<string | null>(null);
   const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
   const [commentProblem, setCommentProblem] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<InteractionsTab>("mutuals");
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<ProfileSortMode>("recent");
   const generation = useRef(0);
 
   const state: LoadState = loaded.epoch === actor.epoch ? loaded.state : { kind: "loading" };
@@ -194,14 +216,7 @@ export function InteractionsView({ locale }: { locale: Locale }) {
           epoch: previous.epoch,
           state: {
             kind: "ready",
-            graph: {
-              following: follow
-                ? graph.following
-                : graph.following.filter((row) => row.userId !== target.userId),
-              followers: graph.followers.map((row) =>
-                row.userId === target.userId ? { ...row, isFollowing: true } : row,
-              ),
-            },
+            graph: applyFollowMutationToGraph(graph, target, follow),
             comments: previous.state.comments,
           },
         };
@@ -299,103 +314,180 @@ export function InteractionsView({ locale }: { locale: Locale }) {
   }
 
   const { graph, comments } = state;
-  const base = locale === "zh-CN" ? "" : `/${locale}`;
+  const graphSummary = summarizeFollowGraph(graph);
+  const graphMetrics = computeMutualGraphMetrics(graph);
+  const followBackSuggestions = rankFollowBackSuggestions(graph, 4);
+  const followerIds = new Set(graph.followers.map((row) => row.userId));
+  const filteredMutuals = filterAndSortProfiles({
+    profiles: graphSummary.mutuals,
+    query,
+    sort,
+  });
+  const filteredFollowing = filterAndSortProfiles({
+    profiles: graph.following,
+    query,
+    sort,
+  });
+  const filteredFollowers = filterAndSortProfiles({
+    profiles: graph.followers,
+    query,
+    sort,
+  });
+  const filteredComments = filterInteractionComments(comments.comments, query);
+  const socialCopy = getSocialChatCommentsCopy(locale).interactionsTabs;
 
   return (
     <main id="top" tabIndex={-1} lang={locale} className="nw-w">
       <PageIntro kicker={ui.eyebrow} title={ui.title} latin={locale === "en" ? undefined : "Interactions"} lede={ui.intro} />
 
-      <section className="nw-sec2">
-        <SectionHeading zh={ui.followingTitle} latin="Following" locale={locale} aside={<span className="nw-m">{graph.following.length}</span>} />
-        {followProblem ? <p className="nw-m nw-compose-error" role="alert">{followProblem}</p> : null}
-        {graph.following.length === 0
-          ? <EmptyState level={3} title={ui.followingEmpty} body={ui.followingEmptyHint} />
-          : <ul className="nw-interaction-list">
-            {graph.following.map((profile) => (
-              <li key={profile.userId} className="nw-interaction-row">
-                <span className="nw-interaction-name">
-                  <Link href={`${base}/authors/${encodeURIComponent(profile.userId)}`}>{profile.displayName}</Link>
-                  <span className="nw-m">{ui.followerCount(profile.followerCount)}</span>
-                </span>
-                <span className="nw-interaction-actions">
-                  <Link className="nw-thread-btn" href={`${base}/messages?to=${encodeURIComponent(profile.userId)}`}>{ui.message}</Link>
-                  <button
-                    type="button"
-                    className="nw-thread-btn"
-                    disabled={busyUserId === profile.userId}
-                    onClick={() => void changeFollow(profile, false)}
-                  >
-                    {ui.unfollow}
-                  </button>
-                </span>
-              </li>
-            ))}
-          </ul>}
-      </section>
+      <SocialStatsStrip locale={locale} metrics={graphMetrics} commentCount={comments.comments.length} />
 
-      <section className="nw-sec2">
-        <SectionHeading zh={ui.followersTitle} latin="Followers" locale={locale} aside={<span className="nw-m">{graph.followers.length}</span>} />
-        {graph.followers.length === 0
-          ? <EmptyState level={3} title={ui.followersEmpty} body={ui.followersEmptyHint} />
-          : <ul className="nw-interaction-list">
-            {graph.followers.map((profile) => (
-              <li key={profile.userId} className="nw-interaction-row">
-                <span className="nw-interaction-name">
-                  <Link href={`${base}/authors/${encodeURIComponent(profile.userId)}`}>{profile.displayName}</Link>
-                  <span className="nw-m">{ui.followerCount(profile.followerCount)}</span>
-                </span>
-                <span className="nw-interaction-actions">
-                  <Link className="nw-thread-btn" href={`${base}/messages?to=${encodeURIComponent(profile.userId)}`}>{ui.message}</Link>
-                  {profile.isFollowing ? null : (
+      <InteractionsTabs
+        locale={locale}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        counts={{
+          mutuals: graphSummary.mutuals.length,
+          following: graph.following.length,
+          followers: graph.followers.length,
+          comments: comments.comments.length,
+        }}
+        query={query}
+        onQueryChange={setQuery}
+        sort={sort}
+        onSortChange={setSort}
+      />
+
+      <SocialFollowBackBanner
+        locale={locale}
+        metrics={graphMetrics}
+        suggestions={followBackSuggestions}
+        busyUserId={busyUserId}
+        onFollowBack={(target) => void changeFollow(target, true)}
+      />
+
+      {followProblem ? <p className="nw-m nw-compose-error" role="alert">{followProblem}</p> : null}
+
+      {activeTab === "mutuals" ? (
+        <section className="nw-sec2" role="tabpanel" aria-label={socialCopy.mutuals}>
+          <SectionHeading
+            zh={socialCopy.mutuals}
+            latin="Mutuals"
+            locale={locale}
+            aside={<span className="nw-m">{graphSummary.mutuals.length}</span>}
+          />
+          {graphSummary.mutuals.length === 0 ? (
+            <EmptyState
+              level={3}
+              title={socialCopy.mutualsEmptyTitle}
+              body={socialCopy.mutualsEmptyBody}
+            />
+          ) : filteredMutuals.length === 0 ? (
+            <p className="nw-m nw-thread-note">{socialCopy.mutualsNoMatch}</p>
+          ) : (
+            <div className="nw-social-grid">
+              {filteredMutuals.map((profile) => (
+                <SocialProfileCard
+                  key={profile.userId}
+                  profile={profile}
+                  followsViewer={true}
+                  locale={locale}
+                  busy={busyUserId === profile.userId}
+                  onToggleFollow={(target, next) => void changeFollow(target, next)}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      {activeTab === "following" ? (
+        <section className="nw-sec2" role="tabpanel" aria-label={ui.followingTitle}>
+          <SectionHeading zh={ui.followingTitle} latin="Following" locale={locale} aside={<span className="nw-m">{graph.following.length}</span>} />
+          {graph.following.length === 0 ? (
+            <EmptyState level={3} title={ui.followingEmpty} body={ui.followingEmptyHint} />
+          ) : filteredFollowing.length === 0 ? (
+            <p className="nw-m nw-thread-note">{socialCopy.followingNoMatch}</p>
+          ) : (
+            <div className="nw-social-grid">
+              {filteredFollowing.map((profile) => (
+                <SocialProfileCard
+                  key={profile.userId}
+                  profile={profile}
+                  followsViewer={followerIds.has(profile.userId)}
+                  locale={locale}
+                  busy={busyUserId === profile.userId}
+                  onToggleFollow={(target, next) => void changeFollow(target, next)}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      {activeTab === "followers" ? (
+        <section className="nw-sec2" role="tabpanel" aria-label={ui.followersTitle}>
+          <SectionHeading zh={ui.followersTitle} latin="Followers" locale={locale} aside={<span className="nw-m">{graph.followers.length}</span>} />
+          {graph.followers.length === 0 ? (
+            <EmptyState level={3} title={ui.followersEmpty} body={ui.followersEmptyHint} />
+          ) : filteredFollowers.length === 0 ? (
+            <p className="nw-m nw-thread-note">{socialCopy.followersNoMatch}</p>
+          ) : (
+            <div className="nw-social-grid">
+              {filteredFollowers.map((profile) => (
+                <SocialProfileCard
+                  key={profile.userId}
+                  profile={profile}
+                  followsViewer={true}
+                  locale={locale}
+                  busy={busyUserId === profile.userId}
+                  onToggleFollow={(target, next) => void changeFollow(target, next)}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      {activeTab === "comments" ? (
+        <section className="nw-sec2" role="tabpanel" aria-label={ui.commentsTitle}>
+          <SectionHeading zh={ui.commentsTitle} latin="Your comments" locale={locale} aside={<span className="nw-m">{comments.comments.length}</span>} />
+          {commentProblem ? <p className="nw-m nw-compose-error" role="alert">{commentProblem}</p> : null}
+          {comments.comments.length === 0 ? (
+            <EmptyState level={3} title={ui.commentsEmpty} body={ui.commentsEmptyHint} />
+          ) : filteredComments.length === 0 ? (
+            <p className="nw-m nw-thread-note">{socialCopy.commentsNoMatch}</p>
+          ) : (
+            <ul className="nw-interaction-list">
+              {filteredComments.map((comment) => (
+                <li key={comment.id} className="nw-interaction-row nw-interaction-comment">
+                  <span className="nw-interaction-name">
+                    <Link href={commentWorkHref(comment, locale)}>
+                      {commentWorkLabel(comment, ui)}
+                    </Link>
+                    <span className="nw-m">
+                      {dateLabel(comment.createdAt, locale)}
+                      {comment.editedAt ? ` · ${ui.commentEdited}` : ""}
+                      {comment.articleStatus === "deleted" ? ` · ${ui.commentDeletedWork}` : ""}
+                    </span>
+                    <span className="nw-interaction-excerpt">{commentExcerpt(comment.content)}</span>
+                  </span>
+                  <span className="nw-interaction-actions">
                     <button
                       type="button"
                       className="nw-thread-btn"
-                      disabled={busyUserId === profile.userId}
-                      onClick={() => void changeFollow(profile, true)}
+                      disabled={deletingCommentId === comment.id}
+                      onClick={() => void deleteComment(comment)}
                     >
-                      {ui.followBack}
+                      {deletingCommentId === comment.id ? ui.commentDeleting : ui.commentDelete}
                     </button>
-                  )}
-                </span>
-              </li>
-            ))}
-          </ul>}
-      </section>
-
-      <section className="nw-sec2">
-        <SectionHeading zh={ui.commentsTitle} latin="Your comments" locale={locale} aside={<span className="nw-m">{comments.comments.length}</span>} />
-        {commentProblem ? <p className="nw-m nw-compose-error" role="alert">{commentProblem}</p> : null}
-        {comments.comments.length === 0
-          ? <EmptyState level={3} title={ui.commentsEmpty} body={ui.commentsEmptyHint} />
-          : <ul className="nw-interaction-list">
-            {comments.comments.map((comment) => (
-              <li key={comment.id} className="nw-interaction-row nw-interaction-comment">
-                <span className="nw-interaction-name">
-                  <Link href={commentWorkHref(comment, locale)}>
-                    {commentWorkLabel(comment, ui)}
-                  </Link>
-                  <span className="nw-m">
-                    {dateLabel(comment.createdAt, locale)}
-                    {comment.editedAt ? ` · ${ui.commentEdited}` : ""}
-                    {comment.articleStatus === "deleted" ? ` · ${ui.commentDeletedWork}` : ""}
                   </span>
-                  <span className="nw-interaction-excerpt">{commentExcerpt(comment.content)}</span>
-                </span>
-                <span className="nw-interaction-actions">
-                  <button
-                    type="button"
-                    className="nw-thread-btn"
-                    disabled={deletingCommentId === comment.id}
-                    onClick={() => void deleteComment(comment)}
-                  >
-                    {deletingCommentId === comment.id ? ui.commentDeleting : ui.commentDelete}
-                  </button>
-                </span>
-              </li>
-            ))}
-          </ul>}
-      </section>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ) : null}
     </main>
   );
 }
-

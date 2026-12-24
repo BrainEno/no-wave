@@ -30,7 +30,7 @@ export const webPackageDirectory = resolve(repositoryRoot, "apps/web-rr");
 
 /** The runtime range pinned by `package.json#engines` and CI. */
 export const MIN_SUPPORTED_NODE_MAJOR = 24;
-export const MAX_SUPPORTED_NODE_MAJOR = 24;
+export const MAX_SUPPORTED_NODE_MAJOR = 25;
 
 /**
  * `apps/api` rejects a shorter JWT secret by throwing during sign-in, which the
@@ -130,7 +130,7 @@ export function evaluateNodeVersion(version: string): {
     parsed.major >= MIN_SUPPORTED_NODE_MAJOR &&
     parsed.major <= MAX_SUPPORTED_NODE_MAJOR
   ) {
-    if (parsed.major === 24 && parsed.minor >= 15) {
+    if (parsed.major > 24 || (parsed.major === 24 && parsed.minor >= 15)) {
       return {
         supported: true,
         message: `Node.js ${version} is supported; node:sqlite is a Release Candidate API on this minor.`,
@@ -149,7 +149,7 @@ export function evaluateNodeVersion(version: string): {
   }
   return {
     supported: false,
-    message: `Node.js ${version} is newer than the supported ${MIN_SUPPORTED_NODE_MAJOR}.x line.`,
+    message: `Node.js ${version} is newer than the supported ${MIN_SUPPORTED_NODE_MAJOR}.x–${MAX_SUPPORTED_NODE_MAJOR}.x line.`,
   };
 }
 

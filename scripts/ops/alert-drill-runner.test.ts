@@ -20,8 +20,8 @@ test("all default observability alert drill scenarios fire, suppress blips, and 
     "2026-12-22T00:00:00.000Z",
   );
 
-  assert.equal(report.totalScenarios, 6);
-  assert.equal(report.passedScenarios, 6);
+  assert.equal(report.totalScenarios, 7);
+  assert.equal(report.passedScenarios, 7);
   assert.equal(report.allPassed, true);
 
   for (const sc of report.scenarios) {
@@ -33,7 +33,7 @@ test("all default observability alert drill scenarios fire, suppress blips, and 
 
   const md = formatAlertDrillMarkdown(report);
   assert.match(md, /Observability Alert Drill Report/);
-  assert.match(md, /PASS \(6\/6 scenarios\)/);
+  assert.match(md, /PASS \(7\/7 scenarios\)/);
   assert.match(md, /http_5xx_burn_rate/);
   assert.match(md, /notion_import_dead_letter/);
 });

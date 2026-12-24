@@ -38,6 +38,13 @@ export type TelemetrySnapshot = {
     workerAbnormalExits?: number;
     telemetryAvailable?: boolean;
   };
+  social?: {
+    messagingOperations: number;
+    messagingErrors: number;
+    socialGraphErrors: number;
+    commentMutations: number;
+    commentErrors: number;
+  };
 };
 
 export type AlertRuleEvaluation = {
@@ -100,6 +107,13 @@ export function createHealthySnapshot(timestampMs: number): TelemetrySnapshot {
       overdueLeasesCount: 0,
       workerAbnormalExits: 0,
       telemetryAvailable: true,
+    },
+    social: {
+      messagingOperations: 120,
+      messagingErrors: 0,
+      socialGraphErrors: 0,
+      commentMutations: 80,
+      commentErrors: 0,
     },
   };
 }
@@ -341,6 +355,85 @@ export const DEFAULT_ALERT_RULES: readonly AlertRule[] = [
         summary: unavailable
           ? "Notion import telemetry collection failed (unavailable, not zero)"
           : "Notion import telemetry available",
+      };
+    },
+  },
+  {
+    id: "social_messaging_error_rate",
+    title: "Messaging API Error Rate Elevated",
+    severity: "ticket",
+    forSamples: 2,
+    resolveSamples: 2,
+    runbookRef:
+      "docs/operations/api-observability.md#social-and-messaging-metrics",
+    evaluate: (snapshot) => {
+      const social = snapshot.social;
+      if (!social || social.messagingOperations < 10) {
+        return {
+          breached: false,
+          observedValue: 0,
+          threshold: 5,
+          unit: "%",
+          summary:
+            "Messaging traffic below minimum error-rate evaluation floor.",
+        };
+      }
+      const ratePct =
+        (social.messagingErrors / social.messagingOperations) * 100;
+      return {
+        breached: ratePct >= 5,
+        observedValue: Math.round(ratePct * 100) / 100,
+        threshold: 5,
+        unit: "%",
+        summary: `Messaging error rate ${ratePct.toFixed(2)}% (${social.messagingErrors}/${social.messagingOperations}).`,
+      };
+    },
+  },
+  {
+    id: "social_graph_error_spike",
+    title: "Social Follow Graph Error Spike",
+    severity: "ticket",
+    forSamples: 2,
+    resolveSamples: 2,
+    runbookRef:
+      "docs/operations/api-observability.md#social-and-messaging-metrics",
+    evaluate: (snapshot) => {
+      const errors = snapshot.social?.socialGraphErrors ?? 0;
+      return {
+        breached: errors >= 5,
+        observedValue: errors,
+        threshold: 5,
+        unit: "errors",
+        summary: `Social graph errors in window: ${errors}.`,
+      };
+    },
+  },
+  {
+    id: "social_comment_error_rate",
+    title: "Article Comment Mutation Error Rate Elevated",
+    severity: "ticket",
+    forSamples: 2,
+    resolveSamples: 2,
+    runbookRef:
+      "docs/operations/api-observability.md#social-and-messaging-metrics",
+    evaluate: (snapshot) => {
+      const social = snapshot.social;
+      if (!social || social.commentMutations < 10) {
+        return {
+          breached: false,
+          observedValue: 0,
+          threshold: 5,
+          unit: "%",
+          summary: "Comment mutation traffic below minimum evaluation floor.",
+        };
+      }
+      const ratePct = (social.commentErrors / social.commentMutations) * 100;
+      return {
+        breached: ratePct >= 5,
+        observedValue: Math.round(ratePct * 100) / 100,
+        threshold: 5,
+        unit: "%",
+        summary: `Comment error rate ${ratePct.toFixed(2)}% (${social.commentErrors}/${social.commentMutations}).`,
       };
     },
   },

@@ -15,10 +15,10 @@ This repository is the independent full-stack implementation of **no-wave** (pub
 
 ## Quick Start (Local SQLite)
 
-Daily development requires **no Docker** and does **not** consume Neon quota. Requires **Node.js 24.x** (24.15.0+ recommended) and **pnpm 10**.
+Daily development requires **no Docker** and does **not** consume Neon quota. Requires **Node.js 24.x–25.x** (24.15.0+ or 25.x) and **pnpm 10** (or **Bun 1.4.5+**; see [Running with Bun.js](#quick-start-with-bunjs) below).
 
 ```sh
-node scripts/preflight.cjs         # verify Node 24 before install
+node scripts/preflight.cjs         # verify Node 24.x–25.x before install
 corepack enable                    # once, if pnpm is not on PATH
 pnpm install --frozen-lockfile
 pnpm setup:local                   # writes .env.local (SQLite + generated JWT secret)
@@ -33,7 +33,34 @@ pnpm check:local
 pnpm verify:publish
 ```
 
-For full troubleshooting, Bun runtime instructions, Docker PostgreSQL setup, environment variables, and reset procedures, see:
+## Quick Start with Bun.js
+
+This repository supports **Bun 1.4.5+** as a first-class dual-track runtime and package manager alongside Node.js + pnpm (`bun.lock` is committed and verified in CI).
+
+```sh
+pnpm install:bun                   # install dependencies via bun.lock (--frozen-lockfile)
+pnpm setup:local                   # writes .env.local (SQLite + generated JWT secret)
+pnpm db:migrate                    # initializes apps/api/data/no-wave.sqlite
+pnpm dev --runtime bun             # run API + notification worker under Bun alongside Web
+```
+
+Run the entire portable stack (Web build, migration, API, Web, worker, outbox drain) under Bun:
+
+```sh
+pnpm stack:start:bun               # start and keep the full Bun stack running
+pnpm stack:check:bun               # start, smoke-check, and cleanly tear down
+```
+
+Bun test & lockfile verification commands:
+
+```sh
+pnpm test:bun                      # fast Bun test suite (web-http)
+pnpm test:bun:full                 # full root test suite under Bun
+pnpm bun:check                     # verify bun.lock stays in sync without modifying files
+pnpm bun:lock                      # regenerate bun.lock after dependency changes
+```
+
+For full troubleshooting, Docker PostgreSQL setup, Docker PostgreSQL setup, environment variables, and reset procedures, see:
 
 - [Local Development & Verification Guide](docs/development/local-development.md) (including [Publishing visibility without mail](docs/development/local-development.md#41-publishing-visibility-without-mail))
 - [Configuration Inventory](docs/operations/configuration-inventory.md)
