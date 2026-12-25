@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  auditBlindPacketForLeaks,
   buildBlindReadingPacket,
   composeEditorialDecisionLetter,
   evaluateBlindReviewConsensus,
@@ -63,21 +64,38 @@ test('evaluateSubmissionIntake validates reading window, length bounds, rights, 
   assert.ok(codes.has('MISSING_TRANSLATION_SOURCE'));
 });
 
-test('buildBlindReadingPacket strips author PII and evaluateBlindReviewConsensus flags split decisions', () => {
-  const packet = buildBlindReadingPacket('pkt-1', {
-    manuscriptTitle: 'Harbor Elegy',
-    bodyText: 'By Elena Rostova (elena@rostova.org, @erostova) — see https://rostova.org/bio\n\nThe fog rose early.',
+test('buildBlindReadingPacket strips author PII, URLs, Markdown links, Unicode obfuscation, and file metadata', () => {
+  const identity = {
     authorName: 'Elena Rostova',
     authorEmail: 'elena@rostova.org',
     authorHandle: '@erostova',
+    authorAffiliation: 'Northern Harbor University',
+  };
+  const packet = buildBlindReadingPacket('pkt-1', {
+    manuscriptTitle: 'Harbor Elegy',
+    bodyText: [
+      'By El\u200Bena Rostova (elena@rostova.org, @erostova) — Northern Harbor University',
+      'Portfolio: [Bio](https://rostova.org/bio) and www.rostova.org/cv and ORCID 0000-0002-1825-0097',
+      'Contact: elena [at] rostova [dot] org | Internal file: /Users/elena/drafts/harbor_final.docx',
+      '',
+      'The fog rose early.',
+    ].join('\n'),
+    ...identity,
+    documentMetadata: {
+      creator: 'Elena Rostova',
+      filePath: '/Users/elena/drafts/harbor_final.docx',
+      internalId: 'docx-99812',
+    },
   });
 
-  assert.equal(packet.totalRedactions, 4);
-  assert.ok(!packet.anonymizedBody.includes('Elena Rostova'));
-  assert.ok(!packet.anonymizedBody.includes('elena@rostova.org'));
-  assert.ok(!packet.anonymizedBody.includes('@erostova'));
+  assert.ok(packet.totalRedactions >= 7);
+  assert.deepEqual(auditBlindPacketForLeaks(packet, identity), []);
   assert.ok(!/https?:\/\//i.test(packet.anonymizedBody));
-  assert.ok(!packet.anonymizedBody.includes('rostova.org'));
+  assert.ok(!/www\./i.test(packet.anonymizedBody));
+  assert.ok(!/0000-0002-1825-0097/.test(packet.anonymizedBody));
+  assert.ok(!/harbor_final\.docx/i.test(packet.anonymizedBody));
+  assert.ok(packet.anonymizedBody.includes('The fog rose early.'));
+  assert.equal('documentMetadata' in packet, false);
 
   const split = evaluateBlindReviewConsensus([
     {

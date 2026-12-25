@@ -5,6 +5,7 @@ import {
   type MetaFunction,
 } from "react-router";
 import { LiteraryDiscoveryWorkbench } from "@/components/public/literary-discovery-workbench.tsx";
+import type { ArticleView, Locale, WorkType } from "@/lib/content.ts";
 import {
   getDiscoveryCopy,
   type DiscoveryLocale,
@@ -12,6 +13,9 @@ import {
 import type { SearchableWork } from "@/lib/discovery/literary-search-index.ts";
 import type { ReadingTrail } from "@/lib/discovery/reading-trail-model.ts";
 import { PRIVATE_PAGE_HEADERS } from "../lib/http-policy.ts";
+import { publicContentSource } from "../lib/runtime.ts";
+
+const DISCOVERY_LIVE_WORKS_LIMIT = 100;
 
 const CURATED_WORKS: SearchableWork[] = [
   {
@@ -81,11 +85,98 @@ const CURATED_TRAILS: ReadingTrail[] = [
   },
 ];
 
-export function loader({ request }: LoaderFunctionArgs) {
+function mapWorkTypeToCategory(workType: WorkType): string {
+  switch (workType) {
+    case "novel":
+      return "fiction";
+    case "poetry":
+      return "poetry";
+    default:
+      return "essay";
+  }
+}
+
+function extractArticleBodyText(article: ArticleView): string {
+  const parts: string[] = [];
+  for (const block of article.contentBlocks) {
+    if ("text" in block && typeof block.text === "string" && block.text.trim()) {
+      parts.push(block.text.trim());
+    } else if (block.type === "list") {
+      parts.push(...block.items.filter((item) => item.trim().length > 0));
+    }
+  }
+  if (parts.length > 0) {
+    return parts.join("\n");
+  }
+  if (article.listPreview?.poemLines?.length) {
+    return article.listPreview.poemLines.join("\n");
+  }
+  return article.description;
+}
+
+function articleViewToSearchableWork(article: ArticleView): SearchableWork {
+  const body = extractArticleBodyText(article);
+  const wordCount =
+    article.listPreview?.length ??
+    Math.max(1, body.replace(/\s+/g, " ").trim().length);
+  const readingMinutes = Math.max(1, Math.ceil(wordCount / 320));
+  return {
+    id: `pub-${article.slug}`,
+    slug: article.slug,
+    title: article.title,
+    subtitle: article.description,
+    authorName: article.author.displayName,
+    authorHandle: article.author.username,
+    language: article.locale,
+    category: mapWorkTypeToCategory(article.workType),
+    tags: article.tags,
+    excerpt: article.description,
+    body,
+    wordCount,
+    readingMinutes,
+    publishedAt: article.publishedAt,
+  };
+}
+
+export async function loader({ request }: LoaderFunctionArgs) {
   const url = new URL(request.url);
   const locale: DiscoveryLocale = url.pathname.startsWith("/en/") ? "en" : "zh";
-  const initialQuery = url.searchParams.get("q") ?? "";
-  return { locale, initialQuery };
+  const apiLocale: Locale = locale === "en" ? "en" : "zh-CN";
+  const initialQuery = (url.searchParams.get("q") ?? "").slice(0, 100);
+
+  let liveWorks: SearchableWork[] = [];
+  let dataSource: "live_api" | "curated_fallback" = "curated_fallback";
+
+  try {
+    const source = publicContentSource(request);
+    // Only queries the public published-articles endpoint (never drafts or deleted works).
+    const articles = await source.listPublicArticles({
+      locale: apiLocale,
+      query: initialQuery || undefined,
+      limit: DISCOVERY_LIVE_WORKS_LIMIT,
+    });
+    if (articles.length > 0) {
+      liveWorks = articles.map(articleViewToSearchableWork);
+      dataSource = "live_api";
+    }
+  } catch {
+    // Graceful degradation when upstream API is unavailable in standalone or offline runs.
+    dataSource = "curated_fallback";
+  }
+
+  const seenSlugs = new Set(liveWorks.map((work) => work.slug));
+  const mergedWorks: SearchableWork[] = [
+    ...liveWorks,
+    ...CURATED_WORKS.filter((work) => !seenSlugs.has(work.slug)),
+  ];
+
+  return {
+    locale,
+    initialQuery,
+    works: mergedWorks,
+    dataSource,
+    liveWorkCount: liveWorks.length,
+  };
 }
 
 export const headers: HeadersFunction = () => PRIVATE_PAGE_HEADERS;
@@ -100,12 +191,20 @@ export const meta: MetaFunction<typeof loader> = ({ loaderData }) => {
 };
 
 export default function DiscoverRoute() {
-  const { locale, initialQuery } = useLoaderData<typeof loader>();
+  const { locale, initialQuery, works, dataSource, liveWorkCount } =
+    useLoaderData<typeof loader>();
   return (
-    <main id="top" tabIndex={-1} className="nw-w nw-head" data-route="discover">
+    <main
+      id="top"
+      tabIndex={-1}
+      className="nw-w nw-head"
+      data-route="discover"
+      data-catalog-source={dataSource}
+      data-live-work-count={liveWorkCount}
+    >
       <LiteraryDiscoveryWorkbench
         locale={locale}
-        works={CURATED_WORKS}
+        works={works}
         trails={CURATED_TRAILS}
         initialQuery={initialQuery}
       />

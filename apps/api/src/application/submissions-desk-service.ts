@@ -649,4 +649,129 @@ export class SubmissionsDeskService {
   getSubmission(submissionId: string): SubmissionRecord | null {
     return this.submissions.get(submissionId) ?? null;
   }
+
+  /**
+   * Enforces server-side double-blind access control:
+   * - `editor` / `managing_editor`: full record access
+   * - `author`: access ONLY to their own submissions (other submissions -> FORBIDDEN)
+   * - `reviewer`: access ONLY to assigned submissions, returning a strictly
+   *   anonymized view with `authorId`, `authorName`, `authorAffiliation`, and
+   *   other reviewers' `confidentialNote` completely stripped
+   * - `member` / unauthenticated: always FORBIDDEN
+   */
+  getSubmissionForActor(params: {
+    readonly submissionId: string;
+    readonly actorId: string;
+    readonly actorRole: 'author' | 'reviewer' | 'editor' | 'managing_editor' | 'member';
+  }): SubmissionsResult<
+    | {
+        readonly viewMode: 'editor_full';
+        readonly submission: SubmissionRecord;
+      }
+    | {
+        readonly viewMode: 'author_self';
+        readonly submissionId: string;
+        readonly blindToken: string;
+        readonly title: string;
+        readonly genre: string;
+        readonly wordCount: number;
+        readonly language: 'zh-CN' | 'zh-TW' | 'en';
+        readonly status: SubmissionStatus;
+        readonly revisionRound: number;
+        readonly submittedAtIso: string;
+        readonly updatedAtIso: string;
+        readonly authorFeedbacks: readonly string[];
+      }
+    | {
+        readonly viewMode: 'reviewer_blind';
+        readonly submissionId: string;
+        readonly blindToken: string;
+        readonly title: string;
+        readonly genre: string;
+        readonly wordCount: number;
+        readonly language: 'zh-CN' | 'zh-TW' | 'en';
+        readonly status: SubmissionStatus;
+        readonly revisionRound: number;
+        readonly requiredReaders: number;
+        readonly ballots: readonly ReviewBallotRecord[];
+      }
+  > {
+    const sub = this.submissions.get(params.submissionId);
+    if (!sub) {
+      return {
+        ok: false,
+        errorCode: 'SUBMISSION_NOT_FOUND',
+        errorMessage: `Submission ${params.submissionId} was not found.`,
+      };
+    }
+
+    if (params.actorRole === 'editor' || params.actorRole === 'managing_editor') {
+      return { ok: true, data: { viewMode: 'editor_full', submission: sub } };
+    }
+
+    if (params.actorRole === 'author') {
+      if (sub.authorId !== params.actorId) {
+        return {
+          ok: false,
+          errorCode: 'FORBIDDEN',
+          errorMessage: 'Authors may only access their own submissions.',
+        };
+      }
+      // Strictly strip reviewer identities and confidential editorial notes from author view
+      const authorFeedbacks = sub.ballots
+        .map((b) => b.authorFeedback.trim())
+        .filter((feedback) => feedback.length > 0);
+      return {
+        ok: true,
+        data: {
+          viewMode: 'author_self',
+          submissionId: sub.submissionId,
+          blindToken: sub.blindToken,
+          title: sub.title,
+          genre: sub.genre,
+          wordCount: sub.wordCount,
+          language: sub.language,
+          status: sub.status,
+          revisionRound: sub.revisionRound,
+          submittedAtIso: sub.submittedAtIso,
+          updatedAtIso: sub.updatedAtIso,
+          authorFeedbacks,
+        },
+      };
+    }
+
+    if (params.actorRole === 'reviewer') {
+      if (!sub.assignedReaderIds.includes(params.actorId)) {
+        return {
+          ok: false,
+          errorCode: 'FORBIDDEN',
+          errorMessage: 'Reviewers may only access submissions assigned to them.',
+        };
+      }
+      // Strictly strip all author PII and other reviewers' confidential notes
+      const ownBallots = sub.ballots.filter((b) => b.readerId === params.actorId);
+      return {
+        ok: true,
+        data: {
+          viewMode: 'reviewer_blind',
+          submissionId: sub.submissionId,
+          blindToken: sub.blindToken,
+          title: sub.title,
+          genre: sub.genre,
+          wordCount: sub.wordCount,
+          language: sub.language,
+          status: sub.status,
+          revisionRound: sub.revisionRound,
+          requiredReaders: sub.requiredReaders,
+          ballots: ownBallots,
+        },
+      };
+    }
+
+    return {
+      ok: false,
+      errorCode: 'FORBIDDEN',
+      errorMessage: 'Caller does not have permission to view this submission.',
+    };
+  }
 }

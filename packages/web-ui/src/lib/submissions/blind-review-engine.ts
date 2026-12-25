@@ -17,6 +17,9 @@ export interface BlindRedactionInput {
   authorName: string;
   authorEmail: string;
   authorHandle?: string;
+  authorAffiliation?: string;
+  /** Optional raw file/document metadata (stripped completely from blind packet). */
+  documentMetadata?: Readonly<Record<string, string>>;
 }
 
 export interface BlindReadingPacket {
@@ -28,6 +31,7 @@ export interface BlindReadingPacket {
     email: number;
     handle: number;
     urls: number;
+    metadata: number;
   };
   totalRedactions: number;
 }
@@ -78,68 +82,199 @@ function clampScore(v: number): number {
 }
 
 /**
- * Strips author-identifying PII from a manuscript body to produce a clean
- * double-blind reading packet.
+ * Normalizes Unicode homoglyphs / zero-width obfuscation characters so hidden
+ * author identifiers cannot slip past blind-review redaction.
+ */
+function normalizeForRedaction(raw: string): string {
+  return raw
+    .normalize('NFKC')
+    .replace(/[\u200B-\u200D\u2060\uFEFF]/g, '');
+}
+
+/**
+ * Strips author-identifying PII, URLs, hostnames, social handles, Markdown
+ * links, ORCID IDs, affiliations, and file metadata from a manuscript body to
+ * produce a clean double-blind reading packet.
  */
 export function buildBlindReadingPacket(
   packetId: string,
   input: BlindRedactionInput,
 ): BlindReadingPacket {
-  let body = input.bodyText;
+  let body = normalizeForRedaction(input.bodyText);
   const counts = {
     authorName: 0,
     email: 0,
     handle: 0,
     urls: 0,
+    metadata: 0,
   };
 
-  // 1. Exact author email
-  if (input.authorEmail.trim().length > 0) {
-    const re = new RegExp(escapeRegexLiteral(input.authorEmail.trim()), 'gi');
+  // 0. Strip any documentMetadata keys completely (never copied to packet) and
+  // redact any metadata values (author/creator/filePath/internalId) appearing in body
+  if (input.documentMetadata) {
+    for (const value of Object.values(input.documentMetadata)) {
+      counts.metadata += 1;
+      const trimmed = normalizeForRedaction(value).trim();
+      if (trimmed.length >= 3) {
+        const re = new RegExp(escapeRegexLiteral(trimmed), 'gi');
+        body = body.replace(re, () => {
+          counts.metadata += 1;
+          return '[REDACTED_META]';
+        });
+      }
+    }
+  }
+
+  // 1. Exact author email and its domain
+  const cleanEmail = normalizeForRedaction(input.authorEmail).trim().toLowerCase();
+  const emailDomain = cleanEmail.includes('@') ? cleanEmail.split('@')[1] ?? '' : '';
+  if (cleanEmail.length > 0) {
+    const re = new RegExp(escapeRegexLiteral(cleanEmail), 'gi');
     body = body.replace(re, () => {
       counts.email += 1;
       return '[REDACTED_EMAIL]';
     });
   }
 
-  // 2. Any other email addresses in manuscript header/footer
+  // 2. Any other standard or obfuscated email addresses (e.g. "name [at] host [dot] org")
   body = body.replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, () => {
     counts.email += 1;
     return '[REDACTED_EMAIL]';
   });
+  body = body.replace(
+    /\b[A-Za-z0-9._%+-]+\s*(?:\[at\]|\(at\))\s*[A-Za-z0-9.-]+\s*(?:\[dot\]|\(dot\))\s*[A-Za-z]{2,}\b/gi,
+    () => {
+      counts.email += 1;
+      return '[REDACTED_EMAIL]';
+    },
+  );
 
-  // 3. Author handle (@handle)
+  // 3. Markdown links [label](destination) -> strip destination URL
+  body = body.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_match, label: string) => {
+    counts.urls += 1;
+    return `${label} ([REDACTED_URL])`;
+  });
+
+  // 4. Protocol URLs, protocol-relative URLs, mailto:, www. links, and malformed http links
+  body = body.replace(
+    /(?:(?:https?|ftp):\/\/|mailto:|\/\/[A-Za-z0-9.-]+\.[A-Za-z]{2,}|www\.[A-Za-z0-9.-]+\.[A-Za-z]{2,})[^\s)>"'\]]*/gi,
+    () => {
+      counts.urls += 1;
+      return '[REDACTED_URL]';
+    },
+  );
+
+  // 5. Bare author personal domain/hostname if non-generic (e.g. rostova.org)
+  const GENERIC_MAIL_DOMAINS = new Set([
+    'gmail.com',
+    'outlook.com',
+    'hotmail.com',
+    'icloud.com',
+    'yahoo.com',
+    'proton.me',
+    'protonmail.com',
+    'qq.com',
+    '163.com',
+  ]);
+  if (emailDomain.length >= 4 && !GENERIC_MAIL_DOMAINS.has(emailDomain)) {
+    const domainRe = new RegExp(`\\b(?:[A-Za-z0-9-]+\\.)*${escapeRegexLiteral(emailDomain)}(?:/[^\\s)>"']*)?`, 'gi');
+    body = body.replace(domainRe, () => {
+      counts.urls += 1;
+      return '[REDACTED_DOMAIN]';
+    });
+  }
+
+  // 6. Author handle (@handle) & any standalone social handles / ORCID identifiers
   if (input.authorHandle && input.authorHandle.trim().length >= 2) {
-    const cleanHandle = input.authorHandle.trim().replace(/^@/, '');
+    const cleanHandle = normalizeForRedaction(input.authorHandle).trim().replace(/^@/, '');
     const re = new RegExp(`@${escapeRegexLiteral(cleanHandle)}\\b`, 'gi');
     body = body.replace(re, () => {
       counts.handle += 1;
       return '[REDACTED_HANDLE]';
     });
   }
+  body = body.replace(/(?:^|[\s(])@[A-Za-z0-9_]{2,30}\b/g, (match) => {
+    counts.handle += 1;
+    const prefix = match.startsWith('@') ? '' : match[0]!;
+    return `${prefix}[REDACTED_HANDLE]`;
+  });
+  body = body.replace(/\b\d{4}-\d{4}-\d{4}-\d{3}[0-9X]\b/g, () => {
+    counts.handle += 1;
+    return '[REDACTED_ID]';
+  });
 
-  // 4. Author name (only when >= 2 chars to avoid clobbering single-letter words)
-  if (input.authorName.trim().length >= 2) {
-    const re = new RegExp(escapeRegexLiteral(input.authorName.trim()), 'gi');
+  // 7. Author name & affiliation
+  const cleanName = normalizeForRedaction(input.authorName).trim();
+  if (cleanName.length >= 2) {
+    const re = new RegExp(escapeRegexLiteral(cleanName), 'gi');
     body = body.replace(re, () => {
       counts.authorName += 1;
       return '[REDACTED_AUTHOR]';
     });
   }
-
-  // 5. Personal URLs
-  body = body.replace(/https?:\/\/[^\s)>"']+/gi, () => {
-    counts.urls += 1;
-    return '[REDACTED_URL]';
-  });
+  if (input.authorAffiliation && input.authorAffiliation.trim().length >= 2) {
+    const cleanAff = normalizeForRedaction(input.authorAffiliation).trim();
+    const re = new RegExp(escapeRegexLiteral(cleanAff), 'gi');
+    body = body.replace(re, () => {
+      counts.metadata += 1;
+      return '[REDACTED_AFFILIATION]';
+    });
+  }
 
   return {
     packetId,
-    title: input.manuscriptTitle,
+    title: normalizeForRedaction(input.manuscriptTitle),
     anonymizedBody: body,
     redactionCounts: counts,
-    totalRedactions: counts.authorName + counts.email + counts.handle + counts.urls,
+    totalRedactions:
+      counts.authorName + counts.email + counts.handle + counts.urls + counts.metadata,
   };
+}
+
+/**
+ * Audits a generated BlindReadingPacket for any residual author PII leaks.
+ * Returns a list of leak findings (empty array = clean blind packet).
+ */
+export function auditBlindPacketForLeaks(
+  packet: BlindReadingPacket,
+  identity: {
+    readonly authorName: string;
+    readonly authorEmail: string;
+    readonly authorHandle?: string;
+    readonly authorAffiliation?: string;
+  },
+): string[] {
+  const leaks: string[] = [];
+  const text = normalizeForRedaction(packet.anonymizedBody);
+  const lower = text.toLowerCase();
+
+  const name = normalizeForRedaction(identity.authorName).trim();
+  if (name.length >= 2 && lower.includes(name.toLowerCase())) {
+    leaks.push('AUTHOR_NAME_LEAK');
+  }
+  const email = normalizeForRedaction(identity.authorEmail).trim().toLowerCase();
+  if (email.length > 0 && lower.includes(email)) {
+    leaks.push('AUTHOR_EMAIL_LEAK');
+  }
+  if (identity.authorHandle) {
+    const handle = normalizeForRedaction(identity.authorHandle).trim().replace(/^@/, '').toLowerCase();
+    if (handle.length >= 2 && lower.includes(`@${handle}`)) {
+      leaks.push('AUTHOR_HANDLE_LEAK');
+    }
+  }
+  if (identity.authorAffiliation) {
+    const aff = normalizeForRedaction(identity.authorAffiliation).trim().toLowerCase();
+    if (aff.length >= 2 && lower.includes(aff)) {
+      leaks.push('AUTHOR_AFFILIATION_LEAK');
+    }
+  }
+  if (/(?:https?|ftp):\/\/|mailto:|www\.[A-Za-z0-9.-]+\.[A-Za-z]{2,}/i.test(text)) {
+    leaks.push('URL_LEAK');
+  }
+  if (/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/.test(text)) {
+    leaks.push('EMAIL_PATTERN_LEAK');
+  }
+  return leaks;
 }
 
 function ballotMeanScore(scores: RubricScores): number {

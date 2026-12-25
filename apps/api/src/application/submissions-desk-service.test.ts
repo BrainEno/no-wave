@@ -233,3 +233,129 @@ test('supports revision resubmission round, author withdrawal, and 60-day SLA au
   assert.equal(withdrawn.ok, true);
   assert.equal(withdrawn.data?.status, 'withdrawn');
 });
+
+test('enforces server-side RBAC and blind-review PII isolation across actor roles', () => {
+  const service = buildServiceWithReaders();
+
+  const submitted = service.submitManuscript({
+    idempotencyKey: 'sub-rbac-1',
+    authorId: 'author-1',
+    authorName: '林晚照',
+    authorAffiliation: 'Harbor Univ',
+    title: '盲审隐私测试稿',
+    genre: 'essay',
+    wordCount: 3100,
+    language: 'zh-CN',
+    simultaneousSubmission: false,
+    requiredReaders: 2,
+    nowIso: '2026-10-01T10:00:00Z',
+  }).data!;
+
+  service.assignReviewers({
+    submissionId: submitted.submissionId,
+    editorId: 'ed-1',
+    nowIso: '2026-10-02T10:00:00Z',
+  });
+
+  service.recordBallot({
+    submissionId: submitted.submissionId,
+    ballot: {
+      readerId: 'reader-ok-b',
+      submittedAtIso: '2026-10-03T10:00:00Z',
+      voice: 5,
+      structure: 4,
+      originality: 5,
+      craft: 5,
+      thematicFit: 5,
+      vote: 'strong_yes',
+      confidentialNote: 'Confidential note from reader-ok-b',
+      authorFeedback: 'Strong imagery in opening section.',
+    },
+  });
+
+  service.recordBallot({
+    submissionId: submitted.submissionId,
+    ballot: {
+      readerId: 'reader-ok-a',
+      submittedAtIso: '2026-10-04T10:00:00Z',
+      voice: 4,
+      structure: 4,
+      originality: 4,
+      craft: 4,
+      thematicFit: 4,
+      vote: 'yes',
+      confidentialNote: 'Confidential note from reader-ok-a',
+      authorFeedback: 'Consider tightening the ending.',
+    },
+  });
+
+  // 1. Assigned reviewer gets blind view: NO authorId/authorName/authorAffiliation, ONLY own ballot
+  const reviewerView = service.getSubmissionForActor({
+    submissionId: submitted.submissionId,
+    actorId: 'reader-ok-b',
+    actorRole: 'reviewer',
+  });
+  assert.equal(reviewerView.ok, true);
+  assert.equal(reviewerView.data?.viewMode, 'reviewer_blind');
+  assert.equal('authorId' in (reviewerView.data ?? {}), false);
+  assert.equal('authorName' in (reviewerView.data ?? {}), false);
+  assert.equal('authorAffiliation' in (reviewerView.data ?? {}), false);
+  assert.equal(reviewerView.data?.ballots.length, 1);
+  assert.equal(reviewerView.data?.ballots[0]?.readerId, 'reader-ok-b');
+
+  // 2. Unassigned reviewer is strictly forbidden
+  const unassignedView = service.getSubmissionForActor({
+    submissionId: submitted.submissionId,
+    actorId: 'reader-coi',
+    actorRole: 'reviewer',
+  });
+  assert.equal(unassignedView.ok, false);
+  assert.equal(unassignedView.errorCode, 'FORBIDDEN');
+
+  // 3. Author sees own submission, but NEVER confidential editorial notes or reader identities
+  const authorView = service.getSubmissionForActor({
+    submissionId: submitted.submissionId,
+    actorId: 'author-1',
+    actorRole: 'author',
+  });
+  assert.equal(authorView.ok, true);
+  assert.equal(authorView.data?.viewMode, 'author_self');
+  if (authorView.data?.viewMode === 'author_self') {
+    assert.deepEqual(authorView.data.authorFeedbacks, [
+      'Strong imagery in opening section.',
+      'Consider tightening the ending.',
+    ]);
+  }
+  assert.equal(JSON.stringify(authorView.data).includes('Confidential note'), false);
+  assert.equal(JSON.stringify(authorView.data).includes('reader-ok-b'), false);
+
+  // 4. Different author or unrelated member is strictly forbidden
+  const otherAuthorView = service.getSubmissionForActor({
+    submissionId: submitted.submissionId,
+    actorId: 'author-2',
+    actorRole: 'author',
+  });
+  assert.equal(otherAuthorView.ok, false);
+  assert.equal(otherAuthorView.errorCode, 'FORBIDDEN');
+
+  const memberView = service.getSubmissionForActor({
+    submissionId: submitted.submissionId,
+    actorId: 'random-user',
+    actorRole: 'member',
+  });
+  assert.equal(memberView.ok, false);
+  assert.equal(memberView.errorCode, 'FORBIDDEN');
+
+  // 5. Editor receives full unredacted view
+  const editorView = service.getSubmissionForActor({
+    submissionId: submitted.submissionId,
+    actorId: 'ed-1',
+    actorRole: 'editor',
+  });
+  assert.equal(editorView.ok, true);
+  assert.equal(editorView.data?.viewMode, 'editor_full');
+  if (editorView.data?.viewMode === 'editor_full') {
+    assert.equal(editorView.data.submission.authorId, 'author-1');
+    assert.equal(editorView.data.submission.ballots.length, 2);
+  }
+});

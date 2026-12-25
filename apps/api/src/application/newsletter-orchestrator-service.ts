@@ -1,16 +1,23 @@
 /**
- * Newsletter Subscriber Lifecycle & Digest Dispatch Orchestrator.
+ * Durable Newsletter Subscriber Lifecycle, Outbox Dispatch & Webhook Orchestrator.
  *
- * Orchestrates:
- * - Double opt-in subscription confirmation with signed verification tokens
- * - Automatic suppression list enforcement for unsubscribes, hard bounces,
- *   and spam complaints
- * - Audience segmentation & deliverability dispatch gate verification
- * - Per-recipient idempotency ledger preventing duplicate issue sends
- * - Bounded-cardinality Prometheus telemetry via NewsletterObservabilityCollector
+ * Production guarantees:
+ * - Zero in-memory subscriber, ledger, or dispatch state: every mutation is
+ *   persisted transactionally via `NewsletterStore` (PostgreSQL or SQLite).
+ * - Cryptographically random 256-bit Double Opt-in and RFC 8058 Unsubscribe
+ *   tokens (`crypto.randomBytes(32)`), stored strictly as SHA-256 hashes and
+ *   verified in constant time (`crypto.timingSafeEqual`).
+ * - Real mail provider transport integration (`NewsletterMailTransport`) with
+ *   fail-closed default (`MAIL_PROVIDER_NOT_CONFIGURED`) when credentials are
+ *   absent — never fabricates delivery success.
+ * - Strict separation between `queued`, `retrying`, `accepted` (provider
+ *   accepted), `delivered` (webhook confirmed), `bounced`, `complained`, and
+ *   `failed` states.
+ * - Lease-based persistent outbox with exponential retry backoff and
+ *   deduplicated provider webhook ingestion.
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   evaluateNewsletterDispatchGate,
   type DispatchGateDecision,
@@ -19,25 +26,43 @@ import {
   NewsletterObservabilityCollector,
   type NewsletterMetricsSnapshot,
 } from '../infrastructure/newsletter-observability.ts';
+import { MailProviderError } from './mail-provider.ts';
+import {
+  createUnconfiguredNewsletterTransport,
+  type NewsletterMailTransport,
+} from './newsletter-mail-transport.ts';
+import type {
+  DeliveryStatus,
+  EnqueueCampaignReceipt,
+  NewsletterStore,
+  PersistedDelivery,
+  PersistedSubscriber,
+  PersistedSuppression,
+  ProviderWebhookEventType,
+  SubscriberStatus,
+  SuppressionReason,
+} from '../persistence/newsletter-store.ts';
 
-export type SubscriberStatus =
-  | 'pending_opt_in'
-  | 'active'
-  | 'unsubscribed'
-  | 'bounced'
-  | 'complained';
+export type {
+  DeliveryStatus,
+  EnqueueCampaignReceipt,
+  PersistedDelivery,
+  PersistedSubscriber,
+  PersistedSuppression,
+  ProviderWebhookEventType,
+  SubscriberStatus,
+  SuppressionReason,
+};
 
-export interface SubscriberRecord {
-  readonly subscriberId: string;
-  readonly email: string;
-  readonly locale: 'zh-CN' | 'en';
-  readonly tier: 'free' | 'patron';
-  readonly segments: readonly string[];
-  readonly status: SubscriberStatus;
-  readonly optInToken: string;
-  readonly createdAtIso: string;
-  readonly confirmedAtIso?: string;
-  readonly updatedAtIso: string;
+export interface SubscriptionRequestResult {
+  readonly subscriber: PersistedSubscriber;
+  /**
+   * Raw one-time Double Opt-in token returned ONLY to the caller so it can be
+   * dispatched in the verification email. Only its SHA-256 hash is stored in
+   * the database, and it must never be written to logs.
+   */
+  readonly optInToken?: string;
+  readonly optInExpiresAtIso?: string;
 }
 
 export interface DispatchIssueCommand {
@@ -46,25 +71,31 @@ export interface DispatchIssueCommand {
   readonly segment: string;
   readonly subject: string;
   readonly htmlBody: string;
+  readonly textBody?: string;
   readonly unsubscribeBaseUrl: string;
   readonly nowIso: string;
+  readonly maxAttempts?: number;
   readonly maxBatchSize?: number;
   readonly maxRecipientsPerMinute?: number;
 }
 
-export interface DispatchDeliveryReceipt {
-  readonly idempotencyKey: string;
-  readonly publicationId: string;
-  readonly issueNumber: number;
-  readonly segment: string;
-  readonly dispatchedAtIso: string;
-  readonly eligibleRecipientCount: number;
-  readonly newlySentCount: number;
-  readonly skippedAlreadySentCount: number;
-  readonly suppressedCount: number;
-  readonly batchCount: number;
-  readonly estimatedTotalSeconds: number;
-  readonly warnings: readonly string[];
+export interface OutboxDrainReport {
+  readonly workerId: string;
+  readonly claimedCount: number;
+  readonly acceptedCount: number;
+  readonly retryingCount: number;
+  readonly failedCount: number;
+  readonly errors: readonly { readonly deliveryId: string; readonly code: string; readonly retryable: boolean }[];
+}
+
+export interface ProviderWebhookCommand {
+  readonly providerKind: string;
+  readonly providerEventId: string;
+  readonly providerMessageId: string | null;
+  readonly eventType: ProviderWebhookEventType;
+  readonly recipientEmail: string;
+  readonly payload: Record<string, unknown>;
+  readonly nowIso: string;
 }
 
 export interface OrchestratorResult<T> {
@@ -75,6 +106,11 @@ export interface OrchestratorResult<T> {
   readonly errorMessage?: string;
 }
 
+const DEFAULT_OPT_IN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const DEFAULT_UNSUBSCRIBE_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
+const DEFAULT_LEASE_MS = 60 * 1000; // 60 seconds
+const DEFAULT_BASE_BACKOFF_MS = 30 * 1000; // 30 seconds
+
 function normalizeEmail(raw: string): string {
   return raw.trim().toLowerCase();
 }
@@ -83,36 +119,68 @@ function isPlausibleEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254;
 }
 
-function buildOptInToken(email: string, createdAtIso: string): string {
-  return createHash('sha256')
-    .update(`nw-optin:${email}:${createdAtIso}`)
-    .digest('hex')
-    .slice(0, 32);
+export function generateCryptographicToken(): string {
+  return randomBytes(32).toString('base64url');
+}
+
+export function hashNewsletterToken(rawToken: string): string {
+  return createHash('sha256').update(rawToken, 'utf8').digest('hex');
+}
+
+function stripHtmlTagsToText(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function computeRetryBackoffMs(attemptNumber: number, baseMs = DEFAULT_BASE_BACKOFF_MS): number {
+  const cappedExponent = Math.min(Math.max(0, attemptNumber - 1), 6);
+  return baseMs * Math.pow(2, cappedExponent);
+}
+
+function buildUnsubscribeUrl(baseUrl: string, rawToken: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  return `${trimmed}?token=${encodeURIComponent(rawToken)}`;
 }
 
 export class NewsletterOrchestratorService {
-  private readonly subscribersByEmail = new Map<string, SubscriberRecord>();
-  private readonly sentRecipientLedger = new Set<string>();
-  private readonly dispatchHistory: DispatchDeliveryReceipt[] = [];
+  private readonly store: NewsletterStore;
+  private readonly transport: NewsletterMailTransport;
   private readonly observability: NewsletterObservabilityCollector;
-  private seq = 0;
+  private readonly optInTtlMs: number;
+  private readonly unsubscribeTtlMs: number;
 
-  constructor(options?: { observability?: NewsletterObservabilityCollector }) {
+  constructor(options: {
+    readonly store: NewsletterStore;
+    readonly transport?: NewsletterMailTransport;
+    readonly observability?: NewsletterObservabilityCollector;
+    readonly optInTtlMs?: number;
+    readonly unsubscribeTtlMs?: number;
+  }) {
+    this.store = options.store;
+    this.transport = options.transport ?? createUnconfiguredNewsletterTransport();
     this.observability =
-      options?.observability ?? new NewsletterObservabilityCollector();
+      options.observability ?? new NewsletterObservabilityCollector();
+    this.optInTtlMs = options.optInTtlMs ?? DEFAULT_OPT_IN_TTL_MS;
+    this.unsubscribeTtlMs = options.unsubscribeTtlMs ?? DEFAULT_UNSUBSCRIBE_TTL_MS;
   }
 
   /**
-   * Registers a new subscriber in `pending_opt_in` state unless suppressed or
-   * already active.
+   * Registers a subscriber in `pending_opt_in` state and persists only the
+   * SHA-256 hash of a 256-bit cryptographically random verification token.
+   * Suppressed or previously unsubscribed addresses are refused and cannot be
+   * silently reactivated.
    */
-  requestSubscription(params: {
+  async requestSubscription(params: {
     readonly email: string;
     readonly locale: 'zh-CN' | 'en';
     readonly tier?: 'free' | 'patron';
     readonly segments?: readonly string[];
     readonly nowIso: string;
-  }): OrchestratorResult<SubscriberRecord> {
+  }): Promise<OrchestratorResult<SubscriptionRequestResult>> {
     const email = normalizeEmail(params.email);
     if (!isPlausibleEmail(email)) {
       return {
@@ -122,21 +190,6 @@ export class NewsletterOrchestratorService {
       };
     }
 
-    const existing = this.subscribersByEmail.get(email);
-    if (existing) {
-      if (existing.status === 'complained' || existing.status === 'bounced') {
-        return {
-          ok: false,
-          errorCode: 'EMAIL_SUPPRESSED',
-          errorMessage: `Email is suppressed due to prior status: ${existing.status}.`,
-        };
-      }
-      if (existing.status === 'active') {
-        return { ok: true, data: existing };
-      }
-    }
-
-    this.seq += 1;
     const segments = Array.from(
       new Set((params.segments ?? ['all']).map((s) => s.trim().toLowerCase()).filter(Boolean)),
     );
@@ -144,136 +197,184 @@ export class NewsletterOrchestratorService {
       segments.unshift('all');
     }
 
-    const record: SubscriberRecord = {
-      subscriberId: existing?.subscriberId ?? `subr_${this.seq.toString().padStart(5, '0')}`,
+    const rawToken = generateCryptographicToken();
+    const tokenHash = hashNewsletterToken(rawToken);
+    const expiresAtIso = new Date(Date.parse(params.nowIso) + this.optInTtlMs).toISOString();
+
+    const persisted = await this.store.createPendingSubscription({
+      subscriberId: `subr_${randomUUID()}`,
       email,
       locale: params.locale,
       tier: params.tier ?? 'free',
       segments,
-      status: 'pending_opt_in',
-      optInToken: buildOptInToken(email, params.nowIso),
-      createdAtIso: existing?.createdAtIso ?? params.nowIso,
-      updatedAtIso: params.nowIso,
+      tokenId: `tok_${randomUUID()}`,
+      tokenHash,
+      tokenExpiresAtIso: expiresAtIso,
+      nowIso: params.nowIso,
+    });
+
+    if (!persisted.ok) {
+      return {
+        ok: false,
+        errorCode: persisted.errorCode,
+        errorMessage: `Email is suppressed due to prior status: ${persisted.reason}.`,
+      };
+    }
+
+    if (persisted.subscriber.status === 'active') {
+      return { ok: true, data: { subscriber: persisted.subscriber } };
+    }
+
+    return {
+      ok: true,
+      data: {
+        subscriber: persisted.subscriber,
+        optInToken: rawToken,
+        optInExpiresAtIso: expiresAtIso,
+      },
     };
-
-    this.subscribersByEmail.set(email, record);
-    return { ok: true, data: record };
-  }
-
-  confirmDoubleOptIn(params: {
-    readonly email: string;
-    readonly token: string;
-    readonly nowIso: string;
-  }): OrchestratorResult<SubscriberRecord> {
-    const email = normalizeEmail(params.email);
-    const existing = this.subscribersByEmail.get(email);
-    if (!existing) {
-      return {
-        ok: false,
-        errorCode: 'SUBSCRIBER_NOT_FOUND',
-        errorMessage: 'Subscriber record was not found.',
-      };
-    }
-
-    if (existing.status === 'active') {
-      return { ok: true, data: existing };
-    }
-
-    if (existing.status !== 'pending_opt_in') {
-      return {
-        ok: false,
-        errorCode: 'CANNOT_CONFIRM_STATUS',
-        errorMessage: `Subscriber in status ${existing.status} cannot confirm opt-in.`,
-      };
-    }
-
-    if (existing.optInToken !== params.token) {
-      return {
-        ok: false,
-        errorCode: 'INVALID_OPT_IN_TOKEN',
-        errorMessage: 'Double opt-in confirmation token does not match.',
-      };
-    }
-
-    const confirmed: SubscriberRecord = {
-      ...existing,
-      status: 'active',
-      confirmedAtIso: params.nowIso,
-      updatedAtIso: params.nowIso,
-    };
-    this.subscribersByEmail.set(email, confirmed);
-    return { ok: true, data: confirmed };
-  }
-
-  recordDeliveryFeedback(params: {
-    readonly email: string;
-    readonly event: 'delivered' | 'hard_bounce' | 'soft_bounce' | 'complaint' | 'unsubscribe';
-    readonly nowIso: string;
-  }): OrchestratorResult<SubscriberRecord> {
-    const email = normalizeEmail(params.email);
-    const existing = this.subscribersByEmail.get(email);
-    if (!existing) {
-      return {
-        ok: false,
-        errorCode: 'SUBSCRIBER_NOT_FOUND',
-        errorMessage: 'Subscriber record was not found.',
-      };
-    }
-
-    this.observability.recordDeliveryEvent(params.event, 1);
-
-    let nextStatus: SubscriberStatus = existing.status;
-    if (params.event === 'hard_bounce') nextStatus = 'bounced';
-    if (params.event === 'complaint') nextStatus = 'complained';
-    if (params.event === 'unsubscribe') nextStatus = 'unsubscribed';
-
-    const updated: SubscriberRecord = {
-      ...existing,
-      status: nextStatus,
-      updatedAtIso: params.nowIso,
-    };
-    this.subscribersByEmail.set(email, updated);
-    return { ok: true, data: updated };
   }
 
   /**
-   * Dispatches a newsletter issue to all active, non-suppressed subscribers
-   * matching the target segment, enforcing deliverability circuit breakers and
-   * per-recipient idempotency.
+   * Atomically verifies and consumes a single-use Double Opt-in token inside a
+   * database transaction. Concurrent confirmations cannot double-consume the
+   * same token.
    */
-  dispatchIssue(cmd: DispatchIssueCommand): OrchestratorResult<DispatchDeliveryReceipt> {
-    const targetSegment = cmd.segment.trim().toLowerCase();
-    const allSubscribers = Array.from(this.subscribersByEmail.values());
-
-    let suppressedCount = 0;
-    const eligible: SubscriberRecord[] = [];
-
-    for (const sub of allSubscribers) {
-      if (!sub.segments.includes(targetSegment)) continue;
-      if (sub.status === 'active') {
-        eligible.push(sub);
-      } else if (
-        sub.status === 'unsubscribed' ||
-        sub.status === 'bounced' ||
-        sub.status === 'complained'
-      ) {
-        suppressedCount += 1;
-      }
+  async confirmDoubleOptIn(params: {
+    readonly email: string;
+    readonly token: string;
+    readonly nowIso: string;
+  }): Promise<OrchestratorResult<PersistedSubscriber>> {
+    const email = normalizeEmail(params.email);
+    if (!params.token || params.token.trim().length < 16) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_OPT_IN_TOKEN',
+        errorMessage: 'Double opt-in confirmation token is invalid.',
+      };
     }
 
-    const metrics = this.observability.snapshot();
-    const hasValidUnsubscribeUrl =
-      cmd.unsubscribeBaseUrl.startsWith('https://') &&
-      cmd.unsubscribeBaseUrl.length >= 12;
+    const tokenHash = hashNewsletterToken(params.token.trim());
+    const result = await this.store.consumeOptInToken({
+      email,
+      tokenHash,
+      nowIso: params.nowIso,
+    });
+
+    if (!result.ok || !result.subscriber) {
+      return {
+        ok: false,
+        errorCode: result.errorCode ?? 'INVALID_OPT_IN_TOKEN',
+        errorMessage: `Double opt-in confirmation failed (${result.errorCode ?? 'INVALID_OPT_IN_TOKEN'}).`,
+      };
+    }
+
+    return { ok: true, data: result.subscriber };
+  }
+
+  /**
+   * RFC 8058 One-Click Unsubscribe using a cryptographically random token.
+   * Works without login and is idempotent on repeat requests.
+   */
+  async unsubscribeByToken(params: {
+    readonly token: string;
+    readonly nowIso: string;
+  }): Promise<OrchestratorResult<{ readonly email: string; readonly alreadySuppressed: boolean }>> {
+    if (!params.token || params.token.trim().length < 16) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_UNSUBSCRIBE_TOKEN',
+        errorMessage: 'Unsubscribe token is invalid.',
+      };
+    }
+
+    const tokenHash = hashNewsletterToken(params.token.trim());
+    const result = await this.store.consumeUnsubscribeToken({
+      tokenHash,
+      nowIso: params.nowIso,
+    });
+
+    if (!result.ok || !result.email) {
+      return {
+        ok: false,
+        errorCode: result.errorCode ?? 'INVALID_UNSUBSCRIBE_TOKEN',
+        errorMessage: 'Unsubscribe token is invalid or expired.',
+      };
+    }
+
+    if (!result.alreadySuppressed) {
+      this.observability.recordDeliveryEvent('unsubscribe');
+    }
+    return {
+      ok: true,
+      data: {
+        email: result.email,
+        alreadySuppressed: result.alreadySuppressed,
+      },
+    };
+  }
+
+  /**
+   * Manually suppresses an email address (e.g. operator action or direct
+   * unsubscribe) and persists it to `newsletter_suppressions`.
+   */
+  async suppressAddress(params: {
+    readonly email: string;
+    readonly reason: SuppressionReason;
+    readonly sourceEventId?: string | null;
+    readonly nowIso: string;
+  }): Promise<OrchestratorResult<PersistedSuppression>> {
+    const email = normalizeEmail(params.email);
+    if (!isPlausibleEmail(email)) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_EMAIL',
+        errorMessage: 'Email address is invalid.',
+      };
+    }
+
+    const suppression = await this.store.suppressEmail({
+      email,
+      reason: params.reason,
+      sourceEventId: params.sourceEventId ?? null,
+      nowIso: params.nowIso,
+    });
+
+    if (params.reason === 'hard_bounce') this.observability.recordDeliveryEvent('hard_bounce');
+    else if (params.reason === 'complaint') this.observability.recordDeliveryEvent('complaint');
+    else this.observability.recordDeliveryEvent('unsubscribe');
+
+    return { ok: true, data: suppression };
+  }
+
+  /**
+   * Evaluates the deliverability circuit breaker and atomically enqueues
+   * persistent `newsletter_deliveries(status='queued')` and
+   * `newsletter_outbox_events(status='pending')` rows.
+   *
+   * Enqueueing NEVER claims that mail has been sent or delivered; actual
+   * provider transmission happens in `drainOutboxBatch()`.
+   */
+  async enqueueIssueDispatch(
+    cmd: DispatchIssueCommand,
+  ): Promise<OrchestratorResult<EnqueueCampaignReceipt>> {
+    const segment = cmd.segment.trim().toLowerCase() || 'all';
+    const snapshot = this.observability.snapshot();
+    const idempotencyKey = `${cmd.publicationId.trim()}:issue-${cmd.issueNumber}:${segment}`;
+
+    const subscribers = await this.store.listSubscribers();
+    const activeMatchingCount = subscribers.filter(
+      (s) => s.status === 'active' && s.segments.includes(segment),
+    ).length;
 
     const gateDecision = evaluateNewsletterDispatchGate({
       publicationId: cmd.publicationId,
       issueNumber: cmd.issueNumber,
-      segment: targetSegment,
-      recipientCount: eligible.length,
-      recentHardBounceRate: metrics.hardBounceRate,
-      recentComplaintRate: metrics.complaintRate,
-      hasValidUnsubscribeUrl,
+      segment,
+      recipientCount: activeMatchingCount,
+      recentHardBounceRate: snapshot.hardBounceRate,
+      recentComplaintRate: snapshot.complaintRate,
+      hasValidUnsubscribeUrl: cmd.unsubscribeBaseUrl.trim().startsWith('https://'),
       htmlByteLength: Buffer.byteLength(cmd.htmlBody, 'utf8'),
       maxBatchSize: cmd.maxBatchSize,
       maxRecipientsPerMinute: cmd.maxRecipientsPerMinute,
@@ -283,62 +384,214 @@ export class NewsletterOrchestratorService {
       if (
         gateDecision.blockReasons.some(
           (r) =>
-            r.startsWith('COMPLAINT_CIRCUIT_OPEN') ||
-            r.startsWith('HARD_BOUNCE_CIRCUIT_OPEN'),
+            r.startsWith('COMPLAINT_CIRCUIT_OPEN') || r.startsWith('HARD_BOUNCE_CIRCUIT_OPEN'),
         )
       ) {
         this.observability.recordCircuitBreakerTrip();
       }
+      const primaryCode = gateDecision.blockReasons[0]?.split(':')[0] ?? 'DISPATCH_BLOCKED';
       return {
         ok: false,
         gateDecision,
-        errorCode: 'DISPATCH_GATE_BLOCKED',
-        errorMessage: gateDecision.blockReasons.join('; '),
+        errorCode: primaryCode,
+        errorMessage:
+          gateDecision.blockReasons.join('; ') ||
+          'Newsletter dispatch blocked by deliverability gate.',
       };
     }
 
-    let newlySentCount = 0;
-    let skippedAlreadySentCount = 0;
-
-    for (const sub of eligible) {
-      const ledgerKey = `${gateDecision.idempotencyKey}:${sub.subscriberId}`;
-      if (this.sentRecipientLedger.has(ledgerKey)) {
-        skippedAlreadySentCount += 1;
-        continue;
-      }
-      this.sentRecipientLedger.add(ledgerKey);
-      newlySentCount += 1;
-    }
-
-    if (newlySentCount > 0) {
-      this.observability.recordDeliveryEvent('sent', newlySentCount);
-    }
-
-    const receipt: DispatchDeliveryReceipt = {
-      idempotencyKey: gateDecision.idempotencyKey,
-      publicationId: cmd.publicationId,
+    const textBody = cmd.textBody?.trim() || stripHtmlTagsToText(cmd.htmlBody) || cmd.subject;
+    const receipt = await this.store.enqueueCampaignDispatch({
+      campaignId: `cmp_${randomUUID()}`,
+      publicationId: cmd.publicationId.trim(),
       issueNumber: cmd.issueNumber,
-      segment: targetSegment,
-      dispatchedAtIso: cmd.nowIso,
-      eligibleRecipientCount: eligible.length,
-      newlySentCount,
-      skippedAlreadySentCount,
-      suppressedCount,
-      batchCount: gateDecision.batches.length,
-      estimatedTotalSeconds: gateDecision.estimatedTotalSeconds,
-      warnings: gateDecision.warnings,
+      segment,
+      idempotencyKey,
+      subject: cmd.subject.trim(),
+      htmlBody: cmd.htmlBody,
+      textBody,
+      unsubscribeBaseUrl: cmd.unsubscribeBaseUrl.trim(),
+      maxAttempts: cmd.maxAttempts ?? 5,
+      nowIso: cmd.nowIso,
+    });
+
+    return {
+      ok: true,
+      data: receipt,
+      gateDecision,
     };
-
-    this.dispatchHistory.push(receipt);
-    return { ok: true, data: receipt, gateDecision };
   }
 
-  getSubscriber(email: string): SubscriberRecord | null {
-    return this.subscribersByEmail.get(normalizeEmail(email)) ?? null;
+  /**
+   * Claims a leased batch from the persistent outbox and transmits each
+   * message through `NewsletterMailTransport`.
+   *
+   * Delivery semantics:
+   * - Provider acceptance transitions delivery to `accepted` (NOT `delivered`).
+   * - Retryable provider failures (timeouts, 429, 5xx) transition delivery to
+   *   `retrying` with exponential backoff until `maxAttempts` is reached.
+   * - Non-retryable failures (including `MAIL_PROVIDER_NOT_CONFIGURED`) move
+   *   delivery to `failed` and outbox to `dead_letter`.
+   */
+  async drainOutboxBatch(params: {
+    readonly workerId: string;
+    readonly limit?: number;
+    readonly leaseMs?: number;
+    readonly baseBackoffMs?: number;
+    readonly nowIso: string;
+  }): Promise<OutboxDrainReport> {
+    const leaseToken = `lease_${randomUUID()}`;
+    const leaseMs = params.leaseMs ?? DEFAULT_LEASE_MS;
+    const leaseExpiresAtIso = new Date(Date.parse(params.nowIso) + leaseMs).toISOString();
+
+    const jobs = await this.store.claimOutboxBatch({
+      workerId: params.workerId,
+      leaseToken,
+      leaseExpiresAtIso,
+      limit: params.limit ?? 25,
+      nowIso: params.nowIso,
+    });
+
+    let acceptedCount = 0;
+    let retryingCount = 0;
+    let failedCount = 0;
+    const errors: { deliveryId: string; code: string; retryable: boolean }[] = [];
+
+    for (const job of jobs) {
+      const rawUnsubToken = generateCryptographicToken();
+      const unsubTokenHash = hashNewsletterToken(rawUnsubToken);
+      const unsubExpiresAtIso = new Date(
+        Date.parse(params.nowIso) + this.unsubscribeTtlMs,
+      ).toISOString();
+
+      await this.store.issueUnsubscribeToken({
+        subscriberId: job.subscriberId,
+        tokenId: `utok_${randomUUID()}`,
+        tokenHash: unsubTokenHash,
+        expiresAtIso: unsubExpiresAtIso,
+        nowIso: params.nowIso,
+      });
+
+      const listUnsubscribeUrl = buildUnsubscribeUrl(job.unsubscribeBaseUrl, rawUnsubToken);
+
+      try {
+        const receipt = await this.transport.send({
+          to: job.recipientEmail,
+          subject: job.subject,
+          text: job.textBody,
+          html: job.htmlBody,
+          idempotencyKey: job.deliveryIdempotencyKey,
+          listUnsubscribeUrl,
+          listUnsubscribePost: 'List-Unsubscribe=One-Click',
+        });
+
+        await this.store.markOutboxAccepted({
+          outboxId: job.outboxId,
+          leaseToken: job.leaseToken,
+          deliveryId: job.deliveryId,
+          providerKind: receipt.provider,
+          providerMessageId: receipt.messageId,
+          nowIso: params.nowIso,
+        });
+        this.observability.recordDeliveryEvent('sent');
+        acceptedCount += 1;
+      } catch (error) {
+        const isProviderErr = error instanceof MailProviderError;
+        const code = isProviderErr ? error.code : 'TRANSPORT_ERROR';
+        const message = error instanceof Error ? error.message : String(error);
+        const retryable = isProviderErr ? error.retryable : true;
+        const nextAttemptNumber = job.attempts + 1;
+        const deadLetter = !retryable || nextAttemptNumber >= job.maxAttempts;
+        const nextAttemptAtIso = deadLetter
+          ? null
+          : new Date(
+              Date.parse(params.nowIso) +
+                computeRetryBackoffMs(nextAttemptNumber, params.baseBackoffMs),
+            ).toISOString();
+
+        await this.store.markOutboxFailure({
+          outboxId: job.outboxId,
+          leaseToken: job.leaseToken,
+          deliveryId: job.deliveryId,
+          errorCode: code,
+          errorMessage: message,
+          nextAttemptAtIso,
+          deadLetter,
+          nowIso: params.nowIso,
+        });
+
+        errors.push({ deliveryId: job.deliveryId, code, retryable: !deadLetter });
+        if (deadLetter) failedCount += 1;
+        else retryingCount += 1;
+      }
+    }
+
+    return {
+      workerId: params.workerId,
+      claimedCount: jobs.length,
+      acceptedCount,
+      retryingCount,
+      failedCount,
+      errors,
+    };
   }
 
-  getDispatchHistory(): readonly DispatchDeliveryReceipt[] {
-    return [...this.dispatchHistory];
+  /**
+   * Processes an asynchronous mail provider webhook event (`delivered`,
+   * `hard_bounce`, `soft_bounce`, `complaint`, `unsubscribe`) idempotently.
+   * Duplicate deliveries of the same `(providerKind, providerEventId)` are
+   * safely ignored without mutating delivery or suppression state.
+   */
+  async processProviderWebhook(
+    cmd: ProviderWebhookCommand,
+  ): Promise<
+    OrchestratorResult<{
+      readonly duplicate: boolean;
+      readonly deliveryUpdated: boolean;
+      readonly suppressed: boolean;
+    }>
+  > {
+    const email = normalizeEmail(cmd.recipientEmail);
+    if (!cmd.providerEventId.trim()) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_WEBHOOK_EVENT_ID',
+        errorMessage: 'Provider webhook event ID is required.',
+      };
+    }
+
+    const result = await this.store.recordProviderWebhookEvent({
+      eventId: `pev_${randomUUID()}`,
+      providerKind: cmd.providerKind.trim().toLowerCase(),
+      providerEventId: cmd.providerEventId.trim(),
+      providerMessageId: cmd.providerMessageId,
+      eventType: cmd.eventType,
+      recipientEmail: email,
+      payloadJson: JSON.stringify(cmd.payload),
+      nowIso: cmd.nowIso,
+    });
+
+    if (!result.duplicate) {
+      this.observability.recordDeliveryEvent(cmd.eventType);
+    }
+
+    return { ok: true, data: result };
+  }
+
+  async getSubscriber(email: string): Promise<PersistedSubscriber | null> {
+    return this.store.findSubscriberByEmail(normalizeEmail(email));
+  }
+
+  async getSuppression(email: string): Promise<PersistedSuppression | null> {
+    return this.store.findSuppression(normalizeEmail(email));
+  }
+
+  async listDeliveriesForCampaign(campaignId: string): Promise<readonly PersistedDelivery[]> {
+    return this.store.listDeliveriesForCampaign(campaignId);
+  }
+
+  async countPendingOutboxEvents(): Promise<number> {
+    return this.store.countPendingOutboxEvents();
   }
 
   getMetricsSnapshot(): NewsletterMetricsSnapshot {

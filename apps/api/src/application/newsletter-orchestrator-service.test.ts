@@ -1,144 +1,175 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { NewsletterOrchestratorService } from './newsletter-orchestrator-service.ts';
+import { createSqliteClient, runSqliteMigrations } from '../persistence/sqlite.ts';
+import { createSqliteNewsletterStore } from '../persistence/newsletter-store.ts';
+import { FakeNewsletterMailTransport } from './newsletter-mail-transport.ts';
+import {
+  NewsletterOrchestratorService,
+  generateCryptographicToken,
+  hashNewsletterToken,
+} from './newsletter-orchestrator-service.ts';
 
-test('enforces double opt-in, suppression list, and per-recipient idempotency across retries', () => {
-  const service = new NewsletterOrchestratorService();
+async function createHarness(withFakeTransport = true) {
+  const db = createSqliteClient({ filename: ':memory:' });
+  await runSqliteMigrations(db);
+  const store = createSqliteNewsletterStore(db);
+  const transport = withFakeTransport ? new FakeNewsletterMailTransport() : undefined;
+  const service = new NewsletterOrchestratorService({ store, transport });
+  return { db, store, transport, service };
+}
 
-  const req1 = service.requestSubscription({
-    email: 'reader1@example.com',
-    locale: 'zh-CN',
-    segments: ['all', 'winter-issue'],
-    nowIso: '2026-12-01T00:00:00Z',
-  });
-  assert.equal(req1.ok, true);
-  assert.equal(req1.data?.status, 'pending_opt_in');
+test('cryptographic double opt-in generates high-entropy unpredictable tokens and stores only SHA-256 hashes', async () => {
+  const { db, service } = await createHarness();
+  try {
+    const t1 = generateCryptographicToken();
+    const t2 = generateCryptographicToken();
+    assert.notEqual(t1, t2);
+    assert.ok(t1.length >= 43, '256-bit base64url token must be at least 43 chars');
 
-  // Wrong token rejected
-  const badConfirm = service.confirmDoubleOptIn({
-    email: 'reader1@example.com',
-    token: 'wrong-token',
-    nowIso: '2026-12-01T00:05:00Z',
-  });
-  assert.equal(badConfirm.ok, false);
-  assert.equal(badConfirm.errorCode, 'INVALID_OPT_IN_TOKEN');
+    const req = await service.requestSubscription({
+      email: 'Reader@NoWave.Press',
+      locale: 'zh-CN',
+      segments: ['essays'],
+      nowIso: '2026-12-25T08:00:00.000Z',
+    });
+    assert.equal(req.ok, true);
+    assert.equal(req.data?.subscriber.status, 'pending_opt_in');
+    const rawToken = req.data!.optInToken!;
+    assert.ok(rawToken.length >= 43);
 
-  // Correct token activates subscriber
-  const confirmed = service.confirmDoubleOptIn({
-    email: 'reader1@example.com',
-    token: req1.data!.optInToken,
-    nowIso: '2026-12-01T00:06:00Z',
-  });
-  assert.equal(confirmed.ok, true);
-  assert.equal(confirmed.data?.status, 'active');
+    // Verify raw token is NOT stored in DB, only its SHA-256 hash
+    const tokenRows = db.prepare('SELECT token_hash FROM newsletter_subscription_tokens').all();
+    assert.equal(tokenRows.length, 1);
+    assert.notEqual(String(tokenRows[0]?.token_hash), rawToken);
+    assert.equal(String(tokenRows[0]?.token_hash), hashNewsletterToken(rawToken));
 
-  // Second subscriber confirmed then unsubscribed
-  const req2 = service.requestSubscription({
-    email: 'reader2@example.com',
-    locale: 'en',
-    segments: ['winter-issue'],
-    nowIso: '2026-12-01T00:10:00Z',
-  });
-  service.confirmDoubleOptIn({
-    email: 'reader2@example.com',
-    token: req2.data!.optInToken,
-    nowIso: '2026-12-01T00:11:00Z',
-  });
-  service.recordDeliveryFeedback({
-    email: 'reader2@example.com',
-    event: 'unsubscribe',
-    nowIso: '2026-12-02T00:00:00Z',
-  });
+    // Wrong token rejected
+    const bad = await service.confirmDoubleOptIn({
+      email: 'reader@nowave.press',
+      token: 'wrong-token-value-1234567890',
+      nowIso: '2026-12-25T08:05:00.000Z',
+    });
+    assert.equal(bad.ok, false);
+    assert.equal(bad.errorCode, 'INVALID_OPT_IN_TOKEN');
 
-  // First dispatch sends to active reader1 and suppresses reader2
-  const firstSend = service.dispatchIssue({
-    publicationId: 'no-wave',
-    issueNumber: 12,
-    segment: 'winter-issue',
-    subject: '无浪潮 第十二期 · 冬港',
-    htmlBody: '<html><body><h1>冬港</h1><p>本期选辑上线。</p></body></html>',
-    unsubscribeBaseUrl: 'https://no-wave.example/unsubscribe',
-    nowIso: '2026-12-10T08:00:00Z',
-  });
-  assert.equal(firstSend.ok, true);
-  assert.equal(firstSend.data?.newlySentCount, 1);
-  assert.equal(firstSend.data?.suppressedCount, 1);
-  assert.equal(firstSend.data?.skippedAlreadySentCount, 0);
+    // Correct token confirms once
+    const good = await service.confirmDoubleOptIn({
+      email: 'reader@nowave.press',
+      token: rawToken,
+      nowIso: '2026-12-25T08:06:00.000Z',
+    });
+    assert.equal(good.ok, true);
+    assert.equal(good.data?.status, 'active');
 
-  // Retry of the exact same issue skips already-sent recipients
-  const retrySend = service.dispatchIssue({
-    publicationId: 'no-wave',
-    issueNumber: 12,
-    segment: 'winter-issue',
-    subject: '无浪潮 第十二期 · 冬港',
-    htmlBody: '<html><body><h1>冬港</h1><p>本期选辑上线。</p></body></html>',
-    unsubscribeBaseUrl: 'https://no-wave.example/unsubscribe',
-    nowIso: '2026-12-10T08:05:00Z',
-  });
-  assert.equal(retrySend.ok, true);
-  assert.equal(retrySend.data?.newlySentCount, 0);
-  assert.equal(retrySend.data?.skippedAlreadySentCount, 1);
+    // Replaying same token is rejected
+    const replay = await service.confirmDoubleOptIn({
+      email: 'reader@nowave.press',
+      token: rawToken,
+      nowIso: '2026-12-25T08:07:00.000Z',
+    });
+    assert.equal(replay.ok, false);
+    assert.equal(replay.errorCode, 'TOKEN_ALREADY_USED');
+  } finally {
+    db.close();
+  }
 });
 
-test('trips deliverability circuit breaker when hard bounce or complaint rate breaches threshold', () => {
-  const service = new NewsletterOrchestratorService();
+test('enqueueing separates queued from accepted/delivered and unconfigured transport fails closed without faking sends', async () => {
+  const { db, service } = await createHarness(false);
+  try {
+    const req = await service.requestSubscription({
+      email: 'alice@example.org',
+      locale: 'en',
+      nowIso: '2026-12-25T08:00:00.000Z',
+    });
+    await service.confirmDoubleOptIn({
+      email: 'alice@example.org',
+      token: req.data!.optInToken!,
+      nowIso: '2026-12-25T08:01:00.000Z',
+    });
 
-  for (let i = 1; i <= 4; i += 1) {
-    const req = service.requestSubscription({
-      email: `user${i}@example.com`,
-      locale: 'zh-CN',
-      segments: ['all'],
-      nowIso: '2026-12-01T00:00:00Z',
+    const queued = await service.enqueueIssueDispatch({
+      publicationId: 'nowave-weekly',
+      issueNumber: 1,
+      segment: 'all',
+      subject: 'Issue #1',
+      htmlBody: '<p>Hello literary world</p>',
+      unsubscribeBaseUrl: 'https://nowave.press/api/v1/newsletter/unsubscribe',
+      nowIso: '2026-12-25T09:00:00.000Z',
     });
-    service.confirmDoubleOptIn({
-      email: `user${i}@example.com`,
-      token: req.data!.optInToken,
-      nowIso: '2026-12-01T00:01:00Z',
+    assert.equal(queued.ok, true);
+    assert.equal(queued.data?.queuedCount, 1);
+
+    // Enqueueing must NOT mark delivery as accepted or delivered
+    const beforeDrain = await service.listDeliveriesForCampaign(queued.data!.campaignId);
+    assert.equal(beforeDrain.length, 1);
+    assert.equal(beforeDrain[0]?.status, 'queued');
+
+    // Without a configured mail provider, drain MUST fail closed with MAIL_PROVIDER_NOT_CONFIGURED
+    const drain = await service.drainOutboxBatch({
+      workerId: 'worker-unconfigured',
+      nowIso: '2026-12-25T09:01:00.000Z',
     });
+    assert.equal(drain.acceptedCount, 0);
+    assert.equal(drain.failedCount, 1);
+    assert.equal(drain.errors[0]?.code, 'MAIL_PROVIDER_NOT_CONFIGURED');
+
+    const afterDrain = await service.listDeliveriesForCampaign(queued.data!.campaignId);
+    assert.equal(afterDrain[0]?.status, 'failed');
+    assert.equal(afterDrain[0]?.lastErrorCode, 'MAIL_PROVIDER_NOT_CONFIGURED');
+  } finally {
+    db.close();
   }
+});
 
-  // Issue 1 sends to 4 subscribers
-  const issue1 = service.dispatchIssue({
-    publicationId: 'no-wave',
-    issueNumber: 1,
-    segment: 'all',
-    subject: 'Issue 1',
-    htmlBody: '<html><body>Issue 1</body></html>',
-    unsubscribeBaseUrl: 'https://no-wave.example/unsubscribe',
-    nowIso: '2026-12-02T00:00:00Z',
-  });
-  assert.equal(issue1.ok, true);
+test('deliverability circuit breaker blocks dispatch when complaint threshold is exceeded', async () => {
+  const { db, service } = await createHarness(true);
+  try {
+    for (let i = 0; i < 10; i += 1) {
+      await service.processProviderWebhook({
+        providerKind: 'fake',
+        providerEventId: `evt-del-${i}`,
+        providerMessageId: null,
+        eventType: 'delivered',
+        recipientEmail: `ok${i}@example.org`,
+        payload: {},
+        nowIso: '2026-12-25T08:00:00.000Z',
+      });
+    }
+    await service.processProviderWebhook({
+      providerKind: 'fake',
+      providerEventId: 'evt-comp-1',
+      providerMessageId: null,
+      eventType: 'complaint',
+      recipientEmail: 'complainer@example.org',
+      payload: {},
+      nowIso: '2026-12-25T08:01:00.000Z',
+    });
 
-  // 1 of 4 hard bounces => 25% >= 5% breaker threshold
-  service.recordDeliveryFeedback({
-    email: 'user1@example.com',
-    event: 'hard_bounce',
-    nowIso: '2026-12-02T00:10:00Z',
-  });
+    const req = await service.requestSubscription({
+      email: 'healthy@example.org',
+      locale: 'zh-CN',
+      nowIso: '2026-12-25T08:02:00.000Z',
+    });
+    await service.confirmDoubleOptIn({
+      email: 'healthy@example.org',
+      token: req.data!.optInToken!,
+      nowIso: '2026-12-25T08:03:00.000Z',
+    });
 
-  // Suppressed email cannot re-subscribe silently
-  const blockedResub = service.requestSubscription({
-    email: 'user1@example.com',
-    locale: 'zh-CN',
-    nowIso: '2026-12-03T00:00:00Z',
-  });
-  assert.equal(blockedResub.ok, false);
-  assert.equal(blockedResub.errorCode, 'EMAIL_SUPPRESSED');
-
-  // Issue 2 is blocked by circuit breaker and increments breaker trip metric
-  const issue2 = service.dispatchIssue({
-    publicationId: 'no-wave',
-    issueNumber: 2,
-    segment: 'all',
-    subject: 'Issue 2',
-    htmlBody: '<html><body>Issue 2</body></html>',
-    unsubscribeBaseUrl: 'https://no-wave.example/unsubscribe',
-    nowIso: '2026-12-05T00:00:00Z',
-  });
-  assert.equal(issue2.ok, false);
-  assert.equal(issue2.errorCode, 'DISPATCH_GATE_BLOCKED');
-
-  const snap = service.getMetricsSnapshot();
-  assert.equal(snap.circuitBreakerTrips, 1);
-  assert.ok(service.renderPrometheusMetrics().includes('nowave_newsletter_circuit_breaker_trips_total 1'));
+    const blocked = await service.enqueueIssueDispatch({
+      publicationId: 'nowave-weekly',
+      issueNumber: 9,
+      segment: 'all',
+      subject: 'Issue #9',
+      htmlBody: '<p>Draft</p>',
+      unsubscribeBaseUrl: 'https://nowave.press/api/v1/newsletter/unsubscribe',
+      nowIso: '2026-12-25T09:00:00.000Z',
+    });
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.errorCode, 'COMPLAINT_CIRCUIT_OPEN');
+    assert.equal(service.getMetricsSnapshot().circuitBreakerTrips, 1);
+  } finally {
+    db.close();
+  }
 });
