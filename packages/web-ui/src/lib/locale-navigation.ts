@@ -1,7 +1,7 @@
 import { homePath, type Locale } from "./content.ts";
 import { localeQuery } from "./locale-query.ts";
 
-export type LocalePage = "home" | "article" | "tag" | "archive" | "authors" | "author" | "categories" | "category" | "tags" | "search" | "discover" | "feed" | "interactions" | "messages" | "conversation" | "notifications" | "reading-list";
+export type LocalePage = "home" | "article" | "tag" | "archive" | "authors" | "author" | "categories" | "category" | "tags" | "search" | "discover" | "feed" | "interactions" | "messages" | "conversation" | "notifications" | "reading-list" | "newsletter-confirm";
 export type LocaleDestination = Readonly<{ href: string; page: LocalePage; exact: boolean }>;
 const LOCAL_ORIGIN = "https://navigation.no-wave.invalid";
 const SEGMENT_LIMIT = 300;
@@ -69,6 +69,7 @@ function pageFor(parts: readonly string[], sameLocale: boolean): { page: LocaleP
     case "authors": return { page: "author", bare, exact: true };
     case "categories": return { page: "category", bare, exact: true };
     case "messages": return { page: "conversation", bare, exact: true };
+    case "newsletter": return identifier === "confirm" ? { page: "newsletter-confirm", bare, exact: true } : null;
     // A translated identity is not proven by changing a prefix. Keep the
     // explicit directory fallback, including for unknown/deleted editions.
     case "articles": return sameLocale ? { page: "article", bare, exact: true } : { page: "archive", bare: "/articles", exact: false };

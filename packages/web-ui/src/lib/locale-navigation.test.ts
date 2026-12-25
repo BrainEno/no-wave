@@ -63,6 +63,7 @@ test("switching language keeps each loader's meaningful query state, not credent
     ["/tags?q=sea&page=2", "/en/tags?q=sea&page=2"],
     ["/messages?to=writer-17&cursor=private", "/en/messages?to=writer-17"],
     ["/notifications?view=unread&kind=messages&actorId=private", "/en/notifications?view=unread&kind=messages"],
+    ["/newsletter/confirm?token=secret-optin-token", "/en/newsletter/confirm"],
   ];
   for (const [source, destination] of cases) {
     assert.equal(alternatePath(source!, "zh-CN"), destination);
