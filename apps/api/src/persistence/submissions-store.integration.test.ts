@@ -66,7 +66,7 @@ test("redactBlindManuscript deterministically scrubs PII and countManuscriptWord
   assert.equal(redacted.redactedBodyText.includes("elena.vance@harbor.edu"), false);
   assert.equal(redacted.redactedBodyText.includes("@elena_v"), false);
   assert.equal(redacted.redactedBodyText.includes("Harbor University"), false);
-  assert.equal(redacted.redactedBodyText.includes("https://elenavance.org"), false);
+  assert.doesNotMatch(redacted.redactedBodyText, /elenavance\.org/i);
   assert.equal(redacted.redactedBodyText.includes("555-0192"), false);
   assert.ok(redacted.redactionCount >= 6);
   assert.ok(redacted.redactedBodyText.includes("第一段写给冬夜里的渡口"));
@@ -402,7 +402,7 @@ test(
       : "Set TEST_DATABASE_URL to run PostgreSQL submissions integration tests.",
   },
   async () => {
-    const sql = createPostgresClient({ databaseUrl: TEST_DATABASE_URL! });
+    const sql = await createPostgresClient({ connectionString: TEST_DATABASE_URL! });
     try {
       await runMigrations(sql);
       const store = createPostgresSubmissionsStore(sql);
