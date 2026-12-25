@@ -182,9 +182,10 @@ function computeRetryBackoffMs(attemptNumber: number, baseMs = DEFAULT_BASE_BACK
   return baseMs * Math.pow(2, cappedExponent);
 }
 
-function buildUnsubscribeUrl(baseUrl: string, rawToken: string): string {
+function buildUnsubscribeUrl(baseUrl: string, rawToken: string, publicationId?: string): string {
   const trimmed = baseUrl.trim().replace(/\/+$/, '');
-  return `${trimmed}?token=${encodeURIComponent(rawToken)}`;
+  const pubQuery = publicationId ? `&publicationId=${encodeURIComponent(publicationId)}` : '';
+  return `${trimmed}?token=${encodeURIComponent(rawToken)}${pubQuery}`;
 }
 
 export class NewsletterOrchestratorService {
@@ -286,6 +287,7 @@ export class NewsletterOrchestratorService {
   async confirmDoubleOptIn(params: {
     readonly email: string;
     readonly token: string;
+    readonly publicationId?: string;
     readonly nowIso: string;
   }): Promise<OrchestratorResult<PersistedSubscriber>> {
     const email = normalizeEmail(params.email);
@@ -301,6 +303,7 @@ export class NewsletterOrchestratorService {
     const result = await this.store.consumeOptInToken({
       email,
       tokenHash,
+      ...(params.publicationId ? { publicationId: params.publicationId.trim() } : {}),
       nowIso: params.nowIso,
     });
 
@@ -317,12 +320,23 @@ export class NewsletterOrchestratorService {
 
   /**
    * RFC 8058 One-Click Unsubscribe using a cryptographically random token.
+   * Strictly publication-scoped: unsubscribes only the token's subscriber row
+   * without writing a global suppression or affecting other publications.
    * Works without login and is idempotent on repeat requests.
    */
   async unsubscribeByToken(params: {
     readonly token: string;
+    readonly publicationId?: string;
     readonly nowIso: string;
-  }): Promise<OrchestratorResult<{ readonly email: string; readonly alreadySuppressed: boolean }>> {
+  }): Promise<
+    OrchestratorResult<{
+      readonly email: string;
+      readonly subscriberId?: string;
+      readonly publicationId?: string;
+      readonly alreadySuppressed: boolean;
+      readonly alreadyUnsubscribed: boolean;
+    }>
+  > {
     if (!params.token || params.token.trim().length < 16) {
       return {
         ok: false,
@@ -334,6 +348,7 @@ export class NewsletterOrchestratorService {
     const tokenHash = hashNewsletterToken(params.token.trim());
     const result = await this.store.consumeUnsubscribeToken({
       tokenHash,
+      ...(params.publicationId ? { publicationId: params.publicationId.trim() } : {}),
       nowIso: params.nowIso,
     });
 
@@ -345,14 +360,18 @@ export class NewsletterOrchestratorService {
       };
     }
 
-    if (!result.alreadySuppressed) {
+    const alreadyUnsubscribed = result.alreadyUnsubscribed ?? result.alreadySuppressed;
+    if (!alreadyUnsubscribed) {
       this.observability.recordDeliveryEvent('unsubscribe');
     }
     return {
       ok: true,
       data: {
         email: result.email,
-        alreadySuppressed: result.alreadySuppressed,
+        ...(result.subscriberId ? { subscriberId: result.subscriberId } : {}),
+        ...(result.publicationId ? { publicationId: result.publicationId } : {}),
+        alreadySuppressed: alreadyUnsubscribed,
+        alreadyUnsubscribed,
       },
     };
   }
@@ -517,13 +536,18 @@ export class NewsletterOrchestratorService {
 
       await this.store.issueUnsubscribeToken({
         subscriberId: job.subscriberId,
+        publicationId: job.publicationId,
         tokenId: `utok_${randomUUID()}`,
         tokenHash: unsubTokenHash,
         expiresAtIso: unsubExpiresAtIso,
         nowIso: params.nowIso,
       });
 
-      const listUnsubscribeUrl = buildUnsubscribeUrl(job.unsubscribeBaseUrl, rawUnsubToken);
+      const listUnsubscribeUrl = buildUnsubscribeUrl(
+        job.unsubscribeBaseUrl,
+        rawUnsubToken,
+        job.publicationId,
+      );
 
       try {
         const receipt = await this.transport.send({
@@ -651,8 +675,11 @@ export class NewsletterOrchestratorService {
     return { ok: true, data: result };
   }
 
-  async getSubscriber(email: string): Promise<PersistedSubscriber | null> {
-    return this.store.findSubscriberByEmail(normalizeEmail(email));
+  async getSubscriber(
+    email: string,
+    publicationId = 'default',
+  ): Promise<PersistedSubscriber | null> {
+    return this.store.findSubscriberByEmail(normalizeEmail(email), publicationId);
   }
 
   async getSuppression(email: string): Promise<PersistedSuppression | null> {

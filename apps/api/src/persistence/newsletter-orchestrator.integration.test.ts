@@ -90,7 +90,7 @@ test('1-2. subscribers, campaigns, and deliveries survive full process restart o
           store: createSqliteNewsletterStore(db2),
           transport: new FakeNewsletterMailTransport(),
         });
-        const subAfter = await svc2.getSubscriber('lin@nowave.press');
+        const subAfter = await svc2.getSubscriber('lin@nowave.press', 'no-wave-monthly');
         assert.equal(subAfter?.status, 'active');
         assert.deepEqual(subAfter?.segments, ['all', 'poetry']);
 
@@ -391,20 +391,35 @@ test('8-10. RFC 8058 one-click unsubscribe and suppression survive restart, and 
           transport: transport2,
         });
 
+        // RFC 8058 unsubscribe is strictly publication-scoped: does NOT write global suppression
         const supp = await svc2.getSuppression('reader@example.org');
-        assert.equal(supp?.reason, 'unsubscribed');
+        assert.equal(supp, null);
+
+        const subAfterUnsub = await svc2.getSubscriber('reader@example.org', 'unsub-pub');
+        assert.equal(subAfterUnsub?.status, 'unsubscribed');
 
         const deliveries = await svc2.listDeliveriesForCampaign(campaignId);
         assert.equal(deliveries[0]?.status, 'delivered');
 
-        // Normal subscription flow MUST NOT silently reactivate unsubscribed address
+        // Normal subscription flow MUST NOT silently reactivate unsubscribed address in the same publication
         const resub = await svc2.requestSubscription({
           email: 'reader@example.org',
+          publicationId: 'unsub-pub',
           locale: 'zh-CN',
           nowIso: '2026-12-25T11:00:00.000Z',
         });
         assert.equal(resub.ok, false);
         assert.equal(resub.errorCode, 'EMAIL_SUPPRESSED');
+
+        // Subscribing the same email to an independent publication STILL succeeds
+        const otherPubSub = await svc2.requestSubscription({
+          email: 'reader@example.org',
+          publicationId: 'other-pub',
+          locale: 'zh-CN',
+          nowIso: '2026-12-25T11:01:00.000Z',
+        });
+        assert.equal(otherPubSub.ok, true);
+        assert.equal(otherPubSub.data?.subscriber.status, 'pending_opt_in');
 
         // Future issue must NOT send to unsubscribed address
         const nextIssue = await svc2.enqueueIssueDispatch({

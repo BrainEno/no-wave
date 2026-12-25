@@ -31,6 +31,10 @@ export async function action({ request }: ActionFunctionArgs) {
 
   const email = typeof body.email === "string" ? body.email.trim() : "";
   const token = typeof body.token === "string" ? body.token.trim() : "";
+  const publicationId =
+    typeof body.publicationId === "string" && body.publicationId.trim().length > 0
+      ? body.publicationId.trim()
+      : undefined;
   if (email.length === 0 || token.length === 0) {
     return errorResponse("BAD_USER_INPUT", "Both email and token are required.", 400);
   }
@@ -50,7 +54,7 @@ export async function action({ request }: ActionFunctionArgs) {
         "Content-Type": "application/json",
         Accept: "application/json",
       },
-      body: JSON.stringify({ email, token }),
+      body: JSON.stringify(publicationId ? { email, token, publicationId } : { email, token }),
       signal: controller.signal,
     });
     const text = await upstream.text();

@@ -85,6 +85,7 @@ export interface ClaimedOutboxJob {
   readonly outboxId: string;
   readonly deliveryId: string;
   readonly campaignId: string;
+  readonly publicationId: string;
   readonly subscriberId: string;
   readonly recipientEmail: string;
   readonly deliveryIdempotencyKey: string;
@@ -139,7 +140,10 @@ export interface ConsumeOptInResult {
 export interface ConsumeUnsubscribeResult {
   readonly ok: boolean;
   readonly alreadySuppressed: boolean;
+  readonly alreadyUnsubscribed?: boolean;
   readonly email?: string;
+  readonly subscriberId?: string;
+  readonly publicationId?: string;
   readonly errorCode?: 'INVALID_UNSUBSCRIBE_TOKEN' | 'TOKEN_EXPIRED';
 }
 
@@ -150,7 +154,8 @@ export interface WebhookProcessResult {
 }
 
 export interface NewsletterStore {
-  findSubscriberByEmail(email: string): Promise<PersistedSubscriber | null>;
+  findSubscriberByEmail(email: string, publicationId: string): Promise<PersistedSubscriber | null>;
+  findSubscriberById(subscriberId: string): Promise<PersistedSubscriber | null>;
   findSuppression(email: string): Promise<PersistedSuppression | null>;
   listSubscribers(publicationId?: string): Promise<readonly PersistedSubscriber[]>;
   createPendingSubscription(params: {
@@ -171,10 +176,12 @@ export interface NewsletterStore {
   consumeOptInToken(params: {
     readonly email: string;
     readonly tokenHash: string;
+    readonly publicationId?: string;
     readonly nowIso: string;
   }): Promise<ConsumeOptInResult>;
   issueUnsubscribeToken(params: {
     readonly subscriberId: string;
+    readonly publicationId: string;
     readonly tokenId: string;
     readonly tokenHash: string;
     readonly expiresAtIso: string;
@@ -182,6 +189,7 @@ export interface NewsletterStore {
   }): Promise<void>;
   consumeUnsubscribeToken(params: {
     readonly tokenHash: string;
+    readonly publicationId?: string;
     readonly nowIso: string;
   }): Promise<ConsumeUnsubscribeResult>;
   suppressEmail(params: {
@@ -322,16 +330,15 @@ function webhookEventToDeliveryStatus(eventType: ProviderWebhookEventType): Deli
   }
 }
 
-function webhookEventToSuppressionReason(
+function webhookEventToGlobalSuppressionReason(
   eventType: ProviderWebhookEventType,
-): SuppressionReason | null {
+): 'hard_bounce' | 'complaint' | null {
   switch (eventType) {
     case 'hard_bounce':
       return 'hard_bounce';
     case 'complaint':
       return 'complaint';
     case 'unsubscribe':
-      return 'unsubscribed';
     case 'delivered':
     case 'soft_bounce':
       return null;
@@ -367,10 +374,17 @@ function withSqliteImmediateTransaction<T>(db: SqliteRunner, work: () => T): T {
 
 export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
   return {
-    async findSubscriberByEmail(email) {
+    async findSubscriberByEmail(email, publicationId) {
       const row = db
-        .prepare('SELECT * FROM newsletter_subscribers WHERE email = ?')
-        .get(email);
+        .prepare('SELECT * FROM newsletter_subscribers WHERE publication_id = ? AND email = ?')
+        .get(publicationId, email);
+      return row ? mapSubscriberRow(row) : null;
+    },
+
+    async findSubscriberById(subscriberId) {
+      const row = db
+        .prepare('SELECT * FROM newsletter_subscribers WHERE id = ?')
+        .get(subscriberId);
       return row ? mapSubscriberRow(row) : null;
     },
 
@@ -407,9 +421,10 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
           };
         }
 
+        const publicationId = params.publicationId?.trim() || 'default';
         const existing = db
-          .prepare('SELECT * FROM newsletter_subscribers WHERE email = ?')
-          .get(params.email);
+          .prepare('SELECT * FROM newsletter_subscribers WHERE publication_id = ? AND email = ?')
+          .get(publicationId, params.email);
 
         if (existing) {
           const existingStatus = String(existing.status) as SubscriberStatus;
@@ -435,21 +450,23 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
           db.prepare(
             `UPDATE newsletter_subscribers
              SET locale = ?, tier = ?, segments_json = ?, status = 'pending_opt_in', updated_at = ?
-             WHERE id = ?`,
+             WHERE id = ? AND publication_id = ?`,
           ).run(
             params.locale,
             params.tier,
             JSON.stringify(params.segments),
             params.nowIso,
             String(existing.id),
+            publicationId,
           );
           db.prepare(
             `INSERT INTO newsletter_subscription_tokens
-             (id, subscriber_id, token_hash, purpose, expires_at, consumed_at, created_at)
-             VALUES (?, ?, ?, 'opt_in', ?, NULL, ?)`,
+             (id, subscriber_id, publication_id, token_hash, purpose, expires_at, consumed_at, created_at)
+             VALUES (?, ?, ?, ?, 'opt_in', ?, NULL, ?)`,
           ).run(
             params.tokenId,
             String(existing.id),
+            publicationId,
             params.tokenHash,
             params.tokenExpiresAtIso,
             params.nowIso,
@@ -460,7 +477,6 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
           return { ok: true as const, subscriber: mapSubscriberRow(updated) };
         }
 
-        const publicationId = params.publicationId?.trim() || 'default';
         db.prepare(
           `INSERT INTO newsletter_subscribers
            (id, publication_id, email, locale, tier, segments_json, status, created_at, confirmed_at, updated_at)
@@ -478,11 +494,12 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
 
         db.prepare(
           `INSERT INTO newsletter_subscription_tokens
-           (id, subscriber_id, token_hash, purpose, expires_at, consumed_at, created_at)
-           VALUES (?, ?, ?, 'opt_in', ?, NULL, ?)`,
+           (id, subscriber_id, publication_id, token_hash, purpose, expires_at, consumed_at, created_at)
+           VALUES (?, ?, ?, ?, 'opt_in', ?, NULL, ?)`,
         ).run(
           params.tokenId,
           params.subscriberId,
+          publicationId,
           params.tokenHash,
           params.tokenExpiresAtIso,
           params.nowIso,
@@ -497,48 +514,44 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
 
     async consumeOptInToken(params) {
       return withSqliteImmediateTransaction(db, () => {
-        const subRow = db
-          .prepare('SELECT * FROM newsletter_subscribers WHERE email = ?')
-          .get(params.email);
-        if (!subRow) {
-          return { ok: false, errorCode: 'SUBSCRIBER_NOT_FOUND' };
-        }
-        const status = String(subRow.status) as SubscriberStatus;
-        if (status !== 'pending_opt_in') {
-          if (status === 'active') {
-            // Check if token was already consumed
-            const usedToken = db
-              .prepare(
-                `SELECT * FROM newsletter_subscription_tokens
-                 WHERE subscriber_id = ? AND purpose = 'opt_in' AND token_hash = ?`,
-              )
-              .get(String(subRow.id), params.tokenHash);
-            if (usedToken && usedToken.consumed_at) {
-              return { ok: false, errorCode: 'TOKEN_ALREADY_USED' };
-            }
-          }
-          return { ok: false, errorCode: 'CANNOT_CONFIRM_STATUS' };
-        }
-
-        const tokens = db
+        const tokenRow = db
           .prepare(
-            `SELECT * FROM newsletter_subscription_tokens
-             WHERE subscriber_id = ? AND purpose = 'opt_in'
-             ORDER BY created_at DESC`,
+            `SELECT t.id AS token_id, t.subscriber_id, t.publication_id AS token_publication_id,
+                    t.token_hash, t.expires_at, t.consumed_at,
+                    s.id AS sub_id, s.publication_id AS sub_publication_id,
+                    s.email AS sub_email, s.status AS sub_status
+             FROM newsletter_subscription_tokens t
+             JOIN newsletter_subscribers s ON s.id = t.subscriber_id
+             WHERE t.token_hash = ? AND t.purpose = 'opt_in'`,
           )
-          .all(String(subRow.id));
+          .get(params.tokenHash);
 
-        const matched = tokens.find((t) =>
-          hashesMatchConstantTime(String(t.token_hash), params.tokenHash),
-        );
-        if (!matched) {
+        if (!tokenRow) {
           return { ok: false, errorCode: 'INVALID_OPT_IN_TOKEN' };
         }
-        if (matched.consumed_at) {
+        if (!hashesMatchConstantTime(String(tokenRow.token_hash), params.tokenHash)) {
+          return { ok: false, errorCode: 'INVALID_OPT_IN_TOKEN' };
+        }
+        if (String(tokenRow.sub_email) !== params.email) {
+          return { ok: false, errorCode: 'INVALID_OPT_IN_TOKEN' };
+        }
+        const tokenPubId = String(tokenRow.token_publication_id);
+        const subPubId = String(tokenRow.sub_publication_id);
+        if (tokenPubId !== subPubId) {
+          return { ok: false, errorCode: 'INVALID_OPT_IN_TOKEN' };
+        }
+        if (params.publicationId && tokenPubId !== params.publicationId.trim()) {
+          return { ok: false, errorCode: 'INVALID_OPT_IN_TOKEN' };
+        }
+        if (tokenRow.consumed_at) {
           return { ok: false, errorCode: 'TOKEN_ALREADY_USED' };
         }
-        if (Date.parse(String(matched.expires_at)) <= Date.parse(params.nowIso)) {
+        if (Date.parse(String(tokenRow.expires_at)) <= Date.parse(params.nowIso)) {
           return { ok: false, errorCode: 'TOKEN_EXPIRED' };
+        }
+        const status = String(tokenRow.sub_status) as SubscriberStatus;
+        if (status !== 'pending_opt_in') {
+          return { ok: false, errorCode: 'CANNOT_CONFIRM_STATUS' };
         }
 
         const consumeRes = db
@@ -547,7 +560,7 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
              SET consumed_at = ?
              WHERE id = ? AND consumed_at IS NULL`,
           )
-          .run(params.nowIso, String(matched.id));
+          .run(params.nowIso, String(tokenRow.token_id));
         if (Number(consumeRes.changes) !== 1) {
           return { ok: false, errorCode: 'TOKEN_ALREADY_USED' };
         }
@@ -555,12 +568,12 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
         db.prepare(
           `UPDATE newsletter_subscribers
            SET status = 'active', confirmed_at = ?, updated_at = ?
-           WHERE id = ?`,
-        ).run(params.nowIso, params.nowIso, String(subRow.id));
+           WHERE id = ? AND publication_id = ?`,
+        ).run(params.nowIso, params.nowIso, String(tokenRow.sub_id), subPubId);
 
         const confirmed = db
           .prepare('SELECT * FROM newsletter_subscribers WHERE id = ?')
-          .get(String(subRow.id))!;
+          .get(String(tokenRow.sub_id))!;
         return { ok: true, subscriber: mapSubscriberRow(confirmed) };
       });
     },
@@ -568,11 +581,12 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
     async issueUnsubscribeToken(params) {
       db.prepare(
         `INSERT INTO newsletter_subscription_tokens
-         (id, subscriber_id, token_hash, purpose, expires_at, consumed_at, created_at)
-         VALUES (?, ?, ?, 'unsubscribe', ?, NULL, ?)`,
+         (id, subscriber_id, publication_id, token_hash, purpose, expires_at, consumed_at, created_at)
+         VALUES (?, ?, ?, ?, 'unsubscribe', ?, NULL, ?)`,
       ).run(
         params.tokenId,
         params.subscriberId,
+        params.publicationId,
         params.tokenHash,
         params.expiresAtIso,
         params.nowIso,
@@ -583,7 +597,10 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
       return withSqliteImmediateTransaction(db, () => {
         const tokenRow = db
           .prepare(
-            `SELECT t.*, s.email AS subscriber_email
+            `SELECT t.id AS token_id, t.subscriber_id, t.publication_id AS token_publication_id,
+                    t.token_hash, t.expires_at, t.consumed_at,
+                    s.email AS subscriber_email, s.publication_id AS subscriber_publication_id,
+                    s.status AS subscriber_status
              FROM newsletter_subscription_tokens t
              JOIN newsletter_subscribers s ON s.id = t.subscriber_id
              WHERE t.token_hash = ? AND t.purpose = 'unsubscribe'`,
@@ -595,38 +612,50 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
         if (!hashesMatchConstantTime(String(tokenRow.token_hash), params.tokenHash)) {
           return { ok: false, alreadySuppressed: false, errorCode: 'INVALID_UNSUBSCRIBE_TOKEN' };
         }
+        const tokenPubId = String(tokenRow.token_publication_id);
+        const subPubId = String(tokenRow.subscriber_publication_id);
+        if (tokenPubId !== subPubId) {
+          return { ok: false, alreadySuppressed: false, errorCode: 'INVALID_UNSUBSCRIBE_TOKEN' };
+        }
+        if (params.publicationId && tokenPubId !== params.publicationId.trim()) {
+          return { ok: false, alreadySuppressed: false, errorCode: 'INVALID_UNSUBSCRIBE_TOKEN' };
+        }
         if (Date.parse(String(tokenRow.expires_at)) <= Date.parse(params.nowIso)) {
           return { ok: false, alreadySuppressed: false, errorCode: 'TOKEN_EXPIRED' };
         }
 
         const email = String(tokenRow.subscriber_email);
-        const existingSuppression = db
-          .prepare('SELECT * FROM newsletter_suppressions WHERE email = ?')
-          .get(email);
+        const subscriberId = String(tokenRow.subscriber_id);
+        const currentStatus = String(tokenRow.subscriber_status) as SubscriberStatus;
+        const alreadyUnsubscribed =
+          currentStatus === 'unsubscribed' ||
+          currentStatus === 'bounced' ||
+          currentStatus === 'complained' ||
+          Boolean(tokenRow.consumed_at);
 
         if (!tokenRow.consumed_at) {
           db.prepare(
             'UPDATE newsletter_subscription_tokens SET consumed_at = ? WHERE id = ?',
-          ).run(params.nowIso, String(tokenRow.id));
+          ).run(params.nowIso, String(tokenRow.token_id));
         }
 
-        db.prepare(
-          `INSERT INTO newsletter_suppressions (email, reason, source_event_id, suppressed_at, updated_at)
-           VALUES (?, 'unsubscribed', ?, ?, ?)
-           ON CONFLICT(email) DO UPDATE SET updated_at = excluded.updated_at`,
-        ).run(email, String(tokenRow.id), params.nowIso, params.nowIso);
-
+        // RFC 8058 One-Click Unsubscribe is strictly publication-scoped:
+        // update ONLY the target subscriber row and NEVER write a global
+        // platform suppression that would block other publications.
         db.prepare(
           `UPDATE newsletter_subscribers
            SET status = CASE WHEN status IN ('bounced', 'complained') THEN status ELSE 'unsubscribed' END,
                updated_at = ?
-           WHERE email = ?`,
-        ).run(params.nowIso, email);
+           WHERE id = ? AND publication_id = ?`,
+        ).run(params.nowIso, subscriberId, subPubId);
 
         return {
           ok: true,
-          alreadySuppressed: Boolean(existingSuppression),
+          alreadySuppressed: alreadyUnsubscribed,
+          alreadyUnsubscribed,
           email,
+          subscriberId,
+          publicationId: subPubId,
         };
       });
     },
@@ -800,10 +829,12 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
           .prepare(
             `SELECT o.id AS outbox_id, o.delivery_id, o.campaign_id, o.attempts, o.max_attempts,
                     d.subscriber_id, d.recipient_email, d.idempotency_key AS delivery_idem_key,
-                    c.subject, c.html_body, c.text_body, c.unsubscribe_base_url
+                    c.publication_id, c.subject, c.html_body, c.text_body, c.unsubscribe_base_url,
+                    s.status AS subscriber_status
              FROM newsletter_outbox_events o
              JOIN newsletter_deliveries d ON d.id = o.delivery_id
              JOIN newsletter_campaigns c ON c.id = o.campaign_id
+             JOIN newsletter_subscribers s ON s.id = d.subscriber_id
              WHERE ${whereClauses.join(' AND ')}
              ORDER BY o.available_at ASC, o.created_at ASC, o.id ASC
              LIMIT ?`,
@@ -813,10 +844,16 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
         const claimed: ClaimedOutboxJob[] = [];
         for (const row of candidates) {
           const email = String(row.recipient_email);
+          const subscriberStatus = String(row.subscriber_status) as SubscriberStatus;
           const suppressed = db
             .prepare('SELECT email FROM newsletter_suppressions WHERE email = ?')
             .get(email);
-          if (suppressed) {
+          if (
+            suppressed ||
+            subscriberStatus === 'unsubscribed' ||
+            subscriberStatus === 'bounced' ||
+            subscriberStatus === 'complained'
+          ) {
             db.prepare(
               `UPDATE newsletter_deliveries
                SET status = 'failed', last_error_code = 'RECIPIENT_SUPPRESSED',
@@ -858,6 +895,7 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
               outboxId: String(row.outbox_id),
               deliveryId: String(row.delivery_id),
               campaignId: String(row.campaign_id),
+              publicationId: String(row.publication_id),
               subscriberId: String(row.subscriber_id),
               recipientEmail: email,
               deliveryIdempotencyKey: String(row.delivery_idem_key),
@@ -966,22 +1004,26 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
         }
 
         let deliveryUpdated = false;
+        let matchedSubscriberId: string | null = null;
         const targetStatus = webhookEventToDeliveryStatus(params.eventType);
-        if (targetStatus && params.providerMessageId) {
+        if (params.providerMessageId) {
           const dlv = db
-            .prepare('SELECT id, status FROM newsletter_deliveries WHERE provider_message_id = ?')
+            .prepare('SELECT id, status, subscriber_id FROM newsletter_deliveries WHERE provider_message_id = ?')
             .get(params.providerMessageId);
-          if (dlv && canTransitionDeliveryStatus(String(dlv.status) as DeliveryStatus, targetStatus)) {
-            db.prepare(
-              'UPDATE newsletter_deliveries SET status = ?, updated_at = ? WHERE id = ?',
-            ).run(targetStatus, params.nowIso, String(dlv.id));
-            deliveryUpdated = true;
+          if (dlv) {
+            matchedSubscriberId = String(dlv.subscriber_id);
+            if (targetStatus && canTransitionDeliveryStatus(String(dlv.status) as DeliveryStatus, targetStatus)) {
+              db.prepare(
+                'UPDATE newsletter_deliveries SET status = ?, updated_at = ? WHERE id = ?',
+              ).run(targetStatus, params.nowIso, String(dlv.id));
+              deliveryUpdated = true;
+            }
           }
         }
 
         let suppressed = false;
-        const suppressionReason = webhookEventToSuppressionReason(params.eventType);
-        if (suppressionReason) {
+        const globalSuppressionReason = webhookEventToGlobalSuppressionReason(params.eventType);
+        if (globalSuppressionReason) {
           db.prepare(
             `INSERT INTO newsletter_suppressions (email, reason, source_event_id, suppressed_at, updated_at)
              VALUES (?, ?, ?, ?, ?)
@@ -996,15 +1038,25 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
                updated_at = excluded.updated_at`,
           ).run(
             params.recipientEmail,
-            suppressionReason,
+            globalSuppressionReason,
             params.providerEventId,
             params.nowIso,
             params.nowIso,
           );
-          const subStatus = suppressionReasonToSubscriberStatus(suppressionReason);
+          const subStatus = suppressionReasonToSubscriberStatus(globalSuppressionReason);
           db.prepare(
             'UPDATE newsletter_subscribers SET status = ?, updated_at = ? WHERE email = ?',
           ).run(subStatus, params.nowIso, params.recipientEmail);
+          suppressed = true;
+        } else if (params.eventType === 'unsubscribe' && matchedSubscriberId) {
+          // Provider-reported unsubscribe matched to a specific delivery is
+          // strictly publication-scoped and never suppresses other publications.
+          db.prepare(
+            `UPDATE newsletter_subscribers
+             SET status = CASE WHEN status IN ('bounced', 'complained') THEN status ELSE 'unsubscribed' END,
+                 updated_at = ?
+             WHERE id = ?`,
+          ).run(params.nowIso, matchedSubscriberId);
           suppressed = true;
         }
 
@@ -1030,8 +1082,17 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
 
 export function createPostgresNewsletterStore(sql: PgDatabase): NewsletterStore {
   return {
-    async findSubscriberByEmail(email) {
-      const rows = await sql.unsafe('SELECT * FROM newsletter_subscribers WHERE email = $1', [email]);
+    async findSubscriberByEmail(email, publicationId = 'default') {
+      const normalizedPubId = publicationId.trim() || 'default';
+      const rows = await sql.unsafe(
+        'SELECT * FROM newsletter_subscribers WHERE publication_id = $1 AND email = $2',
+        [normalizedPubId, email],
+      );
+      return rows[0] ? mapSubscriberRow(rows[0]) : null;
+    },
+
+    async findSubscriberById(subscriberId) {
+      const rows = await sql.unsafe('SELECT * FROM newsletter_subscribers WHERE id = $1', [subscriberId]);
       return rows[0] ? mapSubscriberRow(rows[0]) : null;
     },
 
@@ -1052,6 +1113,7 @@ export function createPostgresNewsletterStore(sql: PgDatabase): NewsletterStore 
 
     async createPendingSubscription(params) {
       return sql.begin(async (tx) => {
+        const publicationId = params.publicationId?.trim() || 'default';
         const suppressed = await tx.unsafe(
           'SELECT * FROM newsletter_suppressions WHERE email = $1',
           [params.email],
@@ -1065,8 +1127,8 @@ export function createPostgresNewsletterStore(sql: PgDatabase): NewsletterStore 
         }
 
         const existingRows = await tx.unsafe(
-          'SELECT * FROM newsletter_subscribers WHERE email = $1 FOR UPDATE',
-          [params.email],
+          'SELECT * FROM newsletter_subscribers WHERE publication_id = $1 AND email = $2 FOR UPDATE',
+          [publicationId, params.email],
         );
         const existing = existingRows[0];
         if (existing) {
@@ -1098,15 +1160,21 @@ export function createPostgresNewsletterStore(sql: PgDatabase): NewsletterStore 
           );
           await tx.unsafe(
             `INSERT INTO newsletter_subscription_tokens
-             (id, subscriber_id, token_hash, purpose, expires_at, consumed_at, created_at)
-             VALUES ($1, $2, $3, 'opt_in', $4, NULL, $5)`,
-            [params.tokenId, String(existing.id), params.tokenHash, params.tokenExpiresAtIso, params.nowIso],
+             (id, subscriber_id, publication_id, token_hash, purpose, expires_at, consumed_at, created_at)
+             VALUES ($1, $2, $3, $4, 'opt_in', $5, NULL, $6)`,
+            [
+              params.tokenId,
+              String(existing.id),
+              publicationId,
+              params.tokenHash,
+              params.tokenExpiresAtIso,
+              params.nowIso,
+            ],
           );
           const updated = await tx.unsafe('SELECT * FROM newsletter_subscribers WHERE id = $1', [String(existing.id)]);
           return { ok: true as const, subscriber: mapSubscriberRow(updated[0]!) };
         }
 
-        const publicationId = params.publicationId?.trim() || 'default';
         await tx.unsafe(
           `INSERT INTO newsletter_subscribers
            (id, publication_id, email, locale, tier, segments_json, status, created_at, confirmed_at, updated_at)
@@ -1124,9 +1192,16 @@ export function createPostgresNewsletterStore(sql: PgDatabase): NewsletterStore 
         );
         await tx.unsafe(
           `INSERT INTO newsletter_subscription_tokens
-           (id, subscriber_id, token_hash, purpose, expires_at, consumed_at, created_at)
-           VALUES ($1, $2, $3, 'opt_in', $4, NULL, $5)`,
-          [params.tokenId, params.subscriberId, params.tokenHash, params.tokenExpiresAtIso, params.nowIso],
+           (id, subscriber_id, publication_id, token_hash, purpose, expires_at, consumed_at, created_at)
+           VALUES ($1, $2, $3, $4, 'opt_in', $5, NULL, $6)`,
+          [
+            params.tokenId,
+            params.subscriberId,
+            publicationId,
+            params.tokenHash,
+            params.tokenExpiresAtIso,
+            params.nowIso,
+          ],
         );
         const inserted = await tx.unsafe('SELECT * FROM newsletter_subscribers WHERE id = $1', [params.subscriberId]);
         return { ok: true as const, subscriber: mapSubscriberRow(inserted[0]!) };
@@ -1135,41 +1210,40 @@ export function createPostgresNewsletterStore(sql: PgDatabase): NewsletterStore 
 
     async consumeOptInToken(params) {
       return sql.begin(async (tx) => {
-        const subRows = await tx.unsafe(
-          'SELECT * FROM newsletter_subscribers WHERE email = $1 FOR UPDATE',
-          [params.email],
+        const tokenRows = await tx.unsafe(
+          `SELECT t.id AS token_id, t.subscriber_id, t.publication_id AS token_publication_id,
+                  t.token_hash, t.expires_at, t.consumed_at,
+                  s.id AS sub_id, s.publication_id AS sub_publication_id,
+                  s.email AS sub_email, s.status AS sub_status
+           FROM newsletter_subscription_tokens t
+           JOIN newsletter_subscribers s ON s.id = t.subscriber_id
+           WHERE t.token_hash = $1 AND t.purpose = 'opt_in'
+           FOR UPDATE OF t, s`,
+          [params.tokenHash],
         );
-        const subRow = subRows[0];
-        if (!subRow) return { ok: false, errorCode: 'SUBSCRIBER_NOT_FOUND' };
-
-        const status = String(subRow.status) as SubscriberStatus;
-        if (status !== 'pending_opt_in') {
-          if (status === 'active') {
-            const used = await tx.unsafe(
-              `SELECT consumed_at FROM newsletter_subscription_tokens
-               WHERE subscriber_id = $1 AND purpose = 'opt_in' AND token_hash = $2`,
-              [String(subRow.id), params.tokenHash],
-            );
-            if (used[0]?.consumed_at) {
-              return { ok: false, errorCode: 'TOKEN_ALREADY_USED' };
-            }
-          }
-          return { ok: false, errorCode: 'CANNOT_CONFIRM_STATUS' };
+        const tokenRow = tokenRows[0];
+        if (!tokenRow) return { ok: false, errorCode: 'INVALID_OPT_IN_TOKEN' };
+        if (!hashesMatchConstantTime(String(tokenRow.token_hash), params.tokenHash)) {
+          return { ok: false, errorCode: 'INVALID_OPT_IN_TOKEN' };
         }
-
-        const tokens = await tx.unsafe(
-          `SELECT * FROM newsletter_subscription_tokens
-           WHERE subscriber_id = $1 AND purpose = 'opt_in'
-           ORDER BY created_at DESC FOR UPDATE`,
-          [String(subRow.id)],
-        );
-        const matched = tokens.find((t) =>
-          hashesMatchConstantTime(String(t.token_hash), params.tokenHash),
-        );
-        if (!matched) return { ok: false, errorCode: 'INVALID_OPT_IN_TOKEN' };
-        if (matched.consumed_at) return { ok: false, errorCode: 'TOKEN_ALREADY_USED' };
-        if (Date.parse(isoDate(matched.expires_at)) <= Date.parse(params.nowIso)) {
+        if (String(tokenRow.sub_email) !== params.email) {
+          return { ok: false, errorCode: 'INVALID_OPT_IN_TOKEN' };
+        }
+        const tokenPubId = String(tokenRow.token_publication_id);
+        const subPubId = String(tokenRow.sub_publication_id);
+        if (tokenPubId !== subPubId) {
+          return { ok: false, errorCode: 'INVALID_OPT_IN_TOKEN' };
+        }
+        if (params.publicationId && tokenPubId !== params.publicationId.trim()) {
+          return { ok: false, errorCode: 'INVALID_OPT_IN_TOKEN' };
+        }
+        if (tokenRow.consumed_at) return { ok: false, errorCode: 'TOKEN_ALREADY_USED' };
+        if (Date.parse(isoDate(tokenRow.expires_at)) <= Date.parse(params.nowIso)) {
           return { ok: false, errorCode: 'TOKEN_EXPIRED' };
+        }
+        const status = String(tokenRow.sub_status) as SubscriberStatus;
+        if (status !== 'pending_opt_in') {
+          return { ok: false, errorCode: 'CANNOT_CONFIRM_STATUS' };
         }
 
         const updatedToken = await tx.unsafe(
@@ -1177,16 +1251,16 @@ export function createPostgresNewsletterStore(sql: PgDatabase): NewsletterStore 
            SET consumed_at = $1
            WHERE id = $2 AND consumed_at IS NULL
            RETURNING id`,
-          [params.nowIso, String(matched.id)],
+          [params.nowIso, String(tokenRow.token_id)],
         );
         if (updatedToken.length !== 1) return { ok: false, errorCode: 'TOKEN_ALREADY_USED' };
 
         const confirmed = await tx.unsafe(
           `UPDATE newsletter_subscribers
            SET status = 'active', confirmed_at = $1, updated_at = $1
-           WHERE id = $2
+           WHERE id = $2 AND publication_id = $3
            RETURNING *`,
-          [params.nowIso, String(subRow.id)],
+          [params.nowIso, String(tokenRow.sub_id), subPubId],
         );
         return { ok: true, subscriber: mapSubscriberRow(confirmed[0]!) };
       });
@@ -1195,51 +1269,81 @@ export function createPostgresNewsletterStore(sql: PgDatabase): NewsletterStore 
     async issueUnsubscribeToken(params) {
       await sql.unsafe(
         `INSERT INTO newsletter_subscription_tokens
-         (id, subscriber_id, token_hash, purpose, expires_at, consumed_at, created_at)
-         VALUES ($1, $2, $3, 'unsubscribe', $4, NULL, $5)`,
-        [params.tokenId, params.subscriberId, params.tokenHash, params.expiresAtIso, params.nowIso],
+         (id, subscriber_id, publication_id, token_hash, purpose, expires_at, consumed_at, created_at)
+         VALUES ($1, $2, $3, $4, 'unsubscribe', $5, NULL, $6)`,
+        [
+          params.tokenId,
+          params.subscriberId,
+          params.publicationId,
+          params.tokenHash,
+          params.expiresAtIso,
+          params.nowIso,
+        ],
       );
     },
 
     async consumeUnsubscribeToken(params) {
       return sql.begin(async (tx) => {
         const rows = await tx.unsafe(
-          `SELECT t.*, s.email AS subscriber_email
+          `SELECT t.id AS token_id, t.subscriber_id, t.publication_id AS token_publication_id,
+                  t.token_hash, t.expires_at, t.consumed_at,
+                  s.email AS subscriber_email, s.publication_id AS subscriber_publication_id,
+                  s.status AS subscriber_status
            FROM newsletter_subscription_tokens t
            JOIN newsletter_subscribers s ON s.id = t.subscriber_id
            WHERE t.token_hash = $1 AND t.purpose = 'unsubscribe'
-           FOR UPDATE`,
+           FOR UPDATE OF t, s`,
           [params.tokenHash],
         );
         const tokenRow = rows[0];
         if (!tokenRow || !hashesMatchConstantTime(String(tokenRow.token_hash), params.tokenHash)) {
           return { ok: false, alreadySuppressed: false, errorCode: 'INVALID_UNSUBSCRIBE_TOKEN' };
         }
+        const tokenPubId = String(tokenRow.token_publication_id);
+        const subPubId = String(tokenRow.subscriber_publication_id);
+        if (tokenPubId !== subPubId) {
+          return { ok: false, alreadySuppressed: false, errorCode: 'INVALID_UNSUBSCRIBE_TOKEN' };
+        }
+        if (params.publicationId && tokenPubId !== params.publicationId.trim()) {
+          return { ok: false, alreadySuppressed: false, errorCode: 'INVALID_UNSUBSCRIBE_TOKEN' };
+        }
         if (Date.parse(isoDate(tokenRow.expires_at)) <= Date.parse(params.nowIso)) {
           return { ok: false, alreadySuppressed: false, errorCode: 'TOKEN_EXPIRED' };
         }
         const email = String(tokenRow.subscriber_email);
-        const existing = await tx.unsafe('SELECT email FROM newsletter_suppressions WHERE email = $1', [email]);
+        const subscriberId = String(tokenRow.subscriber_id);
+        const currentStatus = String(tokenRow.subscriber_status) as SubscriberStatus;
+        const alreadyUnsubscribed =
+          currentStatus === 'unsubscribed' ||
+          currentStatus === 'bounced' ||
+          currentStatus === 'complained' ||
+          Boolean(tokenRow.consumed_at);
+
         if (!tokenRow.consumed_at) {
           await tx.unsafe('UPDATE newsletter_subscription_tokens SET consumed_at = $1 WHERE id = $2', [
             params.nowIso,
-            String(tokenRow.id),
+            String(tokenRow.token_id),
           ]);
         }
-        await tx.unsafe(
-          `INSERT INTO newsletter_suppressions (email, reason, source_event_id, suppressed_at, updated_at)
-           VALUES ($1, 'unsubscribed', $2, $3, $3)
-           ON CONFLICT (email) DO UPDATE SET updated_at = EXCLUDED.updated_at`,
-          [email, String(tokenRow.id), params.nowIso],
-        );
+
+        // RFC 8058 One-Click Unsubscribe is strictly publication-scoped:
+        // update ONLY the target subscriber row and NEVER write a global
+        // platform suppression that would block other publications.
         await tx.unsafe(
           `UPDATE newsletter_subscribers
            SET status = CASE WHEN status IN ('bounced', 'complained') THEN status ELSE 'unsubscribed' END,
                updated_at = $1
-           WHERE email = $2`,
-          [params.nowIso, email],
+           WHERE id = $2 AND publication_id = $3`,
+          [params.nowIso, subscriberId, subPubId],
         );
-        return { ok: true, alreadySuppressed: existing.length > 0, email };
+        return {
+          ok: true,
+          alreadySuppressed: alreadyUnsubscribed,
+          alreadyUnsubscribed,
+          email,
+          subscriberId,
+          publicationId: subPubId,
+        };
       });
     },
 
@@ -1391,10 +1495,12 @@ export function createPostgresNewsletterStore(sql: PgDatabase): NewsletterStore 
         const candidates = await tx.unsafe(
           `SELECT o.id AS outbox_id, o.delivery_id, o.campaign_id, o.attempts, o.max_attempts,
                   d.subscriber_id, d.recipient_email, d.idempotency_key AS delivery_idem_key,
-                  c.subject, c.html_body, c.text_body, c.unsubscribe_base_url
+                  c.publication_id, c.subject, c.html_body, c.text_body, c.unsubscribe_base_url,
+                  s.status AS subscriber_status
            FROM newsletter_outbox_events o
            JOIN newsletter_deliveries d ON d.id = o.delivery_id
            JOIN newsletter_campaigns c ON c.id = o.campaign_id
+           JOIN newsletter_subscribers s ON s.id = d.subscriber_id
            WHERE ${whereClauses.join(' AND ')}
            ORDER BY o.available_at ASC, o.created_at ASC, o.id ASC
            FOR UPDATE OF o SKIP LOCKED
@@ -1405,11 +1511,17 @@ export function createPostgresNewsletterStore(sql: PgDatabase): NewsletterStore 
         const claimed: ClaimedOutboxJob[] = [];
         for (const row of candidates) {
           const email = String(row.recipient_email);
+          const subscriberStatus = String(row.subscriber_status) as SubscriberStatus;
           const suppressed = await tx.unsafe(
             'SELECT email FROM newsletter_suppressions WHERE email = $1',
             [email],
           );
-          if (suppressed.length > 0) {
+          if (
+            suppressed.length > 0 ||
+            subscriberStatus === 'unsubscribed' ||
+            subscriberStatus === 'bounced' ||
+            subscriberStatus === 'complained'
+          ) {
             await tx.unsafe(
               `UPDATE newsletter_deliveries
                SET status = 'failed', last_error_code = 'RECIPIENT_SUPPRESSED',
@@ -1439,6 +1551,7 @@ export function createPostgresNewsletterStore(sql: PgDatabase): NewsletterStore 
             outboxId: String(row.outbox_id),
             deliveryId: String(row.delivery_id),
             campaignId: String(row.campaign_id),
+            publicationId: String(row.publication_id),
             subscriberId: String(row.subscriber_id),
             recipientEmail: email,
             deliveryIdempotencyKey: String(row.delivery_idem_key),
@@ -1544,24 +1657,28 @@ export function createPostgresNewsletterStore(sql: PgDatabase): NewsletterStore 
         }
 
         let deliveryUpdated = false;
+        let matchedSubscriberId: string | null = null;
         const targetStatus = webhookEventToDeliveryStatus(params.eventType);
-        if (targetStatus && params.providerMessageId) {
+        if (params.providerMessageId) {
           const rows = await tx.unsafe(
-            'SELECT id, status FROM newsletter_deliveries WHERE provider_message_id = $1 FOR UPDATE',
+            'SELECT id, status, subscriber_id FROM newsletter_deliveries WHERE provider_message_id = $1 FOR UPDATE',
             [params.providerMessageId],
           );
-          if (rows[0] && canTransitionDeliveryStatus(String(rows[0].status) as DeliveryStatus, targetStatus)) {
-            await tx.unsafe(
-              'UPDATE newsletter_deliveries SET status = $1, updated_at = $2 WHERE id = $3',
-              [targetStatus, params.nowIso, String(rows[0].id)],
-            );
-            deliveryUpdated = true;
+          if (rows[0]) {
+            matchedSubscriberId = String(rows[0].subscriber_id);
+            if (targetStatus && canTransitionDeliveryStatus(String(rows[0].status) as DeliveryStatus, targetStatus)) {
+              await tx.unsafe(
+                'UPDATE newsletter_deliveries SET status = $1, updated_at = $2 WHERE id = $3',
+                [targetStatus, params.nowIso, String(rows[0].id)],
+              );
+              deliveryUpdated = true;
+            }
           }
         }
 
         let suppressed = false;
-        const suppressionReason = webhookEventToSuppressionReason(params.eventType);
-        if (suppressionReason) {
+        const globalSuppressionReason = webhookEventToGlobalSuppressionReason(params.eventType);
+        if (globalSuppressionReason) {
           await tx.unsafe(
             `INSERT INTO newsletter_suppressions (email, reason, source_event_id, suppressed_at, updated_at)
              VALUES ($1, $2, $3, $4, $4)
@@ -1574,12 +1691,23 @@ export function createPostgresNewsletterStore(sql: PgDatabase): NewsletterStore 
                END,
                source_event_id = COALESCE(EXCLUDED.source_event_id, newsletter_suppressions.source_event_id),
                updated_at = EXCLUDED.updated_at`,
-            [params.recipientEmail, suppressionReason, params.providerEventId, params.nowIso],
+            [params.recipientEmail, globalSuppressionReason, params.providerEventId, params.nowIso],
           );
-          const subStatus = suppressionReasonToSubscriberStatus(suppressionReason);
+          const subStatus = suppressionReasonToSubscriberStatus(globalSuppressionReason);
           await tx.unsafe(
             'UPDATE newsletter_subscribers SET status = $1, updated_at = $2 WHERE email = $3',
             [subStatus, params.nowIso, params.recipientEmail],
+          );
+          suppressed = true;
+        } else if (params.eventType === 'unsubscribe' && matchedSubscriberId) {
+          // Provider-reported unsubscribe matched to a specific delivery is
+          // strictly publication-scoped and never suppresses other publications.
+          await tx.unsafe(
+            `UPDATE newsletter_subscribers
+             SET status = CASE WHEN status IN ('bounced', 'complained') THEN status ELSE 'unsubscribed' END,
+                 updated_at = $1
+             WHERE id = $2`,
+            [params.nowIso, matchedSubscriberId],
           );
           suppressed = true;
         }

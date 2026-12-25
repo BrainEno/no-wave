@@ -75,3 +75,36 @@ Newsletter delivery reuses the account mail transport (`MAIL_ENABLED`, `MAIL_PRO
 - Every outgoing campaign email carries HTML and plain-text bodies plus CRLF-sanitized
   `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` headers
   pointing to the cookie-less `POST /api/v1/newsletter/unsubscribe` endpoint.
+
+## Multi-publication subscriber identity, unsubscribe scope, and legacy `default` migration
+
+- **Composite `(publication_id, email)` identity**: Each publication maintains an
+  independent subscriber record, Double Opt-In status, token history, tier, segments,
+  deliveries, and unsubscribe state for the same email address (enforced via composite
+  unique index on `(publication_id, email)` in PostgreSQL migration `0048` and SQLite
+  migration `0034`).
+- **Publication-scoped RFC 8058 unsubscribe vs. global platform suppression**:
+  - User-initiated RFC 8058 one-click unsubscribe (`POST /api/v1/newsletter/unsubscribe`)
+    and delivery-matched provider `unsubscribe` webhooks update ONLY the target
+    publication's subscriber row to `unsubscribed` and never write to the global
+    `newsletter_suppressions` table or affect other publications subscribed by the same
+    email.
+  - Platform-level deliverability events (`hard_bounce`, `complaint`) and explicit
+    platform suppression write to global `newsletter_suppressions`, block delivery across
+    all publications, and cannot be silently overwritten by public subscribe requests.
+- **Historical `publication_id = 'default'` subscribers**:
+  - Public subscribe endpoints never claim or reassign `publication_id = 'default'`
+    records, and creator Studio views never expose `default` subscribers.
+  - Operators who need to migrate legacy `default` records into an explicit publication
+    should run the auditable CLI tool (defaults to `--dry-run`; pass `--apply` after
+    reviewing the JSON decision report):
+
+```bash
+node scripts/migrate-default-newsletter-subscribers.ts --target-publication <publication-id> --sqlite <path> --dry-run
+node scripts/migrate-default-newsletter-subscribers.ts --target-publication <publication-id> --sqlite <path> --apply
+```
+
+  Conflicting emails (already present in the target publication) and ambiguous emails
+  (associated with other non-default publications) are preserved in `default` and
+  flagged in the report for manual operator review.
+

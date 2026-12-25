@@ -604,11 +604,16 @@ const NEWSLETTER_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Ob
       }
       const email = asString(parsed.value.email);
       const token = asString(parsed.value.token);
+      const publicationId = asOptionalString(parsed.value.publicationId);
       if (!email.trim() || !token.trim()) {
         sendBadInput(response, "Both email and token are required.");
         return;
       }
-      const result = await newsletterStudio.confirmDoubleOptIn({ email, token });
+      const result = await newsletterStudio.confirmDoubleOptIn({
+        email,
+        token,
+        ...(publicationId ? { publicationId } : {}),
+      });
       if (!result.ok || !result.data) {
         const status =
           result.errorCode === "TOKEN_EXPIRED" || result.errorCode === "TOKEN_ALREADY_USED"
@@ -655,12 +660,16 @@ const NEWSLETTER_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Ob
       }
 
       let token = url.searchParams.get("token")?.trim() ?? "";
+      let publicationId = url.searchParams.get("publicationId")?.trim() || undefined;
       const contentType = (request.headers["content-type"] ?? "").toLowerCase();
       if (contentType.includes("application/json")) {
         try {
           const obj = JSON.parse(raw.text || "{}") as Record<string, unknown>;
           if (!token && typeof obj.token === "string") {
             token = obj.token.trim();
+          }
+          if (!publicationId && typeof obj.publicationId === "string" && obj.publicationId.trim()) {
+            publicationId = obj.publicationId.trim();
           }
         } catch {
           sendBadInput(response, "Malformed JSON body.");
@@ -671,6 +680,10 @@ const NEWSLETTER_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Ob
         if (!token) {
           token = form.get("token")?.trim() ?? "";
         }
+        if (!publicationId) {
+          const formPub = form.get("publicationId")?.trim();
+          if (formPub) publicationId = formPub;
+        }
       }
 
       if (!token) {
@@ -678,7 +691,10 @@ const NEWSLETTER_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Ob
         return;
       }
 
-      const result = await newsletterStudio.oneClickUnsubscribe({ token });
+      const result = await newsletterStudio.oneClickUnsubscribe({
+        token,
+        ...(publicationId ? { publicationId } : {}),
+      });
       if (!result.ok || !result.data) {
         sendJson(response, 400, {
           error: {

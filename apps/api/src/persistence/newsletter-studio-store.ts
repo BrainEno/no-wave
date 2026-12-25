@@ -172,11 +172,6 @@ export interface NewsletterStudioStore {
     readonly eventId: string;
     readonly publicationId: string;
   }): Promise<boolean>;
-  assignSubscriberPublication(params: {
-    readonly subscriberId: string;
-    readonly publicationId: string;
-    readonly nowIso: string;
-  }): Promise<void>;
   listSubscribersForPublication(
     publicationId: string,
     limit?: number,
@@ -549,12 +544,6 @@ export function createSqliteNewsletterStudioStore(db: SqliteRunner): NewsletterS
       return Number(res.changes ?? 0) > 0;
     },
 
-    async assignSubscriberPublication(params) {
-      db.prepare(
-        `UPDATE newsletter_subscribers SET publication_id = ?, updated_at = ? WHERE id = ?`,
-      ).run(params.publicationId, params.nowIso, params.subscriberId);
-    },
-
     async listSubscribersForPublication(publicationId, limit = 200) {
       const rows = db
         .prepare(
@@ -576,13 +565,25 @@ export function createSqliteNewsletterStudioStore(db: SqliteRunner): NewsletterS
     async listSuppressionsForPublication(publicationId, limit = 200) {
       const rows = db
         .prepare(
-          `SELECT s.*
-           FROM newsletter_suppressions s
-           INNER JOIN newsletter_subscribers sub ON sub.email = s.email
-           WHERE sub.publication_id = ?
-           ORDER BY s.suppressed_at DESC LIMIT ?`,
+          `SELECT email, reason, source_event_id, suppressed_at, updated_at
+           FROM (
+             SELECT s.email, s.reason, s.source_event_id, s.suppressed_at, s.updated_at
+             FROM newsletter_suppressions s
+             INNER JOIN newsletter_subscribers sub ON sub.email = s.email
+             WHERE sub.publication_id = ?
+             UNION ALL
+             SELECT sub.email, 'unsubscribed' AS reason, NULL AS source_event_id,
+                    sub.updated_at AS suppressed_at, sub.updated_at
+             FROM newsletter_subscribers sub
+             WHERE sub.publication_id = ?
+               AND sub.status = 'unsubscribed'
+               AND NOT EXISTS (
+                 SELECT 1 FROM newsletter_suppressions s WHERE s.email = sub.email
+               )
+           ) scoped_suppressions
+           ORDER BY suppressed_at DESC LIMIT ?`,
         )
-        .all(publicationId, limit);
+        .all(publicationId, publicationId, limit);
       return rows.map(mapSuppressionRow);
     },
 
@@ -925,13 +926,6 @@ export function createPostgresNewsletterStudioStore(db: PgDatabase): NewsletterS
       return rows.length > 0;
     },
 
-    async assignSubscriberPublication(params) {
-      await db.unsafe(
-        `UPDATE newsletter_subscribers SET publication_id = $1, updated_at = $2 WHERE id = $3`,
-        [params.publicationId, params.nowIso, params.subscriberId],
-      );
-    },
-
     async listSubscribersForPublication(publicationId, limit = 200) {
       const rows = await db.unsafe<Record<string, unknown>>(
         `SELECT * FROM newsletter_subscribers
@@ -952,11 +946,23 @@ export function createPostgresNewsletterStudioStore(db: PgDatabase): NewsletterS
 
     async listSuppressionsForPublication(publicationId, limit = 200) {
       const rows = await db.unsafe<Record<string, unknown>>(
-        `SELECT s.*
-         FROM newsletter_suppressions s
-         INNER JOIN newsletter_subscribers sub ON sub.email = s.email
-         WHERE sub.publication_id = $1
-         ORDER BY s.suppressed_at DESC LIMIT $2`,
+        `SELECT email, reason, source_event_id, suppressed_at, updated_at
+         FROM (
+           SELECT s.email, s.reason, s.source_event_id, s.suppressed_at, s.updated_at
+           FROM newsletter_suppressions s
+           INNER JOIN newsletter_subscribers sub ON sub.email = s.email
+           WHERE sub.publication_id = $1
+           UNION ALL
+           SELECT sub.email, 'unsubscribed' AS reason, NULL::text AS source_event_id,
+                  sub.updated_at AS suppressed_at, sub.updated_at
+           FROM newsletter_subscribers sub
+           WHERE sub.publication_id = $1
+             AND sub.status = 'unsubscribed'
+             AND NOT EXISTS (
+               SELECT 1 FROM newsletter_suppressions s WHERE s.email = sub.email
+             )
+         ) scoped_suppressions
+         ORDER BY suppressed_at DESC LIMIT $2`,
         [publicationId, limit],
       );
       return rows.map(mapSuppressionRow);

@@ -17,6 +17,7 @@ type ConfirmPhase =
 interface ConfirmLoaderData {
   readonly email: string;
   readonly token: string;
+  readonly publicationId: string;
   readonly locale: "zh-CN" | "en";
 }
 
@@ -37,8 +38,9 @@ export async function loader({ request }: LoaderFunctionArgs): Promise<ConfirmLo
   const url = new URL(request.url);
   const email = url.searchParams.get("email")?.trim() ?? "";
   const token = url.searchParams.get("token")?.trim() ?? "";
+  const publicationId = url.searchParams.get("publicationId")?.trim() ?? "";
   const locale = localeFor(url);
-  return { email, token, locale };
+  return { email, token, publicationId, locale };
 }
 
 /** Private: the initial URL carries a single-use opt-in token. */
@@ -54,7 +56,7 @@ export const meta: MetaFunction<typeof loader> = ({ loaderData }) => [
 ];
 
 export default function NewsletterConfirmRoute() {
-  const { email, token, locale } = useLoaderData<typeof loader>();
+  const { email, token, publicationId, locale } = useLoaderData<typeof loader>();
   const isEn = locale === "en";
   const tokenRef = useRef(token);
 
@@ -88,7 +90,11 @@ export default function NewsletterConfirmRoute() {
           "Content-Type": "application/json",
           Accept: "application/json",
         },
-        body: JSON.stringify({ email, token: activeToken }),
+        body: JSON.stringify(
+          publicationId
+            ? { email, token: activeToken, publicationId }
+            : { email, token: activeToken },
+        ),
       });
 
       const body = (await response.json().catch(() => null)) as {

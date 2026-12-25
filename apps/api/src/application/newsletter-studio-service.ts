@@ -841,7 +841,7 @@ export class NewsletterStudioService {
         sinceIso,
       });
       if (recentJob) {
-        const existingSub = await this.orchestrator.getSubscriber(normalizedEmail);
+        const existingSub = await this.orchestrator.getSubscriber(normalizedEmail, publicationId);
         if (existingSub && existingSub.status === "pending_opt_in") {
           return {
             ok: true,
@@ -882,13 +882,6 @@ export class NewsletterStudioService {
     }
 
     const { subscriber, optInToken } = subResult.data;
-    if (subscriber.publicationId !== publicationId && subscriber.publicationId === "default") {
-      await this.studioStore.assignSubscriberPublication({
-        subscriberId: subscriber.subscriberId,
-        publicationId,
-        nowIso,
-      });
-    }
 
     if (!optInToken) {
       // Already active subscriber
@@ -913,7 +906,7 @@ export class NewsletterStudioService {
 
     const confirmationUrl = `${this.publicBaseUrl}/newsletter/confirm?email=${encodeURIComponent(
       subscriber.email,
-    )}&token=${encodeURIComponent(optInToken)}`;
+    )}&token=${encodeURIComponent(optInToken)}&publicationId=${encodeURIComponent(publicationId)}`;
     const encryptedUrl = encryptOptInConfirmationUrl(confirmationUrl, this.encryptionKey);
     const tokenFingerprint = hashNewsletterToken(optInToken).slice(0, 16);
     const outboxId = `optin-${randomUUID()}`;
@@ -1106,23 +1099,33 @@ export class NewsletterStudioService {
   async confirmDoubleOptIn(params: {
     readonly email: string;
     readonly token: string;
+    readonly publicationId?: string;
     readonly nowIso?: string;
   }): Promise<OrchestratorResult<PersistedSubscriber>> {
     return this.orchestrator.confirmDoubleOptIn({
       email: params.email,
       token: params.token,
+      ...(params.publicationId ? { publicationId: params.publicationId } : {}),
       nowIso: params.nowIso ?? new Date().toISOString(),
     });
   }
 
   async oneClickUnsubscribe(params: {
     readonly token: string;
+    readonly publicationId?: string;
     readonly nowIso?: string;
   }): Promise<
-    OrchestratorResult<{ readonly email: string; readonly alreadySuppressed: boolean }>
+    OrchestratorResult<{
+      readonly email: string;
+      readonly subscriberId?: string;
+      readonly publicationId?: string;
+      readonly alreadySuppressed: boolean;
+      readonly alreadyUnsubscribed: boolean;
+    }>
   > {
     return this.orchestrator.unsubscribeByToken({
       token: params.token,
+      ...(params.publicationId ? { publicationId: params.publicationId } : {}),
       nowIso: params.nowIso ?? new Date().toISOString(),
     });
   }
