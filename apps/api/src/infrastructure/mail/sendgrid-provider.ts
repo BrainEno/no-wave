@@ -8,15 +8,24 @@
  * The API is a single POST to `/v3/mail/send` with a Bearer key. Two details
  * of that request are worth stating, because both have bitten people:
  *
- *   - The `from` object needs **both** an address and a name. A name of `""
+ *   - The `from` object needs **both** an address and a name. A name of `""`
  *     is not the same as no name at all, and SendGrid refuses the first.
  *   - The personalisations carry the recipient, and SendGrid will not accept a
  *     request whose personalisation list and the `to` list disagree. This
  *     provider therefore builds the personalisation **from** the recipient
  *     rather than accepting both from the caller.
+ *   - SendGrid `/v3/mail/send` does NOT support a native HTTP `Idempotency-Key`
+ *     deduplication header; `idempotencyKey` is passed in `custom_args` for
+ *     event webhook correlation and operator traceability only.
  */
 
-import { MailProviderError, type MailDeliveryReceipt, type MailProvider, type OutboundMail } from "../../application/mail-provider.ts";
+import {
+  MailProviderError,
+  sanitizeOutboundMailHeaders,
+  type MailDeliveryReceipt,
+  type MailProvider,
+  type OutboundMail,
+} from "../../application/mail-provider.ts";
 import {
   assertMailAccepted,
   isPlausibleMailAddress,
@@ -41,12 +50,26 @@ export function isSendGridApiKey(value: string): boolean {
 
 /** Build the body SendGrid expects for one letter. */
 export function buildSendGridBody(message: OutboundMail): Record<string, unknown> {
-  return {
+  const customHeaders = sanitizeOutboundMailHeaders(message.headers);
+  const content: Array<{ type: string; value: string }> = [
+    { type: "text/plain", value: message.text },
+  ];
+  if (message.html && message.html.trim().length > 0) {
+    content.push({ type: "text/html", value: message.html });
+  }
+  const body: Record<string, unknown> = {
     personalizations: [{ to: [{ email: message.to, name: message.fromName }] }],
     from: { email: message.from, name: message.fromName },
     subject: message.subject,
-    content: [{ type: "text/plain", value: message.text }],
+    content,
   };
+  if (customHeaders) {
+    body.headers = customHeaders;
+  }
+  if (message.idempotencyKey && message.idempotencyKey.trim().length > 0) {
+    body.custom_args = { idempotency_key: message.idempotencyKey.trim().slice(0, 256) };
+  }
+  return body;
 }
 
 /**
@@ -91,7 +114,8 @@ export function createSendGridProvider({
       try {
         assertMailAccepted({ kind: "sendgrid", status: response.status, json: response.json, text: response.text });
       } catch (error: unknown) {
-        const detail = readProviderErrorDetail(response.text);
+        const rawDetail = readProviderErrorDetail(response.text);
+        const detail = rawDetail ? rawDetail.split(key).join("[redacted]") : rawDetail;
         if (detail) {
           throw new MailProviderError(
             (error as MailProviderError).code,

@@ -167,6 +167,8 @@ export function createNotionImportWorker({
                 } else if (sample.outcome === "failed" || sample.outcome === "interrupted") {
                   failedTotal += 1;
                 }
+                cachedSnapshot = null;
+                cachedAtMs = 0;
               },
             });
           } finally {

@@ -253,6 +253,46 @@ export function buildDefaultAlertDrillScenarios(
         patchSnapshot(baseTimeMs, 4, () => {}),
       ],
     },
+    {
+      id: "publishing-discovery-and-newsletter-degradation",
+      name: "Publishing Export, Discovery Search, Submissions SLA & Newsletter Breaker",
+      description:
+        "Verifies sustained EPUB export errors, discovery zero-result spikes, submissions SLA breaches, and newsletter circuit breaker trips fire and resolve cleanly.",
+      expectedFiringRules: [
+        "publishing_epub_export_error_rate",
+        "discovery_zero_result_spike",
+        "submissions_review_sla_breach_ratio",
+        "newsletter_circuit_breaker_tripped",
+      ],
+      forbiddenFiringRules: ["http_5xx_burn_rate", "db_health_down"],
+      samples: [
+        patchSnapshot(baseTimeMs, 0, () => {}),
+        patchSnapshot(baseTimeMs, 1, (s) => {
+          s.publishing = {
+            epubExportsTotal: 25,
+            epubExportErrors: 4,
+            searchQueriesTotal: 100,
+            searchZeroResultCount: 34,
+            activeSubmissionsCount: 20,
+            slaBreachedSubmissionsCount: 5,
+            newsletterCircuitBreakerTrips: 1,
+          };
+        }),
+        patchSnapshot(baseTimeMs, 2, (s) => {
+          s.publishing = {
+            epubExportsTotal: 25,
+            epubExportErrors: 5,
+            searchQueriesTotal: 100,
+            searchZeroResultCount: 38,
+            activeSubmissionsCount: 20,
+            slaBreachedSubmissionsCount: 6,
+            newsletterCircuitBreakerTrips: 1,
+          };
+        }),
+        patchSnapshot(baseTimeMs, 3, () => {}),
+        patchSnapshot(baseTimeMs, 4, () => {}),
+      ],
+    },
   ];
 }
 

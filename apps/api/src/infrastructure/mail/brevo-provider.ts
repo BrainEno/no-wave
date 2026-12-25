@@ -9,12 +9,19 @@
  * deployment configured is the header that is used — an operator who pasted a
  * key into a Bearer-only field should not have to wonder which one is in use.
  *
- * The body is the odd one out among the three providers: Brevo calls the
- * recipient list `to`, the sender `sender`, and the body `text` — and it takes
- * the sender's name as a separate field rather than inside the address.
+ * Note on idempotency: Brevo `/v3/smtp/email` does NOT offer a native HTTP
+ * `Idempotency-Key` deduplication header. When `idempotencyKey` is provided,
+ * it is recorded in `headers['X-NoWave-Idempotency-Key']` for traceability,
+ * while deduplication is enforced by No Wave's persistent outbox ledger.
  */
 
-import { MailProviderError, type MailDeliveryReceipt, type MailProvider, type OutboundMail } from "../../application/mail-provider.ts";
+import {
+  MailProviderError,
+  sanitizeOutboundMailHeaders,
+  type MailDeliveryReceipt,
+  type MailProvider,
+  type OutboundMail,
+} from "../../application/mail-provider.ts";
 import {
   assertMailAccepted,
   isPlausibleMailAddress,
@@ -39,12 +46,30 @@ export function isBrevoKeyStyle(value: unknown): value is BrevoKeyStyle {
 
 /** Build the body Brevo expects for one letter. */
 export function buildBrevoBody(message: OutboundMail): Record<string, unknown> {
-  return {
+  const mergedHeadersInput: Record<string, string> = {
+    ...(message.headers ?? {}),
+    ...(message.idempotencyKey && message.idempotencyKey.trim().length > 0
+      ? { "X-NoWave-Idempotency-Key": message.idempotencyKey.trim().slice(0, 256) }
+      : {}),
+  };
+  const customHeaders =
+    Object.keys(mergedHeadersInput).length > 0
+      ? sanitizeOutboundMailHeaders(mergedHeadersInput)
+      : undefined;
+  const body: Record<string, unknown> = {
     sender: { name: (message.fromName ?? "").trim() || undefined, email: message.from },
     to: [{ email: message.to }],
     subject: message.subject,
     text: { content: message.text },
   };
+  if (message.html && message.html.trim().length > 0) {
+    body.htmlContent = message.html;
+    body.textContent = message.text;
+  }
+  if (customHeaders) {
+    body.headers = customHeaders;
+  }
+  return body;
 }
 
 /**
@@ -89,7 +114,8 @@ export function createBrevoProvider({
       try {
         assertMailAccepted({ kind: "brevo", status: response.status, json: response.json, text: response.text });
       } catch (error: unknown) {
-        const detail = readProviderErrorDetail(response.text);
+        const rawDetail = readProviderErrorDetail(response.text);
+        const detail = rawDetail ? rawDetail.split(key).join("[redacted]") : rawDetail;
         if (detail) {
           throw new MailProviderError(
             (error as MailProviderError).code,

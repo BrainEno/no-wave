@@ -52,6 +52,8 @@ export default [
   route("en/tags/:slug/:feed", "routes/tag-feed.ts", { id: "en-tag-feed" }),
   route("search", "routes/search.tsx"),
   route("en/search", "routes/search.tsx", { id: "en-search" }),
+  route("discover", "routes/discover.tsx"),
+  route("en/discover", "routes/discover.tsx", { id: "en-discover" }),
   route("reading-list", "routes/reading-list.tsx"),
   route("en/reading-list", "routes/reading-list.tsx", {
     id: "en-reading-list",
@@ -87,9 +89,18 @@ export default [
   route("forgot-password", "routes/forgot-password.tsx"),
   route("reset-password", "routes/reset-password.tsx"),
   route("verify-email", "routes/verify-email.tsx"),
+  route("newsletter/confirm", "routes/newsletter.confirm.tsx"),
+  route("en/newsletter/confirm", "routes/newsletter.confirm.tsx", {
+    id: "en-newsletter-confirm",
+  }),
   route("write", "routes/write.tsx"),
   route("write/library", "routes/write.library.tsx"),
   route("write/insights", "routes/write.insights.tsx"),
+  route("write/issues", "routes/write.issues.tsx"),
+  route("write/proofread", "routes/write.proofread.tsx"),
+  route("write/newsletter", "routes/write.newsletter.tsx"),
+  route("write/submissions", "routes/write.submissions.tsx"),
+  route("write/translate", "routes/write.translate.tsx"),
   route("write/collections", "routes/write.collections.tsx"),
   route("write/overlap", "routes/write.overlap.tsx"),
   route("write/terms", "routes/write.terms.tsx"),
@@ -114,6 +125,7 @@ export default [
   // The deployment's account-mail capability: a public read, because the
   // recovery pages need it before a visitor has an account.
   route("api/mail", "routes/api.mail.ts"),
+  route("api/newsletter/confirm", "routes/api.newsletter.confirm.ts"),
   route("api/authoring/session", "routes/api.authoring.session.ts"),
   route("api/authoring/profile", "routes/api.authoring.profile.ts"),
   // Devices: the collection is a read (list) and a write (end the others);
@@ -228,6 +240,9 @@ export default [
     { id: "authoring-user-follow" },
   ),
   route("api/authoring/feed", "routes/api.feed.ts", { id: "authoring-feed" }),
+  route("api/authoring/newsletter", "routes/api.authoring.newsletter.ts", {
+    id: "authoring-newsletter",
+  }),
   // 私信读侧（#198）：收件箱、单个会话、消息分页。三处都必须登记，否则模块
   // 只是躺在 routes/ 下的普通文件——#201 的收藏正是这样漏掉的。
   route("api/inbox", "routes/api.inbox.ts"),

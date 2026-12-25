@@ -95,6 +95,15 @@ const POLICIES: Readonly<Record<string, WriteRateLimitPolicy>> = Object.freeze({
   // ADR 0070 §7: switching the account off ends every session, so it is
   // deliberately hard to do by accident.
   "POST me.deactivation": { endpoint: "account.deactivate", windowSeconds: 3600, ipLimit: 10, userLimit: 5 },
+  "POST me.newsletter.drafts": { endpoint: "newsletter.draft.save", windowSeconds: 60, ipLimit: 60, userLimit: 30 },
+  "POST me.newsletter.campaigns": { endpoint: "newsletter.campaign.create", windowSeconds: 600, ipLimit: 20, userLimit: 10 },
+  "POST me.newsletter.dispatch": { endpoint: "newsletter.dispatch", windowSeconds: 60, ipLimit: 30, userLimit: 15 },
+  "POST me.newsletter.calendar": { endpoint: "newsletter.calendar.save", windowSeconds: 60, ipLimit: 60, userLimit: 30 },
+  "DELETE me.newsletter.calendar.item": { endpoint: "newsletter.calendar.delete", windowSeconds: 60, ipLimit: 60, userLimit: 30 },
+  "POST newsletter.subscribe": { endpoint: "newsletter.subscribe", windowSeconds: 600, ipLimit: 30, userLimit: 15 },
+  "POST newsletter.confirm": { endpoint: "newsletter.confirm", windowSeconds: 600, ipLimit: 60, userLimit: 30 },
+  "POST newsletter.unsubscribe": { endpoint: "newsletter.unsubscribe", windowSeconds: 600, ipLimit: 120, userLimit: 60 },
+  "POST newsletter.webhooks": { endpoint: "newsletter.webhook", windowSeconds: 60, ipLimit: 600, userLimit: 600 },
   "PATCH conversations.participants": { endpoint: "conversation.participants.update", windowSeconds: 60, ipLimit: 120, userLimit: 60 },
   "PUT conversations.read": { endpoint: "conversation.read", windowSeconds: 60, ipLimit: 120, userLimit: 60 },
   "DELETE conversations.item": { endpoint: "conversation.delete", windowSeconds: 60, ipLimit: 120, userLimit: 60 },

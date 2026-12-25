@@ -10,7 +10,13 @@
  * a display name (`"Name <address>"`).
  */
 
-import { MailProviderError, type MailDeliveryReceipt, type MailProvider, type OutboundMail } from "../../application/mail-provider.ts";
+import {
+  MailProviderError,
+  sanitizeOutboundMailHeaders,
+  type MailDeliveryReceipt,
+  type MailProvider,
+  type OutboundMail,
+} from "../../application/mail-provider.ts";
 import {
   assertMailAccepted,
   isPlausibleMailAddress,
@@ -50,12 +56,20 @@ export function buildResendFrom(message: OutboundMail): string {
 
 /** Build the body Resend expects for one letter. */
 export function buildResendBody(message: OutboundMail): Record<string, unknown> {
-  return {
+  const customHeaders = sanitizeOutboundMailHeaders(message.headers);
+  const body: Record<string, unknown> = {
     from: buildResendFrom(message),
     to: [message.to],
     subject: message.subject,
     text: message.text,
   };
+  if (message.html && message.html.trim().length > 0) {
+    body.html = message.html;
+  }
+  if (customHeaders) {
+    body.headers = customHeaders;
+  }
+  return body;
 }
 
 /**
@@ -90,9 +104,13 @@ export function createResendProvider({
       if (!isPlausibleMailAddress(message.from)) {
         throw new MailProviderError("MAIL_PROVIDER_REJECTED", "The mail provider rejected the sender address.", false);
       }
+      const requestHeaders: Record<string, string> = { authorization: `Bearer ${key}` };
+      if (message.idempotencyKey && message.idempotencyKey.trim().length > 0) {
+        requestHeaders["Idempotency-Key"] = message.idempotencyKey.trim().slice(0, 256);
+      }
       const response = await postMailJson({
         url: endpoint,
-        headers: { authorization: `Bearer ${key}` },
+        headers: requestHeaders,
         body: buildResendBody(message),
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
         fetchImpl,
@@ -100,7 +118,8 @@ export function createResendProvider({
       try {
         assertMailAccepted({ kind: "resend", status: response.status, json: response.json, text: response.text });
       } catch (error: unknown) {
-        const detail = readProviderErrorDetail(response.text);
+        const rawDetail = readProviderErrorDetail(response.text);
+        const detail = rawDetail ? rawDetail.split(key).join("[redacted]") : rawDetail;
         if (detail) {
           throw new MailProviderError(
             (error as MailProviderError).code,

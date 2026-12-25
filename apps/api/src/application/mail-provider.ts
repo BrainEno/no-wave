@@ -63,7 +63,58 @@ export type OutboundMail = {
   readonly subject: string;
   /** The body, including the link. */
   readonly text: string;
+  /** Optional HTML body for rich newsletter/transactional messages. */
+  readonly html?: string;
+  /**
+   * Optional RFC 5322 custom headers (for example `List-Unsubscribe` and
+   * `List-Unsubscribe-Post: List-Unsubscribe=One-Click`).
+   */
+  readonly headers?: Readonly<Record<string, string>>;
+  /**
+   * Optional provider-level idempotency key for safe retries on ambiguous
+   * network timeouts (honoured natively by Resend via `Idempotency-Key` header
+   * and attached as traceability metadata on providers without native support).
+   */
+  readonly idempotencyKey?: string;
 };
+
+const HEADER_NAME_PATTERN = /^[A-Za-z0-9-]+$/;
+
+/**
+ * Validates and sanitizes custom RFC 5322 mail headers to prevent CR/LF header
+ * injection across SMTP and HTTP mail relays.
+ */
+export function sanitizeOutboundMailHeaders(
+  headers?: Readonly<Record<string, string>>,
+): Record<string, string> | undefined {
+  if (!headers) return undefined;
+  const clean: Record<string, string> = {};
+  let count = 0;
+  for (const [rawName, rawValue] of Object.entries(headers)) {
+    const name = rawName.trim();
+    if (!HEADER_NAME_PATTERN.test(name)) {
+      throw new MailProviderError(
+        "MAIL_PROVIDER_REJECTED",
+        `Invalid outbound mail header name: ${name}`,
+        false,
+      );
+    }
+    if (/[\r\n\u0000]/.test(rawValue)) {
+      throw new MailProviderError(
+        "MAIL_PROVIDER_REJECTED",
+        `Outbound mail header "${name}" contains illegal control characters.`,
+        false,
+      );
+    }
+    const value = rawValue.trim();
+    if (value.length > 0) {
+      clean[name] = value;
+      count += 1;
+    }
+  }
+  return count > 0 ? clean : undefined;
+}
+
 
 /**
  * What the provider said after it accepted the letter.

@@ -1,0 +1,172 @@
+/* No Wave · Submissions Intake, Blind Peer Review & Serialization Desk */
+.nw-submissions-shell {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: var(--space-8) var(--space-4) var(--space-14);
+  display: grid;
+  gap: var(--space-6);
+}
+
+.nw-submissions-header {
+  border-bottom: 1px solid var(--line-2);
+  padding-bottom: var(--space-5);
+}
+
+.nw-submissions-kicker {
+  margin: 0;
+  font-size: 0.78rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+  font-family: var(--f-ss);
+}
+
+.nw-submissions-title {
+  margin: var(--space-2) 0;
+  font-family: var(--f-zh);
+  font-size: clamp(1.75rem, 3vw, 2.4rem);
+  line-height: 1.2;
+}
+
+.nw-submissions-subtitle {
+  margin: 0;
+  color: var(--t2);
+  max-width: 68ch;
+}
+
+.nw-submissions-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.nw-submissions-tab,
+.nw-submissions-btn-primary {
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-2);
+  font-size: 0.9rem;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.nw-submissions-tab-active,
+.nw-submissions-btn-primary {
+  background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
+}
+
+.nw-submissions-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.nw-submissions-panel {
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: var(--space-5);
+  display: grid;
+  gap: var(--space-4);
+}
+
+.nw-submissions-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.nw-submissions-panel-head h2 {
+  margin: 0;
+  font-size: 1.1rem;
+  font-family: var(--f-zh);
+}
+
+.nw-submissions-pill {
+  font-family: var(--f-mono);
+  font-size: 0.8rem;
+  padding: 2px var(--space-3);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-pill);
+  background: var(--paper);
+}
+
+.nw-submissions-warn {
+  font-size: 0.82rem;
+  padding: 2px var(--space-3);
+  border: 1px solid var(--accent-text);
+  border-radius: var(--radius-pill);
+  color: var(--accent-text);
+  background: var(--wash);
+}
+
+.nw-submissions-manuscript {
+  margin: 0;
+  padding: var(--space-4);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-family: var(--f-mono);
+  font-size: 0.86rem;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.nw-submissions-summary-line,
+.nw-submissions-letter-subject {
+  margin: 0;
+  font-size: 0.94rem;
+}
+
+.nw-submissions-ballot-list,
+.nw-submissions-chapter-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.nw-submissions-ballot,
+.nw-submissions-chapter {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+  display: grid;
+  gap: var(--space-2);
+}
+
+.nw-submissions-ballot-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.nw-submissions-field {
+  display: grid;
+  gap: var(--space-1);
+  font-size: 0.9rem;
+  color: var(--t2);
+}
+
+.nw-submissions-field select,
+.nw-submissions-field textarea {
+  background: var(--field);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+  color: var(--ink);
+}
+
+.nw-submissions-warnings h3 {
+  margin: 0 0 var(--space-2);
+  font-size: 0.95rem;
+}
