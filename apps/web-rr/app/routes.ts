@@ -240,6 +240,7 @@ export default [
     { id: "authoring-user-follow" },
   ),
   route("api/authoring/feed", "routes/api.feed.ts", { id: "authoring-feed" }),
+  route("api/authoring/submissions", "routes/api.authoring.submissions.ts", { id: "api-authoring-submissions" }),
   route("api/authoring/newsletter", "routes/api.authoring.newsletter.ts", {
     id: "authoring-newsletter",
   }),
