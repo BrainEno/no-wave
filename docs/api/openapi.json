@@ -6598,6 +6598,466 @@
         }
       }
     },
+    "/api/v1/me/newsletter/calendar": {
+      "post": {
+        "tags": [
+          "newsletter"
+        ],
+        "summary": "Create or update an editorial calendar event",
+        "operationId": "me.newsletter.calendar.post",
+        "responses": {
+          "200": {
+            "description": "The saved editorial calendar event.",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is authenticated but not allowed to do this (`FORBIDDEN`); categories and the featured shelf are editorial.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed row does not exist, or is not visible to this caller (`NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Persists an editorial calendar item scoped to an owned publication."
+      }
+    },
+    "/api/v1/me/newsletter/calendar/{eventId}": {
+      "delete": {
+        "tags": [
+          "newsletter"
+        ],
+        "summary": "Delete an editorial calendar event",
+        "operationId": "me.newsletter.calendar.item.delete",
+        "responses": {
+          "200": {
+            "description": "Deletion status.",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is authenticated but not allowed to do this (`FORBIDDEN`); categories and the featured shelf are editorial.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed row does not exist, or is not visible to this caller (`NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Deletes an editorial calendar item owned by the authenticated user.",
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "description": "Opaque identifier taken verbatim from the path: decodable, non-empty, at most 300 characters, no surrounding whitespace. Its shape is not validated here — an id that names nothing is a 404 from the store.",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/me/newsletter/campaigns": {
+      "post": {
+        "tags": [
+          "newsletter"
+        ],
+        "summary": "Create and enqueue a Newsletter campaign",
+        "operationId": "me.newsletter.campaigns.post",
+        "responses": {
+          "202": {
+            "description": "Campaign enqueue receipt.",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is authenticated but not allowed to do this (`FORBIDDEN`); categories and the featured shelf are editorial.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed row does not exist, or is not visible to this caller (`NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Enqueues durable per-recipient deliveries and outbox jobs for an owned publication, skipping suppressed recipients."
+      }
+    },
+    "/api/v1/me/newsletter/dispatch": {
+      "post": {
+        "tags": [
+          "newsletter"
+        ],
+        "summary": "Drain pending Newsletter opt-in and campaign outbox jobs",
+        "operationId": "me.newsletter.dispatch.post",
+        "responses": {
+          "200": {
+            "description": "Dispatch drain summary.",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is authenticated but not allowed to do this (`FORBIDDEN`); categories and the featured shelf are editorial.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed row does not exist, or is not visible to this caller (`NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Runs a bounded outbox dispatch pass via the configured MailProvider, failing closed when mail is unconfigured."
+      }
+    },
+    "/api/v1/me/newsletter/drafts": {
+      "post": {
+        "tags": [
+          "newsletter"
+        ],
+        "summary": "Create or update a Newsletter issue draft",
+        "operationId": "me.newsletter.drafts.post",
+        "responses": {
+          "200": {
+            "description": "The saved draft.",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is authenticated but not allowed to do this (`FORBIDDEN`); categories and the featured shelf are editorial.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed row does not exist, or is not visible to this caller (`NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Persists a newsletter issue draft scoped to a publication owned by the authenticated user."
+      }
+    },
+    "/api/v1/me/newsletter/studio": {
+      "get": {
+        "tags": [
+          "newsletter"
+        ],
+        "summary": "Read the authenticated creator's Newsletter Studio snapshot",
+        "operationId": "me.newsletter.studio.get",
+        "responses": {
+          "200": {
+            "description": "Persisted Newsletter Studio snapshot.",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid, unrevoked bearer token was presented (`UNAUTHENTICATED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is authenticated but not allowed to do this (`FORBIDDEN`); categories and the featured shelf are editorial.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed row does not exist, or is not visible to this caller (`NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Returns persisted publication config, drafts, subscribers, suppressions, campaigns, delivery queue status, opt-in outbox status, editorial calendar events, and mail provider readiness."
+      }
+    },
     "/api/v1/me/notifications": {
       "get": {
         "tags": [
@@ -7568,6 +8028,200 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/newsletter/confirm": {
+      "post": {
+        "tags": [
+          "newsletter"
+        ],
+        "summary": "Confirm a Double Opt-In subscription",
+        "operationId": "newsletter.confirm.post",
+        "responses": {
+          "200": {
+            "description": "Activated subscriber record.",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone: a one-time confirmation or unsubscribe token has expired or was already consumed (`TOKEN_EXPIRED`, `TOKEN_ALREADY_USED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "description": "Consumes a single-use 256-bit confirmation token via POST and activates the subscriber."
+      }
+    },
+    "/api/v1/newsletter/subscribe": {
+      "post": {
+        "tags": [
+          "newsletter"
+        ],
+        "summary": "Request a Double Opt-In newsletter subscription",
+        "operationId": "newsletter.subscribe.post",
+        "responses": {
+          "202": {
+            "description": "Pending subscription and opt-in dispatch status.",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict: `ARTICLE_VERSION_CONFLICT`, `IMPORT_PLAN_INVALID`, `IDEMPOTENCY_CONFLICT`, `MAIL_DISABLED`, `MAIL_PROVIDER_NOT_READY`, `MEDIA_DELETE_DISABLED`, or a duplicate unique value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "description": "Validates email and suppression state, persists a pending subscriber and SHA-256 token hash, and enqueues an encrypted confirmation email outbox job without exposing raw tokens."
+      }
+    },
+    "/api/v1/newsletter/unsubscribe": {
+      "post": {
+        "tags": [
+          "newsletter"
+        ],
+        "summary": "RFC 8058 One-Click Unsubscribe",
+        "operationId": "newsletter.unsubscribe.post",
+        "responses": {
+          "200": {
+            "description": "Unsubscribe and suppression confirmation.",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "description": "Cookie-less, unauthenticated POST endpoint accepting RFC 8058 form-encoded or JSON unsubscribe tokens and suppressing the address immediately."
+      }
+    },
+    "/api/v1/newsletter/webhooks/{provider}": {
+      "post": {
+        "tags": [
+          "newsletter"
+        ],
+        "summary": "Ingest a cryptographically signed mail provider webhook",
+        "operationId": "newsletter.webhooks.post",
+        "responses": {
+          "200": {
+            "description": "Deduplicated webhook ingestion result.",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "400": {
+            "description": "Bad request: `BAD_USER_INPUT` for a query or body the contract does not allow, `BAD_INPUT` for discovery paging misuse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A dependency this route needs is unavailable (`SERVICE_UNAVAILABLE`, `MEDIA_STORAGE_UNAVAILABLE`), or the collection read pool is saturated (`COLLECTION_BUSY`); observe Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "description": "Verifies provider HMAC/Svix signature and replay window before updating delivery and suppression state (returns 401 on invalid/expired signature, 503 if signing secret is unconfigured).",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "description": "Opaque identifier taken verbatim from the path: decodable, non-empty, at most 300 characters, no surrounding whitespace. Its shape is not validated here — an id that names nothing is a 404 from the store.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "resend",
+                "sendgrid",
+                "brevo",
+                "smtp"
+              ],
+              "maxLength": 300
+            }
+          }
+        ]
       }
     },
     "/api/v1/openapi.json": {

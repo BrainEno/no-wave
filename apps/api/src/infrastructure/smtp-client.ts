@@ -37,6 +37,10 @@ export type SmtpMessage = {
   to: string;
   subject: string;
   text: string;
+  /** Optional HTML alternative body rendered as MIME `multipart/alternative`. */
+  html?: string;
+  /** Optional custom RFC 5322 headers (e.g. `List-Unsubscribe`, `List-Unsubscribe-Post`). */
+  headers?: Readonly<Record<string, string>>;
 };
 
 /** An SMTP reply: a three-digit code plus every line that came with it. */
@@ -153,7 +157,45 @@ export function renderSmtpMessage(message: SmtpMessage, now = new Date()): strin
   ];
   // Dot-stuffing: a line starting with "." would end DATA. Base64 never
   // produces one, but the rule belongs to the renderer, not to today's alphabet.
-  return [...headers, "", body].join("\r\n").replace(/\r\n\./g, "\r\n..") + "\r\n.";
+  const extraHeaderLines: string[] = [];
+  if (message.headers) {
+    for (const [rawName, rawValue] of Object.entries(message.headers)) {
+      const name = rawName.trim();
+      if (!/^[A-Za-z0-9-]+$/.test(name) || /[\r\n\u0000]/.test(rawValue)) {
+        throw new SmtpError("INVALID_HEADER", `Invalid SMTP header "${name}".`);
+      }
+      const value = rawValue.trim();
+      if (value.length > 0) {
+        extraHeaderLines.push(`${name}: ${value}`);
+      }
+    }
+  }
+  if (message.html && message.html.trim().length > 0) {
+    const boundary = `nw-alt-${randomBytes(12).toString("hex")}`;
+    const htmlBase64 = Buffer.from(message.html, "utf8").toString("base64").replace(/(.{76})/g, "$1\r\n");
+    const multipartHeaders = [
+      ...headers.filter(
+        (h) => !h.startsWith("Content-Type:") && !h.startsWith("Content-Transfer-Encoding:"),
+      ),
+      ...extraHeaderLines,
+      `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    ];
+    const multipartBody = [
+      `--${boundary}`,
+      "Content-Type: text/plain; charset=utf-8",
+      "Content-Transfer-Encoding: base64",
+      "",
+      body,
+      `--${boundary}`,
+      "Content-Type: text/html; charset=utf-8",
+      "Content-Transfer-Encoding: base64",
+      "",
+      htmlBase64,
+      `--${boundary}--`,
+    ].join("\r\n");
+    return [...multipartHeaders, "", multipartBody].join("\r\n").replace(/\r\n\./g, "\r\n..") + "\r\n.";
+  }
+  return [...headers, ...extraHeaderLines, "", body].join("\r\n").replace(/\r\n\./g, "\r\n..") + "\r\n.";
 }
 
 /** Split a byte stream into complete SMTP replies as they arrive. */

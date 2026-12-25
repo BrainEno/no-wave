@@ -2,9 +2,11 @@
  * Newsletter Mail Transport Abstraction.
  *
  * Bridges NewsletterOrchestratorService to No Wave's real MailProvider layer
- * (`smtp`, `sendgrid`, `resend`, `brevo`), enforces RFC 8058 One-Click
- * Unsubscribe metadata, and refuses to fabricate delivery when production
- * mail credentials are not configured.
+ * (`smtp`, `sendgrid`, `resend`, `brevo`), transmits BOTH HTML + plain-text
+ * bodies and real RFC 8058 One-Click Unsubscribe headers (`List-Unsubscribe`
+ * + `List-Unsubscribe-Post: List-Unsubscribe=One-Click`) on the wire, and
+ * refuses to fabricate delivery when production mail credentials are not
+ * configured.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -21,8 +23,14 @@ export interface NewsletterMailMessage {
   readonly text: string;
   readonly html: string;
   readonly idempotencyKey: string;
-  readonly listUnsubscribeUrl: string;
-  readonly listUnsubscribePost: 'List-Unsubscribe=One-Click';
+  /**
+   * Optional RFC 8058 one-click unsubscribe URL.
+   * Present on all campaign/digest emails; omitted on Double Opt-In
+   * confirmation emails (which are transactional opt-in prompts).
+   */
+  readonly listUnsubscribeUrl?: string;
+  readonly listUnsubscribePost?: 'List-Unsubscribe=One-Click';
+  readonly messageKind?: 'campaign' | 'opt_in_confirmation';
 }
 
 export interface NewsletterTransportReceipt {
@@ -44,6 +52,23 @@ export interface NewsletterMailTransport {
 }
 
 /**
+ * Formats RFC 8058 headers for one-click unsubscribe:
+ * - `List-Unsubscribe: <https://...>`
+ * - `List-Unsubscribe-Post: List-Unsubscribe=One-Click`
+ */
+export function buildRfc8058Headers(
+  listUnsubscribeUrl?: string,
+  listUnsubscribePost?: 'List-Unsubscribe=One-Click',
+): Record<string, string> | undefined {
+  const url = listUnsubscribeUrl?.trim();
+  if (!url) return undefined;
+  return {
+    'List-Unsubscribe': `<${url}>`,
+    'List-Unsubscribe-Post': listUnsubscribePost ?? 'List-Unsubscribe=One-Click',
+  };
+}
+
+/**
  * Production adapter backed by No Wave's real MailProvider (`smtp`, `resend`,
  * `sendgrid`, or `brevo`).
  */
@@ -56,13 +81,22 @@ export function createMailProviderNewsletterTransport(options: {
     kind: options.provider.kind,
     isProductionReady: true,
     async send(message: NewsletterMailMessage): Promise<NewsletterTransportReceipt> {
-      const unsubscribeFooter = `\n\n---\nOne-Click Unsubscribe (RFC 8058): ${message.listUnsubscribeUrl}`;
+      const rfc8058Headers = buildRfc8058Headers(
+        message.listUnsubscribeUrl,
+        message.listUnsubscribePost,
+      );
+      const unsubscribeFooter = message.listUnsubscribeUrl
+        ? `\n\n---\nUnsubscribe: ${message.listUnsubscribeUrl}`
+        : '';
       const receipt = await options.provider.send({
         to: message.to,
         from: options.from,
         fromName: options.fromName,
         subject: message.subject,
         text: `${message.text}${unsubscribeFooter}`,
+        html: message.html,
+        ...(rfc8058Headers ? { headers: rfc8058Headers } : {}),
+        idempotencyKey: message.idempotencyKey,
       });
       return {
         provider: receipt.provider,
@@ -96,6 +130,7 @@ export function createUnconfiguredNewsletterTransport(
 
 export interface FakeSentRecord {
   readonly message: NewsletterMailMessage;
+  readonly headers?: Readonly<Record<string, string>>;
   readonly messageId: string;
   readonly acceptedAtIso: string;
 }
@@ -105,9 +140,19 @@ export type FakeSendBehavior =
   | { readonly mode: 'retryable_error'; readonly code: string; readonly message: string }
   | { readonly mode: 'permanent_error'; readonly code: string; readonly message: string };
 
+export interface FakeFailureRule {
+  readonly to?: string;
+  readonly attempt?: number;
+  readonly messageKind?: 'campaign' | 'opt_in_confirmation';
+  readonly code: string;
+  readonly message: string;
+  readonly retryable: boolean;
+}
+
 /**
- * Explicitly marked Fake Provider strictly for automated unit and database
- * integration tests. Never use in production deployments.
+ * Test-only fake transport for verifying retry, backoff, circuit breaker,
+ * persistence, and concurrency behavior WITHOUT claiming live SMTP/provider
+ * transmission.
  */
 export class FakeNewsletterMailTransport implements NewsletterMailTransport {
   readonly kind = 'fake' as const;
@@ -115,6 +160,8 @@ export class FakeNewsletterMailTransport implements NewsletterMailTransport {
   readonly sent: FakeSentRecord[] = [];
   private readonly behaviorsByRecipient = new Map<string, FakeSendBehavior[]>();
   private defaultBehavior: FakeSendBehavior = { mode: 'accept' };
+  private readonly failureRules: FakeFailureRule[] = [];
+  private readonly attemptsByKey = new Map<string, number>();
   private seq = 0;
 
   setDefaultBehavior(behavior: FakeSendBehavior): void {
@@ -128,11 +175,21 @@ export class FakeNewsletterMailTransport implements NewsletterMailTransport {
     this.behaviorsByRecipient.set(key, queue);
   }
 
+  addFailureRule(rule: FakeFailureRule): void {
+    this.failureRules.push(rule);
+  }
+
+  clearFailureRules(): void {
+    this.failureRules.length = 0;
+  }
+
   async send(message: NewsletterMailMessage): Promise<NewsletterTransportReceipt> {
+    const attempt = (this.attemptsByKey.get(message.idempotencyKey) ?? 0) + 1;
+    this.attemptsByKey.set(message.idempotencyKey, attempt);
+
     const key = message.to.trim().toLowerCase();
     const queue = this.behaviorsByRecipient.get(key);
     const behavior = queue && queue.length > 0 ? queue.shift()! : this.defaultBehavior;
-
     if (behavior.mode === 'retryable_error') {
       throw new MailProviderError(behavior.code, behavior.message, true);
     }
@@ -140,14 +197,27 @@ export class FakeNewsletterMailTransport implements NewsletterMailTransport {
       throw new MailProviderError(behavior.code, behavior.message, false);
     }
 
+    for (const rule of this.failureRules) {
+      const toMatches = !rule.to || rule.to.toLowerCase() === key;
+      const attemptMatches = rule.attempt === undefined || rule.attempt === attempt;
+      const kindMatches = !rule.messageKind || rule.messageKind === message.messageKind;
+      if (toMatches && attemptMatches && kindMatches) {
+        throw new MailProviderError(rule.code, rule.message, rule.retryable);
+      }
+    }
+
     this.seq += 1;
     const messageId = `fake_msg_${this.seq.toString().padStart(6, '0')}`;
+    const headers = buildRfc8058Headers(
+      message.listUnsubscribeUrl,
+      message.listUnsubscribePost,
+    );
     this.sent.push({
       message,
+      ...(headers ? { headers } : {}),
       messageId,
       acceptedAtIso: new Date().toISOString(),
     });
-
     return {
       provider: 'fake',
       messageId,

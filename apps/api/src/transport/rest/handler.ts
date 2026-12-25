@@ -11,6 +11,7 @@ import { resolveRestRoute } from "./routes.ts";
 import { REST_ROUTE_GROUPS } from "./routes/index.ts";
 import { createNotionJobService } from "../../application/notion-job-service.ts";
 import type { SocialObservability } from "../../infrastructure/social-observability.ts";
+import type { NewsletterStudioService } from "../../application/newsletter-studio-service.ts";
 import type { RestRouteContext } from "./routes/context.ts";
 import { hasDuplicateQueryParameters, NO_ROUTE_PARAMS, sendBadInput, sendJson, type MediaAssetsPort, type RestServices } from "./http.ts";
 
@@ -71,6 +72,7 @@ export function createRestHandler({
   collectionAdmission = null,
   onNotionJobEnqueued = null,
   socialObservability = null,
+  newsletterStudio = null,
 }: {
   services: RestServices | null;
   collectionAdmission?: HttpCollectionAdmission | null;
@@ -90,6 +92,7 @@ export function createRestHandler({
   onRouteMatched?: ((request: IncomingMessage, routeId: string) => void) | null;
   onNotionJobEnqueued?: (() => void) | null;
   socialObservability?: SocialObservability | null;
+  newsletterStudio?: NewsletterStudioService | null;
 }) {
   // The facade is assembled dynamically from the validated persistence ports.
   // `ApplicationServices` already carries the identity store methods
@@ -175,6 +178,7 @@ export function createRestHandler({
       identity,
       rateLimiter,
       socialObservability,
+      newsletterStudio,
     });
 
     const isCollectionRead = request.method === "GET" && route.kind === "matched" && COLLECTION_READS.has(route.id);

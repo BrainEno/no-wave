@@ -10,6 +10,7 @@ import { describeRuntimeIdentity, runtimeIdentityLogEvent } from "./infrastructu
 import { sqliteRuntimeLogEvent } from "./infrastructure/runtime-sqlite.ts";
 import { createHttpObservability, writeStructuredLog } from "./infrastructure/http-observability.ts";
 import { createSocialObservability, type SocialObservability } from "./infrastructure/social-observability.ts";
+import type { NewsletterStudioService } from "./application/newsletter-studio-service.ts";
 import { flushOutput } from "./infrastructure/process-output.ts";
 import { redactDiagnostic, secretValues } from "./infrastructure/log-redaction.ts";
 import { createMediaAssetService } from "./application/media-assets.ts";
@@ -40,6 +41,7 @@ export function createApiServer({
   observability: suppliedObservability = null,
   socialObservability: suppliedSocialObservability = null,
   mediaAssets = null,
+  newsletterStudio = null,
   notionWorker: suppliedNotionWorker = null,
   copyNotionImage,
 }: {
@@ -50,6 +52,7 @@ export function createApiServer({
   observability?: ReturnType<typeof createHttpObservability> | null;
   socialObservability?: SocialObservability | null;
   mediaAssets?: ReturnType<typeof createMediaAssetService> | null;
+  newsletterStudio?: NewsletterStudioService | null;
   notionWorker?: NotionImportWorker | null;
   copyNotionImage?: NotionJobImageCopier;
 } = {}) {
@@ -134,6 +137,7 @@ export function createApiServer({
     onRouteMatched: (request, routeId) => observations.get(request)?.assignRoute(routeId),
     onNotionJobEnqueued: () => notionWorker?.notify(),
     socialObservability,
+    newsletterStudio,
   });
 
   const readiness = createApiReadiness({ services, env });
@@ -368,7 +372,7 @@ export async function runApiProcess(env: NodeJS.ProcessEnv = process.env): Promi
     if (termination) return await termination;
     const port = Number(env.PORT ?? 4000);
     const host = env.HOST ?? "0.0.0.0";
-    server = createApiServer({ env, applicationServices: services, observability, mediaAssets });
+    server = createApiServer({ env, applicationServices: services, observability, mediaAssets, newsletterStudio: acquired.newsletterStudio ?? null });
     const running = server;
     await new Promise<void>((resolve, reject) => {
       const error = (failure: Error) => { running.off("listening", listening); reject(failure); };

@@ -13,6 +13,9 @@ import {
   type SqliteRuntimeCapabilities,
 } from "./runtime-sqlite.ts";
 import { closeSqliteDatabase } from "../persistence/sqlite-lifecycle.ts";
+import { NewsletterStudioService } from "../application/newsletter-studio-service.ts";
+import { createPostgresNewsletterStore, createSqliteNewsletterStore } from "../persistence/newsletter-store.ts";
+import { createPostgresNewsletterStudioStore, createSqliteNewsletterStudioStore } from "../persistence/newsletter-studio-store.ts";
 
 const builtInProviders = Object.freeze({
   sqlite: async ({ env }: { env: NodeJS.ProcessEnv }) => {
@@ -43,6 +46,11 @@ const builtInProviders = Object.freeze({
       }
       return {
         adapter: createSqliteStore(db),
+        newsletterStudio: new NewsletterStudioService({
+          store: createSqliteNewsletterStore(db),
+          studioStore: createSqliteNewsletterStudioStore(db),
+          env,
+        }),
         close: () => closeSqliteDatabase({ database: db, runtime, platform }),
         sqliteCapabilities: capabilities,
       };
@@ -85,7 +93,15 @@ const builtInProviders = Object.freeze({
           `PostgreSQL schema is not current. Run "pnpm db:migrate" before starting the API. Pending: ${status.pending.join(", ")}.`,
         );
       }
-      return { adapter: createPostgresStore(client), close: () => client.end({ timeout: 5 }) };
+      return {
+        adapter: createPostgresStore(client),
+        newsletterStudio: new NewsletterStudioService({
+          store: createPostgresNewsletterStore(client),
+          studioStore: createPostgresNewsletterStudioStore(client),
+          env,
+        }),
+        close: () => client.end({ timeout: 5 }),
+      };
     } catch (error) {
       await client.end({ timeout: 5 });
       throw error;
@@ -176,6 +192,7 @@ type PersistenceRuntime = {
   close: (...args: never[]) => unknown;
   /** Present for SQLite: what this runtime's driver offers, measured. */
   sqliteCapabilities?: SqliteRuntimeCapabilities;
+  newsletterStudio?: NewsletterStudioService;
 };
 
 /**
@@ -245,5 +262,6 @@ export async function createPersistenceRuntime({
     adapter,
     close: runtime.close,
     sqliteCapabilities: runtime.sqliteCapabilities,
+    newsletterStudio: runtime.newsletterStudio,
   });
 }

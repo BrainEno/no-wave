@@ -235,6 +235,9 @@ export default [
     { id: "authoring-user-follow" },
   ),
   route("api/authoring/feed", "routes/api.feed.ts", { id: "authoring-feed" }),
+  route("api/authoring/newsletter", "routes/api.authoring.newsletter.ts", {
+    id: "authoring-newsletter",
+  }),
   // 私信读侧（#198）：收件箱、单个会话、消息分页。三处都必须登记，否则模块
   // 只是躺在 routes/ 下的普通文件——#201 的收藏正是这样漏掉的。
   route("api/inbox", "routes/api.inbox.ts"),

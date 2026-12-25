@@ -247,6 +247,16 @@ export const REST_ROUTES: readonly RestRoute[] = Object.freeze([
   // ADR 0070 §7: switching the account off. The status change and the end of
   // every session are one operation on the server.
   { id: "me.deactivation", methods: ["POST"], segments: [literal("me"), literal("deactivation")] },
+  { id: "me.newsletter.studio", methods: ["GET"], segments: [literal("me"), literal("newsletter"), literal("studio")] },
+  { id: "me.newsletter.drafts", methods: ["POST"], segments: [literal("me"), literal("newsletter"), literal("drafts")] },
+  { id: "me.newsletter.campaigns", methods: ["POST"], segments: [literal("me"), literal("newsletter"), literal("campaigns")] },
+  { id: "me.newsletter.dispatch", methods: ["POST"], segments: [literal("me"), literal("newsletter"), literal("dispatch")] },
+  { id: "me.newsletter.calendar", methods: ["POST"], segments: [literal("me"), literal("newsletter"), literal("calendar")] },
+  { id: "me.newsletter.calendar.item", methods: ["DELETE"], segments: [literal("me"), literal("newsletter"), literal("calendar"), param("eventId")] },
+  { id: "newsletter.subscribe", methods: ["POST"], segments: [literal("newsletter"), literal("subscribe")] },
+  { id: "newsletter.confirm", methods: ["POST"], segments: [literal("newsletter"), literal("confirm")] },
+  { id: "newsletter.unsubscribe", methods: ["POST"], segments: [literal("newsletter"), literal("unsubscribe")] },
+  { id: "newsletter.webhooks", methods: ["POST"], segments: [literal("newsletter"), literal("webhooks"), param("provider", ["resend", "sendgrid", "brevo", "smtp"])] },
 ]);
 
 /**
