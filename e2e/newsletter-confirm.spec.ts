@@ -7,12 +7,18 @@ function sha256Hex(raw: string): string {
   return createHash("sha256").update(raw, "utf8").digest("hex");
 }
 
-function querySubscriberStatus(databasePath: string, email: string): { status: string; confirmed_at: string | null } | null {
+function querySubscriberStatus(
+  databasePath: string,
+  email: string,
+): { status: string; confirmed_at: string | null } | null {
   const db = new DatabaseSync(databasePath, { readOnly: true });
   try {
     const row = db
-      .prepare("SELECT status, confirmed_at FROM newsletter_subscribers WHERE email = ?")
-      .get(email) as { status: string; confirmed_at: string | null } | undefined;
+      .prepare(
+        "SELECT status, confirmed_at FROM newsletter_subscribers WHERE email = ?",
+      )
+      .get(email) as
+      { status: string; confirmed_at: string | null } | undefined;
     return row ?? null;
   } finally {
     db.close();
@@ -36,7 +42,13 @@ function seedKnownOptInToken(params: {
       `INSERT INTO newsletter_subscription_tokens
          (id, subscriber_id, token_hash, purpose, expires_at, consumed_at, created_at)
        VALUES (?, ?, ?, 'opt_in', ?, NULL, ?)`,
-    ).run(`tok_e2e_${randomUUID()}`, sub.id, sha256Hex(params.rawToken), params.expiresAtIso, nowIso);
+    ).run(
+      `tok_e2e_${randomUUID()}`,
+      sub.id,
+      sha256Hex(params.rawToken),
+      params.expiresAtIso,
+      nowIso,
+    );
   } finally {
     db.close();
   }
@@ -51,17 +63,22 @@ test.describe("Newsletter Double Opt-In Browser Confirmation (/newsletter/confir
     const rawToken = randomBytes(32).toString("base64url");
 
     // 1. Public subscribe returns uniform non-enumerating 202 and persists pending_opt_in.
-    const subResponse = await fetch(`${readingStack.apiBaseUrl}/api/v1/newsletter/subscribe`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        email,
-        locale: "zh-CN",
-        publicationId: "pub-e2e-confirm",
-      }),
-    });
+    const subResponse = await fetch(
+      `${readingStack.apiBaseUrl}/api/v1/newsletter/subscribe`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email,
+          locale: "zh-CN",
+          publicationId: "pub-e2e-confirm",
+        }),
+      },
+    );
     expect(subResponse.status).toBe(202);
-    const subBody = (await subResponse.json()) as { data?: { accepted?: boolean } };
+    const subBody = (await subResponse.json()) as {
+      data?: { accepted?: boolean };
+    };
     expect(subBody.data?.accepted).toBe(true);
     expect(JSON.stringify(subBody)).not.toContain(rawToken);
 
@@ -100,7 +117,10 @@ test.describe("Newsletter Double Opt-In Browser Confirmation (/newsletter/confir
     await page.getByTestId("newsletter-confirm-submit").click();
     await expect(page.getByTestId("newsletter-confirm-success")).toBeVisible();
 
-    const afterConfirm = querySubscriberStatus(readingStack.databasePath, email);
+    const afterConfirm = querySubscriberStatus(
+      readingStack.databasePath,
+      email,
+    );
     expect(afterConfirm?.status).toBe("active");
     expect(afterConfirm?.confirmed_at).not.toBeNull();
 
@@ -108,20 +128,25 @@ test.describe("Newsletter Double Opt-In Browser Confirmation (/newsletter/confir
     await page.goto(confirmUrl);
     await expect(page).not.toHaveURL(/token=/);
     await page.getByTestId("newsletter-confirm-submit").click();
-    await expect(page.getByTestId("newsletter-confirm-already-used")).toBeVisible();
+    await expect(
+      page.getByTestId("newsletter-confirm-already-used"),
+    ).toBeVisible();
 
     // 5. Expired token on English route /en/newsletter/confirm is rejected cleanly.
     const expiredEmail = `expired-e2e-${randomUUID().slice(0, 8)}@example.com`;
     const expiredToken = randomBytes(32).toString("base64url");
-    const sub2 = await fetch(`${readingStack.apiBaseUrl}/api/v1/newsletter/subscribe`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        email: expiredEmail,
-        locale: "en",
-        publicationId: "pub-e2e-confirm",
-      }),
-    });
+    const sub2 = await fetch(
+      `${readingStack.apiBaseUrl}/api/v1/newsletter/subscribe`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: expiredEmail,
+          locale: "en",
+          publicationId: "pub-e2e-confirm",
+        }),
+      },
+    );
     expect(sub2.status).toBe(202);
     seedKnownOptInToken({
       databasePath: readingStack.databasePath,
@@ -137,7 +162,10 @@ test.describe("Newsletter Double Opt-In Browser Confirmation (/newsletter/confir
     await page.getByTestId("newsletter-confirm-submit").click();
     await expect(page.getByTestId("newsletter-confirm-expired")).toBeVisible();
 
-    const expiredStatus = querySubscriberStatus(readingStack.databasePath, expiredEmail);
+    const expiredStatus = querySubscriberStatus(
+      readingStack.databasePath,
+      expiredEmail,
+    );
     expect(expiredStatus?.status).toBe("pending_opt_in");
   });
 });
