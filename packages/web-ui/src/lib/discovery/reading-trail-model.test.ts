@@ -110,7 +110,10 @@ test('evaluateTrailProgress unlocks stops sequentially and exports Markdown, OPM
 
   const md = exportTrailToMarkdown(VALID_TRAIL, WORKS);
   assert.ok(md.includes('# 海岸现代主义阅读路径'));
-  assert.ok(md.includes('https://nowave.press/article/harbor-deep'));
+  const mdLinks = [...md.matchAll(/^\s*-\s*Link:\s*(\S+)$/gm)].map((m) => new URL(m[1]!));
+  assert.ok(
+    mdLinks.some((u) => u.origin === 'https://nowave.press' && u.pathname === '/article/harbor-deep'),
+  );
 
   const opml = exportTrailToOpml(VALID_TRAIL, WORKS);
   assert.ok(opml.includes('<opml version="2.0">'));

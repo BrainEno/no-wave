@@ -11,8 +11,14 @@ test.describe("Round 10 — Publishing, Editorial, Discovery & Submissions Route
     );
     const input = page.getByRole("searchbox");
     await input.fill("港口");
-    await expect(page.getByText("港口的夜雨与孤灯")).toBeVisible();
-    await expect(page.getByText("海岸夜曲阅读路径")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "港口的夜雨与孤灯" }).first(),
+    ).toBeVisible();
+    await expect(
+      page
+        .getByRole("region", { name: "策展阅读路径" })
+        .getByText("海岸夜曲阅读路径"),
+    ).toBeVisible();
   });
 
   test("public /en/discover renders English discovery desk with zero Chinese copy", async ({
@@ -24,7 +30,14 @@ test.describe("Round 10 — Publishing, Editorial, Discovery & Submissions Route
     );
     const input = page.getByRole("searchbox");
     await input.fill("harbor");
-    await expect(page.getByText("Night Rain Over the Harbor")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Night Rain Over the Harbor" }).first(),
+    ).toBeVisible();
+    await expect(
+      page
+        .getByRole("region", { name: "Curated Reading Trails" })
+        .getByText("Night Rain Over the Harbor"),
+    ).toBeVisible();
   });
 
   for (const privatePath of [

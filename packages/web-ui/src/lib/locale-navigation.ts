@@ -1,7 +1,7 @@
 import { homePath, type Locale } from "./content.ts";
 import { localeQuery } from "./locale-query.ts";
 
-export type LocalePage = "home" | "article" | "tag" | "archive" | "authors" | "author" | "categories" | "category" | "tags" | "search" | "feed" | "interactions" | "messages" | "conversation" | "notifications" | "reading-list";
+export type LocalePage = "home" | "article" | "tag" | "archive" | "authors" | "author" | "categories" | "category" | "tags" | "search" | "discover" | "feed" | "interactions" | "messages" | "conversation" | "notifications" | "reading-list";
 export type LocaleDestination = Readonly<{ href: string; page: LocalePage; exact: boolean }>;
 const LOCAL_ORIGIN = "https://navigation.no-wave.invalid";
 const SEGMENT_LIMIT = 300;
@@ -53,6 +53,7 @@ function pageFor(parts: readonly string[], sameLocale: boolean): { page: LocaleP
       case "categories": return { page: "categories", bare, exact: true };
       case "tags": return { page: "tags", bare, exact: true };
       case "search": return { page: "search", bare, exact: true };
+      case "discover": return { page: "discover", bare, exact: true };
       case "feed": return { page: "feed", bare, exact: true };
       // 我的互动 — the account's own side of 关注 and 评论. A private page
       // like every other one, so the English edition lives under `/en/`.

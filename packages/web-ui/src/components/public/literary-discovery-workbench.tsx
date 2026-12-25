@@ -1,5 +1,3 @@
-'use client';
-
 import { useMemo, useState } from 'react';
 import { getDiscoveryCopy, type DiscoveryLocale } from '../../lib/discovery/discovery-copy.ts';
 import {

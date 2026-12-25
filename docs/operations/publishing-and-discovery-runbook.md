@@ -1,5 +1,7 @@
 # Publishing, Editorial, Discovery & Newsletter Operations Runbook
 
+Status: active
+
 This runbook documents production observability, alert thresholds, and incident
 response procedures for the No Wave publishing, editorial workflow, full-text
 discovery, newsletter dispatch, and blind-review subsystems.

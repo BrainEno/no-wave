@@ -65,7 +65,21 @@ function fullTitle(work: CitableWork): string {
 }
 
 function escapeBibTeX(value: string): string {
-  return value.replace(/[{}]/g, '').replace(/%/g, '\\%').replace(/&/g, '\\&');
+  return value.replace(/[\\{}%&]/g, (ch) => {
+    switch (ch) {
+      case '\\':
+        return '\\textbackslash{}';
+      case '{':
+      case '}':
+        return '';
+      case '%':
+        return '\\%';
+      case '&':
+        return '\\&';
+      default:
+        return ch;
+    }
+  });
 }
 
 function buildCitationKey(work: CitableWork): string {

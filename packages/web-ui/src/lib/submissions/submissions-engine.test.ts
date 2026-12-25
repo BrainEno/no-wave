@@ -76,7 +76,8 @@ test('buildBlindReadingPacket strips author PII and evaluateBlindReviewConsensus
   assert.ok(!packet.anonymizedBody.includes('Elena Rostova'));
   assert.ok(!packet.anonymizedBody.includes('elena@rostova.org'));
   assert.ok(!packet.anonymizedBody.includes('@erostova'));
-  assert.ok(!packet.anonymizedBody.includes('https://rostova.org/bio'));
+  assert.ok(!/https?:\/\//i.test(packet.anonymizedBody));
+  assert.ok(!packet.anonymizedBody.includes('rostova.org'));
 
   const split = evaluateBlindReviewConsensus([
     {

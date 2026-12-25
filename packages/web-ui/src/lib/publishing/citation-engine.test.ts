@@ -75,3 +75,14 @@ test('formatBibliography sorts works deterministically and emits valid CSL-JSON 
   assert.equal(cslArray[0].id, 'lin2026rainharbor');
   assert.equal(cslArray[1].id, 'rostova2026harboren');
 });
+
+test('formatCitation escapes backslashes, percent, ampersand, and braces in BibTeX output', () => {
+  const special: CitableWork = {
+    ...WORK_EN,
+    id: 'special-chars',
+    title: '50% Salt & \\Fog {Archive}',
+    subtitle: undefined,
+  };
+  const bib = formatCitation(special, 'bibtex');
+  assert.ok(bib.includes('title = {50\\% Salt \\& \\textbackslash{}Fog Archive}'));
+});
