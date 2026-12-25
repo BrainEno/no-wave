@@ -128,12 +128,47 @@ export function hashNewsletterToken(rawToken: string): string {
 }
 
 function stripHtmlTagsToText(html: string): string {
-  return html
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const out: string[] = [];
+  let inTag = false;
+  let hiddenBlockTag: 'script' | 'style' | null = null;
+  let tagBuffer = '';
+
+  for (let i = 0; i < html.length; i += 1) {
+    const ch = html[i];
+    if (inTag) {
+      if (ch === '>') {
+        const normalizedTag = tagBuffer.trim().toLowerCase();
+        const tagNameMatch = /^\/?\s*([a-z0-9]+)/.exec(normalizedTag);
+        const tagName = tagNameMatch?.[1] ?? '';
+        const isClosing = normalizedTag.startsWith('/');
+        if (hiddenBlockTag) {
+          if (isClosing && tagName === hiddenBlockTag) {
+            hiddenBlockTag = null;
+          }
+        } else if (!isClosing && (tagName === 'script' || tagName === 'style')) {
+          hiddenBlockTag = tagName;
+        }
+        inTag = false;
+        tagBuffer = '';
+        out.push(' ');
+      } else {
+        tagBuffer += ch;
+      }
+      continue;
+    }
+
+    if (ch === '<') {
+      inTag = true;
+      tagBuffer = '';
+      continue;
+    }
+
+    if (!hiddenBlockTag) {
+      out.push(ch);
+    }
+  }
+
+  return out.join('').replace(/\s+/g, ' ').trim();
 }
 
 function computeRetryBackoffMs(attemptNumber: number, baseMs = DEFAULT_BASE_BACKOFF_MS): number {
