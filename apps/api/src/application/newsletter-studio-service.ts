@@ -14,7 +14,7 @@
 import {
   createCipheriv,
   createDecipheriv,
-  createHash,
+  hkdfSync,
   randomBytes,
   randomUUID,
 } from "node:crypto";
@@ -240,7 +240,15 @@ function deriveEncryptionKey(secret?: string, env: NodeJS.ProcessEnv = process.e
     (env.NEWSLETTER_OUTBOX_ENCRYPTION_KEY?.trim() || null) ??
     (env.AUTH_JWT_SECRET?.trim() || null) ??
     "no-wave-dev-ephemeral-opt-in-outbox-key";
-  return createHash("sha256").update(`nowave:newsletter:optin:v1:${material}`, "utf8").digest();
+  return Buffer.from(
+    hkdfSync(
+      "sha256",
+      Buffer.from(material, "utf8"),
+      Buffer.from("nowave:newsletter:optin:salt:v1", "utf8"),
+      Buffer.from("aes-256-gcm-key", "utf8"),
+      32,
+    ),
+  );
 }
 
 export function encryptOptInConfirmationUrl(plaintextUrl: string, key: Buffer): string {
