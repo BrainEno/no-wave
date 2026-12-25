@@ -29,7 +29,7 @@ process reads has to be in it, commented or not.
 | --- | --- | --- | --- | --- | --- |
 | `DATABASE_PROVIDER` | runtime | `sqlite` (or `postgres` when `DATABASE_URL` is set) | no | `apps/api/src/infrastructure/database-config.ts` | Which persistence provider to open. A pre-existing `DATABASE_URL` without a provider still selects PostgreSQL, so an existing deployment cannot silently start on an empty SQLite file. |
 | `DATABASE_PATH` | runtime | `data/no-wave.sqlite`, resolved against `apps/api` | no | `apps/api/src/infrastructure/database-config.ts`, `apps/api/src/persistence/db-transfer.ts` | Where the SQLite file lives. `:memory:` is accepted for a throwaway database. |
-| `DATABASE_URL` | runtime | — | conditional | `apps/api/src/infrastructure/database-config.ts`, `apps/api/src/infrastructure/persistence-runtime.ts`, `apps/api/src/neon/health.ts`, `apps/api/src/persistence/db-transfer.ts`, `apps/api/src/persistence/postgres.ts` | The PostgreSQL connection string. Required by the `postgres` provider and by every migration; ignored by SQLite. |
+| `DATABASE_URL` | runtime | — | conditional | `apps/api/src/infrastructure/database-config.ts`, `apps/api/src/infrastructure/newsletter-studio-runtime.ts`, `apps/api/src/infrastructure/persistence-runtime.ts`, `apps/api/src/neon/health.ts`, `apps/api/src/persistence/db-transfer.ts`, `apps/api/src/persistence/postgres.ts` | The PostgreSQL connection string. Required by the `postgres` provider and by every migration; ignored by SQLite. |
 | `DATABASE_URL_UNPOOLED` | runtime | falls back to `DATABASE_URL` | no | `apps/api/src/infrastructure/database-config.ts` | A direct (unpooled) connection string for migrations and multi-statement work. Query traffic keeps using `DATABASE_URL`. |
 | `DATABASE_AUTO_MIGRATE` | runtime | off (`true` switches it on) | no | `apps/api/src/infrastructure/persistence-runtime.ts` | Apply pending migrations during startup instead of running `pnpm db:migrate` separately. A local convenience; leave it off anywhere that matters. |
 
@@ -65,13 +65,13 @@ process reads has to be in it, commented or not.
 
 | Variable | Scope | Default | Required | Read by | Purpose |
 | --- | --- | --- | --- | --- | --- |
-| `AUTH_JWT_SECRET` | runtime | — | yes | `apps/api/src/application/rate-limit.ts`, `apps/api/src/application/services.ts`, `apps/api/src/security/authentication.ts`, `apps/api/src/security/identity-mail-link.ts`, `apps/web-rr/refresh/metrics-handler.ts`, `apps/web-rr/upstream/metrics-handler.ts` | The signing secret of the self-hosted JWT implementation and the compatibility source for the domain-separated identity-mail encryption key when no dedicated key is configured. At least 32 bytes; a shorter value makes the API answer `503 SERVICE_UNAVAILABLE` instead of signing in. |
+| `AUTH_JWT_SECRET` | runtime | — | yes | `apps/api/src/application/newsletter-studio-service.ts`, `apps/api/src/application/rate-limit.ts`, `apps/api/src/application/services.ts`, `apps/api/src/security/authentication.ts`, `apps/api/src/security/identity-mail-link.ts`, `apps/web-rr/refresh/metrics-handler.ts`, `apps/web-rr/upstream/metrics-handler.ts` | The signing secret of the self-hosted JWT implementation and the compatibility source for the domain-separated identity-mail encryption key when no dedicated key is configured. At least 32 bytes; a shorter value makes the API answer `503 SERVICE_UNAVAILABLE` instead of signing in. |
 | `AUTH_JWT_ISSUER` | runtime | — | yes | `apps/api/src/security/authentication.ts` | The issuer claim of every access token. |
 | `AUTH_JWT_AUDIENCE` | runtime | — | yes | `apps/api/src/security/authentication.ts` | The audience claim of every access token. |
 | `AUTH_JWT_MAX_TTL_SECONDS` | runtime | `900` | no | `apps/api/src/security/authentication.ts` | The longest access token this instance issues, between 60 and 86400 seconds. |
 | `AUTH_REGISTER_IP_LIMIT` | runtime | `20` | no | `apps/api/src/application/identity-rate-limit.ts` | How many accounts one address may create in an hour. A value that does not parse falls back to the default rather than switching the throttle off. |
 | `NO_WAVE_BUILD_VERSION` | runtime | `apps/api/package.json` `version` | no | `apps/api/src/infrastructure/service-version.ts` | Optional build/release version token reported by `GET /api/health` when overriding the API package version. Malformed values fall back to the package version. |
-| `AUTH_IDENTITY_BASE_URL` | runtime | empty | no | `apps/api/src/application/identity-mailer.ts` | The public origin of the identity pages, used to build recovery and verification links before they are encrypted into the outbox. |
+| `AUTH_IDENTITY_BASE_URL` | runtime | empty | no | `apps/api/src/application/identity-mailer.ts`, `apps/api/src/application/newsletter-studio-service.ts` | The public origin of the identity pages, used to build recovery and verification links before they are encrypted into the outbox. |
 | `AUTH_IDENTITY_MAIL_ENCRYPTION_KEY` | runtime | derived from `AUTH_JWT_SECRET` | no | `apps/api/src/security/identity-mail-link.ts` | Optional dedicated 32+ byte secret for encrypting bearer links in the outbox and provider-migration journal; API and worker/drain must share it, and pending events must be drained before rotation. |
 
 ## Client address
@@ -88,11 +88,11 @@ process reads has to be in it, commented or not.
 | Variable | Scope | Default | Required | Read by | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `MAIL_ENABLED` | runtime | off | no | `apps/api/src/application/mail-switch.ts`, `apps/web-rr/app/lib/runtime.ts`, `packages/web-ui/src/lib/mail-feature.ts` | The switch for every feature that would put mail in somebody's inbox. Only `true`, `1`, `yes` and `on` switch it on; anything else means off. |
-| `MAIL_SMTP_HOST` | runtime | unset | conditional | `apps/api/src/application/identity-mailer.ts`, `apps/api/src/infrastructure/mail/mail-provider-resolver.ts` | The submission relay. Together with `MAIL_FROM` it is what makes a relay configuration exist at all. |
-| `MAIL_SMTP_PORT` | runtime | `465` for `implicit`, otherwise `587` | no | `apps/api/src/application/identity-mailer.ts` | The relay port. |
-| `MAIL_SMTP_SECURITY` | runtime | `starttls` | no | `apps/api/src/application/identity-mailer.ts` | `starttls`, `implicit` or `none`. An unknown value falls back to `starttls`, because a typo must not quietly turn TLS off. |
-| `MAIL_SMTP_USER` | runtime | unset | no | `apps/api/src/application/identity-mailer.ts` | The relay account name. |
-| `MAIL_SMTP_PASSWORD` | runtime | unset | no | `apps/api/src/application/identity-mailer.ts` | The relay account password. |
+| `MAIL_SMTP_HOST` | runtime | unset | conditional | `apps/api/src/application/identity-mailer.ts`, `apps/api/src/application/newsletter-studio-service.ts`, `apps/api/src/infrastructure/mail/mail-provider-resolver.ts` | The submission relay. Together with `MAIL_FROM` it is what makes a relay configuration exist at all. |
+| `MAIL_SMTP_PORT` | runtime | `465` for `implicit`, otherwise `587` | no | `apps/api/src/application/identity-mailer.ts`, `apps/api/src/application/newsletter-studio-service.ts` | The relay port. |
+| `MAIL_SMTP_SECURITY` | runtime | `starttls` | no | `apps/api/src/application/identity-mailer.ts`, `apps/api/src/application/newsletter-studio-service.ts` | `starttls`, `implicit` or `none`. An unknown value falls back to `starttls`, because a typo must not quietly turn TLS off. |
+| `MAIL_SMTP_USER` | runtime | unset | no | `apps/api/src/application/identity-mailer.ts`, `apps/api/src/application/newsletter-studio-service.ts` | The relay account name. |
+| `MAIL_SMTP_PASSWORD` | runtime | unset | no | `apps/api/src/application/identity-mailer.ts`, `apps/api/src/application/newsletter-studio-service.ts` | The relay account password. |
 | `MAIL_SMTP_TIMEOUT_MS` | runtime | the transport's own default | no | `apps/api/src/application/identity-mailer.ts` | How long one SMTP exchange may take. Capped at 60000 ms. |
 | `MAIL_SMTP_DELIVERY_DEADLINE_MS` | runtime | the transport's own default | no | `apps/api/src/application/identity-mailer.ts` | The whole-delivery deadline for one message. Capped at 10000 ms. |
 | `MAIL_FROM` | runtime | unset | conditional | `apps/api/src/application/identity-mailer.ts`, `apps/api/src/infrastructure/mail/mail-provider-resolver.ts` | The sender address. Without it no relay configuration exists. |
@@ -104,6 +104,18 @@ process reads has to be in it, commented or not.
 | `MAIL_BREVO_KEY_STYLE` | runtime | `api-key` | no | `apps/api/src/infrastructure/mail/mail-provider-resolver.ts` | How Brevo's key is presented: `api-key` or `bearer`. An unknown value falls back to `api-key`. |
 | `MAIL_PROVIDER_TIMEOUT_MS` | runtime | the transport's own default | no | `apps/api/src/infrastructure/mail/mail-provider-resolver.ts` | How long one provider request may take. A value that is not a whole number of milliseconds is ignored rather than passed on. Capped at 60000 ms. |
 | `MAIL_PROVIDER_ENDPOINT` | runtime | the provider's own endpoint | no | `apps/api/src/infrastructure/mail/mail-provider-resolver.ts` | Where the chosen provider's request goes. Needed for SendGrid's EU region (`https://api.eu.sendgrid.com/v3/mail/send`) or a gateway in front of the provider. Must be an absolute `https:` URL; plain `http:` is accepted only on a loopback host, for a local relay. Credentials, a query string and a fragment are refused. |
+
+## Newsletter studio and webhooks
+
+| Variable | Scope | Default | Required | Read by | Purpose |
+| --- | --- | --- | --- | --- | --- |
+| `NEWSLETTER_PUBLIC_BASE_URL` | runtime | falls back to `AUTH_IDENTITY_BASE_URL`, then `SITE_URL` | no | `apps/api/src/application/newsletter-studio-service.ts` | Trusted public origin used to construct Double Opt-In confirmation URLs and RFC 8058 unsubscribe URLs. |
+| `NEWSLETTER_OUTBOX_ENCRYPTION_KEY` | runtime | derived from `AUTH_JWT_SECRET` | no | `apps/api/src/application/newsletter-studio-service.ts` | Optional dedicated secret used to derive the AES-256-GCM key that encrypts confirmation URLs in `newsletter_opt_in_outbox`. |
+| `NEWSLETTER_WEBHOOK_SECRET` | runtime | unset | conditional | `apps/api/src/application/newsletter-webhook-verifier.ts` | Shared fallback HMAC signing secret for inbound newsletter delivery webhooks when a provider-specific secret is unset. |
+| `NEWSLETTER_WEBHOOK_SECRET_RESEND` | runtime | unset | conditional | `apps/api/src/application/newsletter-webhook-verifier.ts` | Resend/Svix signing secret used to verify `POST /api/v1/newsletter/webhooks/resend` signatures. |
+| `NEWSLETTER_WEBHOOK_SECRET_SENDGRID` | runtime | unset | conditional | `apps/api/src/application/newsletter-webhook-verifier.ts` | SendGrid HMAC signing secret used to verify `POST /api/v1/newsletter/webhooks/sendgrid` signatures. |
+| `NEWSLETTER_WEBHOOK_SECRET_BREVO` | runtime | unset | conditional | `apps/api/src/application/newsletter-webhook-verifier.ts` | Brevo HMAC signing secret used to verify `POST /api/v1/newsletter/webhooks/brevo` signatures. |
+| `NEWSLETTER_WEBHOOK_SECRET_SMTP` | runtime | unset | conditional | `apps/api/src/application/newsletter-webhook-verifier.ts` | Custom SMTP relay HMAC signing secret used to verify `POST /api/v1/newsletter/webhooks/smtp` signatures. |
 
 ## Media storage
 
@@ -186,7 +198,7 @@ process reads has to be in it, commented or not.
 
 | Variable | Scope | Default | Required | Read by | Purpose |
 | --- | --- | --- | --- | --- | --- |
-| `SITE_URL` | runtime | `https://example.invalid` | no | `apps/web-rr/app/lib/runtime.ts` | The public origin of the site. Canonical URLs, hreflang alternates, sitemap entries and the links inside account mail are built from it. |
+| `SITE_URL` | runtime | `https://example.invalid` | no | `apps/api/src/application/newsletter-studio-service.ts`, `apps/web-rr/app/lib/runtime.ts` | The public origin of the site. Canonical URLs, hreflang alternates, sitemap entries and the links inside account mail are built from it. |
 | `API_BASE_URL` | runtime | unset | conditional | `apps/web-rr/app/lib/runtime.ts` | The API origin the Web server talks to. Takes precedence over `API_SERVICE_URL`. |
 | `API_SERVICE_URL` | runtime | unset | conditional | `apps/web-rr/app/lib/runtime.ts` | The API origin, used when `API_BASE_URL` is not set. |
 | `API_TIMEOUT_MS` | runtime | `10000` | no | `apps/web-rr/app/lib/runtime.ts` | The budget for every API call the Web server makes. A value outside 1–120000 is refused rather than clamped. |

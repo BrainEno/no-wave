@@ -98,7 +98,7 @@ function normalizeWebhookEventType(raw: unknown): ProviderWebhookEventType | nul
 const NEWSLETTER_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object.freeze({
   "me.newsletter.studio": async (ctx: RestRouteContext): Promise<void> => {
     const { request, response, url, services, env, newsletterStudio } = ctx;
-    if (!services || !newsletterStudio) {
+    if (!services) {
       sendUnavailable(response);
       return;
     }
@@ -106,6 +106,10 @@ const NEWSLETTER_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Ob
       const actorId = await authenticatedActorId(request, services, env);
       if (!actorId) {
         sendUnauthenticated(response);
+        return;
+      }
+      if (!newsletterStudio) {
+        sendUnavailable(response);
         return;
       }
       const publicationId = url.searchParams.get("publicationId") ?? undefined;
@@ -127,13 +131,17 @@ const NEWSLETTER_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Ob
 
   "me.newsletter.drafts": async (ctx: RestRouteContext): Promise<void> => {
     const { request, response, services, env, newsletterStudio } = ctx;
-    if (!services || !newsletterStudio) {
+    if (!services) {
       sendUnavailable(response);
       return;
     }
     try {
       const actorId = await authenticatedWriteActor(request, response, services, env);
       if (!actorId) return;
+      if (!newsletterStudio) {
+        sendUnavailable(response);
+        return;
+      }
       const parsed = await readJsonObject(request);
       if (!parsed.ok) {
         sendJsonBodyError(response, request, parsed);
@@ -170,13 +178,17 @@ const NEWSLETTER_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Ob
 
   "me.newsletter.campaigns": async (ctx: RestRouteContext): Promise<void> => {
     const { request, response, services, env, newsletterStudio } = ctx;
-    if (!services || !newsletterStudio) {
+    if (!services) {
       sendUnavailable(response);
       return;
     }
     try {
       const actorId = await authenticatedWriteActor(request, response, services, env);
       if (!actorId) return;
+      if (!newsletterStudio) {
+        sendUnavailable(response);
+        return;
+      }
       const parsed = await readJsonObject(request);
       if (!parsed.ok) {
         sendJsonBodyError(response, request, parsed);
@@ -209,13 +221,17 @@ const NEWSLETTER_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Ob
 
   "me.newsletter.dispatch": async (ctx: RestRouteContext): Promise<void> => {
     const { request, response, services, env, newsletterStudio } = ctx;
-    if (!services || !newsletterStudio) {
+    if (!services) {
       sendUnavailable(response);
       return;
     }
     try {
       const actorId = await authenticatedWriteActor(request, response, services, env);
       if (!actorId) return;
+      if (!newsletterStudio) {
+        sendUnavailable(response);
+        return;
+      }
       const parsed = await readJsonObject(request);
       const publicationId = parsed.ok ? asOptionalString(parsed.value.publicationId) : undefined;
       const result = await newsletterStudio.dispatchPendingForUser({
@@ -236,13 +252,17 @@ const NEWSLETTER_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Ob
 
   "me.newsletter.calendar": async (ctx: RestRouteContext): Promise<void> => {
     const { request, response, services, env, newsletterStudio } = ctx;
-    if (!services || !newsletterStudio) {
+    if (!services) {
       sendUnavailable(response);
       return;
     }
     try {
       const actorId = await authenticatedWriteActor(request, response, services, env);
       if (!actorId) return;
+      if (!newsletterStudio) {
+        sendUnavailable(response);
+        return;
+      }
       const parsed = await readJsonObject(request);
       if (!parsed.ok) {
         sendJsonBodyError(response, request, parsed);
@@ -280,13 +300,17 @@ const NEWSLETTER_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Ob
 
   "me.newsletter.calendar.item": async (ctx: RestRouteContext): Promise<void> => {
     const { request, response, url, services, env, routeParams, newsletterStudio } = ctx;
-    if (!services || !newsletterStudio) {
+    if (!services) {
       sendUnavailable(response);
       return;
     }
     try {
       const actorId = await authenticatedWriteActor(request, response, services, env);
       if (!actorId) return;
+      if (!newsletterStudio) {
+        sendUnavailable(response);
+        return;
+      }
       const eventId = routeParams.eventId?.trim();
       if (!eventId) {
         sendBadInput(response, "Missing eventId.");

@@ -194,7 +194,7 @@ export function resolveNewsletterMailTransportFromEnv(
           ? "none"
           : "starttls";
     const user = (env.MAIL_SMTP_USER ?? "").trim();
-    const password = (env.MAIL_SMTP_PASS ?? "").trim();
+    const password = (env.MAIL_SMTP_PASSWORD ?? "").trim();
     const smtpProvider = createSmtpMailProvider({
       config: {
         host,
@@ -234,11 +234,11 @@ export function resolveNewsletterMailTransportFromEnv(
   };
 }
 
-function deriveEncryptionKey(secret?: string): Buffer {
+function deriveEncryptionKey(secret?: string, env: NodeJS.ProcessEnv = process.env): Buffer {
   const material =
     (secret && secret.trim().length > 0 ? secret.trim() : null) ??
-    (process.env.NEWSLETTER_OUTBOX_ENCRYPTION_KEY?.trim() || null) ??
-    (process.env.AUTH_TOKEN_SECRET?.trim() || null) ??
+    (env.NEWSLETTER_OUTBOX_ENCRYPTION_KEY?.trim() || null) ??
+    (env.AUTH_JWT_SECRET?.trim() || null) ??
     "no-wave-dev-ephemeral-opt-in-outbox-key";
   return createHash("sha256").update(`nowave:newsletter:optin:v1:${material}`, "utf8").digest();
 }
@@ -362,7 +362,7 @@ export class NewsletterStudioService {
     this.publicBaseUrl = (
       options.publicBaseUrl ?? resolveTrustedPublicBaseUrl(options.env)
     ).replace(/\/+$/, "");
-    this.encryptionKey = deriveEncryptionKey(options.encryptionSecret);
+    this.encryptionKey = deriveEncryptionKey(options.encryptionSecret, options.env);
     this.orchestrator = new NewsletterOrchestratorService({
       store: options.store,
       transport: this.transport,

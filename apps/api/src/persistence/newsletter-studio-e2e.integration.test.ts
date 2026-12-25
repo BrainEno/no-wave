@@ -89,7 +89,11 @@ test("SQLite full 14-step Newsletter lifecycle with real file-backed restart & s
     assert.equal(fakeTransport.sent.length, 1);
     const optInEmail = fakeTransport.sent[0]!;
     assert.equal(optInEmail.message.to, "reader@example.com");
-    assert.ok(optInEmail.message.html.includes("https://nowave.example/newsletter/confirm"));
+    const htmlHrefMatch = optInEmail.message.html.match(/href="(https:\/\/[^"]+)"/);
+    assert.ok(htmlHrefMatch?.[1], "Confirmation HTML must contain an https confirmation link");
+    const parsedConfirmUrl = new URL(htmlHrefMatch[1]);
+    assert.equal(parsedConfirmUrl.origin, "https://nowave.example");
+    assert.equal(parsedConfirmUrl.pathname, "/newsletter/confirm");
     const optInToken = extractTokenFromUrl(optInEmail.message.text);
 
     // Verify raw opt-in token does NOT appear anywhere in DB rows
