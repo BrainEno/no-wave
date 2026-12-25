@@ -6,6 +6,7 @@
  * closes the Newsletter SQLite/PostgreSQL stores alongside core persistence.
  */
 
+import { existsSync } from "node:fs";
 import { NewsletterStudioService } from "../application/newsletter-studio-service.ts";
 import {
   createPostgresNewsletterStore,
@@ -28,6 +29,21 @@ export interface NewsletterStudioRuntime {
   readonly close: () => Promise<void> | void;
 }
 
+const attachedServices = new WeakMap<NodeJS.ProcessEnv, NewsletterStudioService>();
+
+export function attachNewsletterStudio(
+  env: NodeJS.ProcessEnv,
+  service: NewsletterStudioService,
+): void {
+  attachedServices.set(env, service);
+}
+
+export function getAttachedNewsletterStudio(
+  env: NodeJS.ProcessEnv,
+): NewsletterStudioService | null {
+  return attachedServices.get(env) ?? null;
+}
+
 export async function createNewsletterStudioRuntime({
   env = process.env,
   provider,
@@ -39,9 +55,10 @@ export async function createNewsletterStudioRuntime({
 
   if (resolvedProvider === "sqlite") {
     const filename = resolveSqliteDatabasePath({ env });
-    if (filename === ":memory:") {
+    if (filename === ":memory:" || !existsSync(filename)) {
       // An independent `:memory:` connection would not share tables with the
-      // primary runtime connection; tests using `:memory:` inject the service directly.
+      // primary runtime connection, and absent SQLite files belong to in-memory
+      // test harnesses that inject the service via `attachNewsletterStudio`.
       return null;
     }
     const { createSqliteClient } = await import("../persistence/sqlite.ts");

@@ -12,6 +12,11 @@ import { REST_ROUTE_GROUPS } from "./routes/index.ts";
 import { createNotionJobService } from "../../application/notion-job-service.ts";
 import type { SocialObservability } from "../../infrastructure/social-observability.ts";
 import type { NewsletterStudioService } from "../../application/newsletter-studio-service.ts";
+import {
+  createNewsletterStudioRuntime,
+  getAttachedNewsletterStudio,
+  type NewsletterStudioRuntime,
+} from "../../infrastructure/newsletter-studio-runtime.ts";
 import type { RestRouteContext } from "./routes/context.ts";
 import { hasDuplicateQueryParameters, NO_ROUTE_PARAMS, sendBadInput, sendJson, type MediaAssetsPort, type RestServices } from "./http.ts";
 
@@ -119,6 +124,20 @@ export function createRestHandler({
   const rateLimiter = rateLimitStore
     ? createRateLimitService({ store: rateLimitStore, env, onBackgroundFailure })
     : null;
+  let lazyNewsletterRuntime: Promise<NewsletterStudioRuntime | null> | null = null;
+  const resolveNewsletterStudio = async (routeId: string | null): Promise<NewsletterStudioService | null> => {
+    if (newsletterStudio) return newsletterStudio;
+    const attached = getAttachedNewsletterStudio(env);
+    if (attached) return attached;
+    if (!services || !routeId || (!routeId.startsWith("newsletter.") && !routeId.startsWith("me.newsletter."))) {
+      return null;
+    }
+    if (!lazyNewsletterRuntime) {
+      lazyNewsletterRuntime = createNewsletterStudioRuntime({ env }).catch(() => null);
+    }
+    const runtime = await lazyNewsletterRuntime;
+    return runtime?.service ?? null;
+  };
 
   const handleRest = async function handleRest(request: IncomingMessage, response: ServerResponse): Promise<boolean> {
     let url = new URL(request.url ?? "/", "http://localhost");
@@ -162,11 +181,14 @@ export function createRestHandler({
       return true;
     }
 
+    const matchedRouteId = route.kind === "matched" ? route.id : null;
+    const resolvedNewsletterStudio = await resolveNewsletterStudio(matchedRouteId);
+
     const context: RestRouteContext = Object.freeze({
       request,
       response,
       url,
-      routeId: route.kind === "matched" ? route.id : null,
+      routeId: matchedRouteId,
       routeParams: route.kind === "matched" ? route.params : NO_ROUTE_PARAMS,
       clientAddress: resolveClientAddress(request),
       services,
@@ -178,7 +200,7 @@ export function createRestHandler({
       identity,
       rateLimiter,
       socialObservability,
-      newsletterStudio,
+      newsletterStudio: resolvedNewsletterStudio,
     });
 
     const isCollectionRead = request.method === "GET" && route.kind === "matched" && COLLECTION_READS.has(route.id);

@@ -6,12 +6,10 @@ import { configureJsonCollectionOutput, jsonCollectionOutputSettings } from "./t
 import { createApplicationServices } from "./application/services.ts";
 import { assertPersistenceAdapter, type PersistenceAdapterContract } from "./application/persistence-ports.ts";
 import { createPersistenceRuntime, describePersistenceRuntime } from "./infrastructure/persistence-runtime.ts";
-import { createNewsletterStudioRuntime, type NewsletterStudioRuntime } from "./infrastructure/newsletter-studio-runtime.ts";
 import { describeRuntimeIdentity, runtimeIdentityLogEvent } from "./infrastructure/runtime-identity.ts";
 import { sqliteRuntimeLogEvent } from "./infrastructure/runtime-sqlite.ts";
 import { createHttpObservability, writeStructuredLog } from "./infrastructure/http-observability.ts";
 import { createSocialObservability, type SocialObservability } from "./infrastructure/social-observability.ts";
-import type { NewsletterStudioService } from "./application/newsletter-studio-service.ts";
 import { flushOutput } from "./infrastructure/process-output.ts";
 import { redactDiagnostic, secretValues } from "./infrastructure/log-redaction.ts";
 import { createMediaAssetService } from "./application/media-assets.ts";
@@ -42,7 +40,6 @@ export function createApiServer({
   observability: suppliedObservability = null,
   socialObservability: suppliedSocialObservability = null,
   mediaAssets = null,
-  newsletterStudio = null,
   notionWorker: suppliedNotionWorker = null,
   copyNotionImage,
 }: {
@@ -53,7 +50,6 @@ export function createApiServer({
   observability?: ReturnType<typeof createHttpObservability> | null;
   socialObservability?: SocialObservability | null;
   mediaAssets?: ReturnType<typeof createMediaAssetService> | null;
-  newsletterStudio?: NewsletterStudioService | null;
   notionWorker?: NotionImportWorker | null;
   copyNotionImage?: NotionJobImageCopier;
 } = {}) {
@@ -138,7 +134,6 @@ export function createApiServer({
     onRouteMatched: (request, routeId) => observations.get(request)?.assignRoute(routeId),
     onNotionJobEnqueued: () => notionWorker?.notify(),
     socialObservability,
-    newsletterStudio,
   });
 
   const readiness = createApiReadiness({ services, env });
@@ -301,7 +296,6 @@ export async function runApiProcess(env: NodeJS.ProcessEnv = process.env): Promi
   const shutdown = shutdownSettings(env);
   type Runtime = Awaited<ReturnType<typeof createPersistenceRuntime>>;
   let runtime: Runtime | null = null;
-  let newsletterRuntime: NewsletterStudioRuntime | null = null;
   let acquisition: Promise<Runtime> | null = null;
   let acquisitionFailed = false;
   let mediaStorage: ReturnType<typeof createMediaObjectStorage> = null;
@@ -315,7 +309,7 @@ export async function runApiProcess(env: NodeJS.ProcessEnv = process.env): Promi
     if (stopPromise) return stopPromise;
     cancelStartupDeadline();
     if (server) {
-      stopPromise = shutdownApiServer(server, { closePersistence: async () => { try { await newsletterRuntime?.close(); } finally { await runtime?.close(); } }, closeMedia: () => mediaStorage?.close(), signal });
+      stopPromise = shutdownApiServer(server, { closePersistence: () => runtime!.close(), closeMedia: () => mediaStorage?.close(), signal });
     } else {
       // A signal can arrive before the provider returns its teardown function.
       // Allow acquisition only the drain share, then reserve time for closing
@@ -374,8 +368,7 @@ export async function runApiProcess(env: NodeJS.ProcessEnv = process.env): Promi
     if (termination) return await termination;
     const port = Number(env.PORT ?? 4000);
     const host = env.HOST ?? "0.0.0.0";
-    newsletterRuntime = await createNewsletterStudioRuntime({ env, provider: acquired.provider });
-    server = createApiServer({ env, applicationServices: services, observability, mediaAssets, newsletterStudio: newsletterRuntime?.service ?? null });
+    server = createApiServer({ env, applicationServices: services, observability, mediaAssets });
     const running = server;
     await new Promise<void>((resolve, reject) => {
       const error = (failure: Error) => { running.off("listening", listening); reject(failure); };

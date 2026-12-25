@@ -8,6 +8,7 @@ import test from "node:test";
 import { FakeNewsletterMailTransport } from "./application/newsletter-mail-transport.ts";
 import { NewsletterStudioService } from "./application/newsletter-studio-service.ts";
 import { signSvixPayload } from "./application/newsletter-webhook-verifier.ts";
+import { attachNewsletterStudio } from "./infrastructure/newsletter-studio-runtime.ts";
 import { createSqliteNewsletterStore } from "./persistence/newsletter-store.ts";
 import { createSqliteNewsletterStudioStore } from "./persistence/newsletter-studio-store.ts";
 import { createSqliteStore } from "./persistence/sqlite-store.ts";
@@ -39,7 +40,8 @@ async function withNewsletterApiServer(
     encryptionSecret: "http-server-test-secret",
     env,
   });
-  const server = createApiServer({ env, store, newsletterStudio });
+  attachNewsletterStudio(env, newsletterStudio);
+  const server = createApiServer({ env, store });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   const addr = server.address();
   assert.ok(addr && typeof addr === "object");
