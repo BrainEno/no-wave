@@ -28,23 +28,35 @@ function querySubscriberStatus(
 function seedKnownOptInToken(params: {
   databasePath: string;
   email: string;
+  publicationId?: string;
   rawToken: string;
   expiresAtIso: string;
 }): void {
   const db = new DatabaseSync(params.databasePath);
   try {
-    const sub = db
-      .prepare("SELECT id FROM newsletter_subscribers WHERE email = ?")
-      .get(params.email) as { id: string } | undefined;
+    const sub = params.publicationId
+      ? (db
+          .prepare(
+            "SELECT id, publication_id FROM newsletter_subscribers WHERE email = ? AND publication_id = ?",
+          )
+          .get(params.email, params.publicationId) as
+          { id: string; publication_id: string } | undefined)
+      : (db
+          .prepare(
+            "SELECT id, publication_id FROM newsletter_subscribers WHERE email = ?",
+          )
+          .get(params.email) as
+          { id: string; publication_id: string } | undefined);
     if (!sub) throw new Error(`Subscriber ${params.email} not found in DB.`);
     const nowIso = new Date().toISOString();
     db.prepare(
       `INSERT INTO newsletter_subscription_tokens
-         (id, subscriber_id, token_hash, purpose, expires_at, consumed_at, created_at)
-       VALUES (?, ?, ?, 'opt_in', ?, NULL, ?)`,
+         (id, subscriber_id, publication_id, token_hash, purpose, expires_at, consumed_at, created_at)
+       VALUES (?, ?, ?, ?, 'opt_in', ?, NULL, ?)`,
     ).run(
       `tok_e2e_${randomUUID()}`,
       sub.id,
+      sub.publication_id,
       sha256Hex(params.rawToken),
       params.expiresAtIso,
       nowIso,
