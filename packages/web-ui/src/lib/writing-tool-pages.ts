@@ -12,6 +12,31 @@ export const DEEP_WRITING_TOOLS = [
     hint: "作品产能、多语对照、发稿体检与连载辑录",
   },
   {
+    href: "/write/issues",
+    label: "期刊编纂与 EPUB",
+    hint: "编排期刊合集、校验 ISBN/ISSN 并导出 EPUB 3.3 与印刷单行本",
+  },
+  {
+    href: "/write/proofread",
+    label: "修订校对台",
+    hint: "段落/行内红线比对、双语体例检查与边注签发",
+  },
+  {
+    href: "/write/newsletter",
+    label: "通讯与排期",
+    hint: "邮件通讯双轨渲染、投递健康监控与编辑日历导出",
+  },
+  {
+    href: "/write/submissions",
+    label: "投稿与双盲审稿",
+    hint: "稿件脱敏盲审、多审稿人共识与连载发布规划",
+  },
+  {
+    href: "/write/translate",
+    label: "双语译校与引文工坊",
+    hint: "中英平行对齐、TMX 导出、术语脚注审计与学术引文",
+  },
+  {
     href: "/write/overlap",
     label: "段落审阅",
     hint: "在备份中找出重复与近似的段落",

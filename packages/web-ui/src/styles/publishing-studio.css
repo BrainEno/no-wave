@@ -1,0 +1,225 @@
+/* No Wave · Issue & Anthology Publishing Studio */
+.nw-pub-studio {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: var(--space-8) var(--space-4) var(--space-14);
+  display: grid;
+  gap: var(--space-6);
+}
+
+.nw-pub-header {
+  border-bottom: 1px solid var(--line-2);
+  padding-bottom: var(--space-5);
+}
+
+.nw-pub-title {
+  margin: var(--space-2) 0;
+  font-family: var(--f-zh);
+  font-size: clamp(1.75rem, 3vw, 2.5rem);
+  line-height: 1.2;
+  color: var(--ink);
+}
+
+.nw-pub-lead {
+  margin: 0;
+  color: var(--t2);
+  max-width: 68ch;
+}
+
+.nw-pub-card {
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: var(--space-5);
+  display: grid;
+  gap: var(--space-4);
+}
+
+.nw-pub-section-title {
+  margin: 0;
+  font-family: var(--f-zh);
+  font-size: 1.2rem;
+  color: var(--ink);
+}
+
+.nw-pub-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-4);
+}
+
+.nw-pub-textareas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--space-4);
+}
+
+.nw-pub-field {
+  display: grid;
+  gap: var(--space-1);
+  font-size: 0.9rem;
+  color: var(--t2);
+}
+
+.nw-pub-field input,
+.nw-pub-field select,
+.nw-pub-field textarea {
+  background: var(--field);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+  color: var(--ink);
+}
+
+.nw-pub-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: var(--space-5);
+}
+
+.nw-pub-pane {
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+}
+
+.nw-pub-pane-title {
+  margin: 0;
+  font-size: 1rem;
+  font-family: var(--f-ss);
+  color: var(--ink);
+}
+
+.nw-pub-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.nw-pub-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.nw-pub-row-info {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.nw-pub-row-actions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.nw-pub-inline-select select {
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  padding: var(--space-1) var(--space-2);
+  font-size: 0.85rem;
+}
+
+.nw-pub-audit-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.nw-pub-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.nw-pub-kpis > div {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+}
+
+.nw-pub-kpis dt {
+  font-size: 0.8rem;
+  color: var(--t2);
+}
+
+.nw-pub-kpis dd {
+  margin: var(--space-1) 0 0;
+  font-size: 1.35rem;
+  font-family: var(--f-mono);
+  color: var(--ink);
+}
+
+.nw-pub-findings {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-2);
+  color: var(--accent-text);
+}
+
+.nw-pub-export-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.nw-pub-btn-primary,
+.nw-pub-btn,
+.nw-pub-btn-ghost,
+.nw-pub-btn-danger {
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-2);
+  font-size: 0.9rem;
+  font-family: var(--f-ss);
+}
+
+.nw-pub-btn-primary {
+  background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
+}
+
+.nw-pub-btn {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.nw-pub-btn-ghost {
+  background: transparent;
+  color: var(--t2);
+}
+
+.nw-pub-btn-danger {
+  background: transparent;
+  color: var(--accent-text);
+  border-color: var(--accent-text);
+}
+
+.nw-pub-status {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--ok);
+}
+
+.nw-pub-error {
+  padding: var(--space-3);
+  border: 1px solid var(--accent-text);
+  border-radius: var(--radius-sm);
+  color: var(--accent-text);
+  display: grid;
+  gap: var(--space-2);
+}

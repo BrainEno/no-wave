@@ -1,0 +1,386 @@
+/* Parallel Translation, Glossary, Stylometry & Citation Studio */
+
+.nw-salon {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding-block: var(--space-8) var(--space-12);
+  color: var(--ink);
+  font-family: var(--f-body);
+}
+
+.nw-salon-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: var(--space-6);
+}
+
+.nw-salon-eyebrow {
+  margin: 0;
+  font-family: var(--f-mono);
+  font-size: 0.78rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+
+.nw-salon-title {
+  margin: 0;
+  font-family: var(--f-sf);
+  font-size: clamp(1.75rem, 3vw, 2.4rem);
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.nw-salon-subtitle {
+  margin: 0;
+  max-width: 68ch;
+  color: var(--t2);
+  line-height: 1.65;
+}
+
+.nw-salon-tabs,
+.nw-salon-style-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.nw-salon-tab {
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--paper-2);
+  color: var(--t2);
+  font-family: var(--f-ss);
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: border-color 160ms var(--ease-out), color 160ms var(--ease-out), background-color 160ms var(--ease-out);
+}
+
+.nw-salon-tab--active {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.nw-salon-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.nw-salon-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
+}
+
+.nw-salon-metric {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper-2);
+}
+
+.nw-salon-metric-label {
+  font-size: 0.8rem;
+  color: var(--t2);
+}
+
+.nw-salon-metric-value {
+  font-family: var(--f-mono);
+  font-size: 1.35rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.nw-salon-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.nw-salon-dual-editor,
+.nw-salon-split {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: var(--space-5);
+}
+
+.nw-salon-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.nw-salon-field--inline {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.nw-salon-label {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.nw-salon-hint {
+  font-size: 0.8rem;
+  color: var(--t2);
+}
+
+.nw-salon-input,
+.nw-salon-textarea {
+  width: 100%;
+  padding: var(--space-3);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--field);
+  color: var(--ink);
+  font-family: var(--f-body);
+  font-size: 0.95rem;
+  line-height: 1.6;
+}
+
+.nw-salon-input--compact {
+  width: 6.5rem;
+}
+
+.nw-salon-btn {
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--paper-2);
+  color: var(--ink);
+  font-family: var(--f-ss);
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.nw-salon-btn--primary {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.nw-salon-btn--ghost {
+  background: transparent;
+  color: var(--t2);
+}
+
+.nw-salon-beads {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.nw-salon-bead {
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper-2);
+}
+
+.nw-salon-bead--drift {
+  border-color: var(--red);
+}
+
+.nw-salon-bead-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.nw-salon-bead-index {
+  font-family: var(--f-mono);
+  font-size: 0.8rem;
+  color: var(--t2);
+}
+
+.nw-salon-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-pill);
+  font-family: var(--f-mono);
+  font-size: 0.75rem;
+  color: var(--t2);
+  background: var(--wash);
+}
+
+.nw-salon-pill--warn {
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.nw-salon-bead-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--space-5);
+}
+
+.nw-salon-bead-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.nw-salon-para {
+  margin: 0;
+  line-height: 1.7;
+}
+
+.nw-salon-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper-2);
+}
+
+.nw-salon-section-title {
+  margin: 0;
+  font-family: var(--f-sf);
+  font-size: 1.25rem;
+  font-weight: 500;
+}
+
+.nw-salon-subsection-title {
+  margin: 0;
+  font-family: var(--f-ss);
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--t2);
+}
+
+.nw-salon-term-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.nw-salon-term-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--paper);
+}
+
+.nw-salon-term-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.nw-salon-term-arrow {
+  color: var(--t2);
+}
+
+.nw-salon-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: var(--space-3);
+}
+
+.nw-salon-ok {
+  margin: 0;
+  color: var(--ok);
+  font-size: 0.9rem;
+}
+
+.nw-salon-warn-text {
+  margin: 0;
+  color: var(--red);
+  font-size: 0.9rem;
+}
+
+.nw-salon-violations {
+  margin: 0;
+  padding-left: var(--space-5);
+  color: var(--red);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.nw-salon-violation-item {
+  line-height: 1.5;
+}
+
+.nw-salon-dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.nw-salon-dl dt {
+  color: var(--t2);
+}
+
+.nw-salon-dl dd {
+  margin: 0;
+  font-family: var(--f-mono);
+}
+
+.nw-salon-cadence-banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-4);
+  border-left: 3px solid var(--or);
+  background: var(--paper-2);
+}
+
+.nw-salon-cadence-value {
+  font-family: var(--f-sf);
+  font-size: 1.3rem;
+}
+
+.nw-salon-code-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper-2);
+}
+
+.nw-salon-pre {
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-xs);
+  background: var(--paper);
+  font-family: var(--f-mono);
+  font-size: 0.85rem;
+  line-height: 1.6;
+  overflow-x: auto;
+  white-space: pre-wrap;
+}
+
+.nw-salon-empty {
+  margin: 0;
+  color: var(--t2);
+}

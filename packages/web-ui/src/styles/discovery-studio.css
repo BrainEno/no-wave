@@ -1,0 +1,297 @@
+/* No Wave · Literary Discovery, BM25+ Search & Reading Trails */
+.nw-discover-shell {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--space-8) var(--space-4) var(--space-14);
+  display: grid;
+  gap: var(--space-5);
+}
+
+.nw-discover-header {
+  border-bottom: 1px solid var(--line-2);
+  padding-bottom: var(--space-5);
+}
+
+.nw-discover-kicker {
+  margin: 0;
+  font-size: 0.78rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+  font-family: var(--f-ss);
+}
+
+.nw-discover-title {
+  margin: var(--space-2) 0;
+  font-family: var(--f-zh);
+  font-size: clamp(1.8rem, 3vw, 2.5rem);
+  line-height: 1.2;
+}
+
+.nw-discover-subtitle {
+  margin: 0;
+  color: var(--t2);
+  max-width: 70ch;
+}
+
+.nw-discover-searchbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.nw-discover-input {
+  flex: 1 1 320px;
+  background: var(--field);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3) var(--space-4);
+  font-size: 1rem;
+}
+
+.nw-discover-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 0.9rem;
+  color: var(--t2);
+}
+
+.nw-discover-sort select {
+  background: var(--field);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+}
+
+.nw-discover-syntax-hint {
+  margin: 0;
+  font-size: 0.85rem;
+  font-family: var(--f-mono);
+  color: var(--t2);
+}
+
+.nw-discover-status {
+  display: flex;
+  gap: var(--space-2);
+  font-size: 0.9rem;
+  color: var(--t2);
+}
+
+.nw-discover-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--wash);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.nw-discover-grid {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 260px;
+  gap: var(--space-5);
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .nw-discover-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.nw-discover-facets,
+.nw-discover-related,
+.nw-discover-trails {
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  display: grid;
+  gap: var(--space-4);
+}
+
+.nw-discover-section-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-family: var(--f-zh);
+}
+
+.nw-discover-facet-group h3 {
+  margin: 0 0 var(--space-2);
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--t2);
+}
+
+.nw-discover-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.nw-discover-chip {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  padding: 2px var(--space-3);
+  font-size: 0.8rem;
+}
+
+.nw-discover-hit-list,
+.nw-discover-related-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.nw-discover-hit {
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  display: grid;
+  gap: var(--space-2);
+}
+
+.nw-discover-hit-active {
+  border-color: var(--accent-text);
+}
+
+.nw-discover-hit-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.nw-discover-hit-title,
+.nw-discover-related-title {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  font-family: var(--f-zh);
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.nw-discover-hit-lang {
+  font-family: var(--f-mono);
+  font-size: 0.75rem;
+  color: var(--t2);
+}
+
+.nw-discover-hit-meta {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: 0.85rem;
+  color: var(--t2);
+}
+
+.nw-discover-snippet {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.7;
+}
+
+.nw-discover-mark {
+  background: var(--wash);
+  color: var(--accent-text);
+  padding: 0 2px;
+}
+
+.nw-discover-hit-tags,
+.nw-discover-reason-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.nw-discover-tag,
+.nw-discover-reason-pill {
+  font-size: 0.78rem;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--paper);
+  color: var(--t2);
+}
+
+.nw-discover-trails-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.nw-discover-trail-tabs,
+.nw-discover-trail-actions,
+.nw-discover-trail-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.nw-discover-tab,
+.nw-discover-btn-ghost {
+  background: var(--paper);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+  font-size: 0.88rem;
+}
+
+.nw-discover-tab-active {
+  background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
+}
+
+.nw-discover-trail-stops {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-3);
+}
+
+.nw-discover-stop {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.nw-discover-stop-main p {
+  margin: var(--space-1) 0 0;
+  font-size: 0.9rem;
+  color: var(--t2);
+}
+
+.nw-discover-badge-done {
+  background: color-mix(in srgb, var(--ok) 18%, var(--paper));
+  color: var(--ok);
+  border: 1px solid var(--ok);
+  border-radius: var(--radius-pill);
+  padding: var(--space-1) var(--space-3);
+  font-size: 0.82rem;
+}
+
+.nw-discover-badge-locked {
+  font-size: 0.82rem;
+  color: var(--t2);
+}

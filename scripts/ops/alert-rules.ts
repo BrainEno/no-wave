@@ -45,6 +45,15 @@ export type TelemetrySnapshot = {
     commentMutations: number;
     commentErrors: number;
   };
+  publishing?: {
+    epubExportsTotal: number;
+    epubExportErrors: number;
+    searchQueriesTotal: number;
+    searchZeroResultCount: number;
+    activeSubmissionsCount: number;
+    slaBreachedSubmissionsCount: number;
+    newsletterCircuitBreakerTrips: number;
+  };
 };
 
 export type AlertRuleEvaluation = {
@@ -114,6 +123,15 @@ export function createHealthySnapshot(timestampMs: number): TelemetrySnapshot {
       socialGraphErrors: 0,
       commentMutations: 80,
       commentErrors: 0,
+    },
+    publishing: {
+      epubExportsTotal: 25,
+      epubExportErrors: 0,
+      searchQueriesTotal: 400,
+      searchZeroResultCount: 18,
+      activeSubmissionsCount: 30,
+      slaBreachedSubmissionsCount: 0,
+      newsletterCircuitBreakerTrips: 0,
     },
   };
 }
@@ -434,6 +452,114 @@ export const DEFAULT_ALERT_RULES: readonly AlertRule[] = [
         threshold: 5,
         unit: "%",
         summary: `Comment error rate ${ratePct.toFixed(2)}% (${social.commentErrors}/${social.commentMutations}).`,
+      };
+    },
+  },
+  {
+    id: "publishing_epub_export_error_rate",
+    title: "EPUB & Monograph Export Failure Rate Elevated",
+    severity: "ticket",
+    forSamples: 2,
+    resolveSamples: 2,
+    runbookRef:
+      "docs/operations/publishing-and-discovery-runbook.md#epub-export-failures",
+    evaluate: (snapshot) => {
+      const pub = snapshot.publishing;
+      if (!pub || pub.epubExportsTotal < 10) {
+        return {
+          breached: false,
+          observedValue: 0,
+          threshold: 5,
+          unit: "%",
+          summary: "EPUB export volume below minimum evaluation floor.",
+        };
+      }
+      const ratePct = (pub.epubExportErrors / pub.epubExportsTotal) * 100;
+      return {
+        breached: ratePct >= 5,
+        observedValue: Math.round(ratePct * 100) / 100,
+        threshold: 5,
+        unit: "%",
+        summary: `EPUB export error rate ${ratePct.toFixed(2)}% (${pub.epubExportErrors}/${pub.epubExportsTotal}).`,
+      };
+    },
+  },
+  {
+    id: "discovery_zero_result_spike",
+    title: "Literary Discovery Search Zero-Result Ratio Spike",
+    severity: "ticket",
+    forSamples: 2,
+    resolveSamples: 2,
+    runbookRef:
+      "docs/operations/publishing-and-discovery-runbook.md#search-zero-result-spike",
+    evaluate: (snapshot) => {
+      const pub = snapshot.publishing;
+      if (!pub || pub.searchQueriesTotal < 25) {
+        return {
+          breached: false,
+          observedValue: 0,
+          threshold: 25,
+          unit: "%",
+          summary: "Discovery query volume below minimum evaluation floor.",
+        };
+      }
+      const ratePct =
+        (pub.searchZeroResultCount / pub.searchQueriesTotal) * 100;
+      return {
+        breached: ratePct >= 25,
+        observedValue: Math.round(ratePct * 100) / 100,
+        threshold: 25,
+        unit: "%",
+        summary: `Discovery zero-result ratio ${ratePct.toFixed(2)}% (${pub.searchZeroResultCount}/${pub.searchQueriesTotal}).`,
+      };
+    },
+  },
+  {
+    id: "submissions_review_sla_breach_ratio",
+    title: "Editorial Submissions 60-Day Review SLA Breach Ratio High",
+    severity: "ticket",
+    forSamples: 2,
+    resolveSamples: 2,
+    runbookRef:
+      "docs/operations/publishing-and-discovery-runbook.md#submissions-sla-breach",
+    evaluate: (snapshot) => {
+      const pub = snapshot.publishing;
+      if (!pub || pub.activeSubmissionsCount < 5) {
+        return {
+          breached: false,
+          observedValue: 0,
+          threshold: 15,
+          unit: "%",
+          summary: "Active submissions below minimum SLA evaluation floor.",
+        };
+      }
+      const ratePct =
+        (pub.slaBreachedSubmissionsCount / pub.activeSubmissionsCount) * 100;
+      return {
+        breached: ratePct >= 15,
+        observedValue: Math.round(ratePct * 100) / 100,
+        threshold: 15,
+        unit: "%",
+        summary: `Submissions SLA breach ratio ${ratePct.toFixed(2)}% (${pub.slaBreachedSubmissionsCount}/${pub.activeSubmissionsCount}).`,
+      };
+    },
+  },
+  {
+    id: "newsletter_circuit_breaker_tripped",
+    title: "Newsletter Deliverability Circuit Breaker Tripped",
+    severity: "page",
+    forSamples: 1,
+    resolveSamples: 2,
+    runbookRef:
+      "docs/operations/publishing-and-discovery-runbook.md#newsletter-circuit-breaker",
+    evaluate: (snapshot) => {
+      const trips = snapshot.publishing?.newsletterCircuitBreakerTrips ?? 0;
+      return {
+        breached: trips >= 1,
+        observedValue: trips,
+        threshold: 1,
+        unit: "trips",
+        summary: `Newsletter deliverability circuit breaker tripped ${trips} time(s).`,
       };
     },
   },
