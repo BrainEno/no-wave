@@ -61,6 +61,7 @@ const PRIVATE_PAGES = [
   "interactions",
   "messages",
   "messages.$id",
+  "newsletter.confirm",
   "notifications",
   "reading-list",
   "reset-password",

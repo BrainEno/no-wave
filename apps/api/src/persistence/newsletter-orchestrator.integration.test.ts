@@ -48,6 +48,7 @@ test('1-2. subscribers, campaigns, and deliveries survive full process restart o
         const sub = await svc1.requestSubscription({
           email: 'lin@nowave.press',
           locale: 'zh-CN',
+          publicationId: 'no-wave-monthly',
           segments: ['poetry'],
           nowIso: '2026-12-25T10:00:00.000Z',
         });
@@ -139,6 +140,7 @@ test('3. two concurrent workers against the same database never double-process a
         const req = await svcA.requestSubscription({
           email,
           locale: 'en',
+          publicationId: 'concurrent-pub',
           nowIso: '2026-12-25T10:00:00.000Z',
         });
         await svcA.confirmDoubleOptIn({
@@ -238,9 +240,9 @@ test('6-7. provider timeout retries safely with backoff and permanent rejection 
         transport,
       });
 
-      const sub1 = await svc.requestSubscription({ email: 'retry@example.org', locale: 'en', nowIso: '2026-12-25T10:00:00.000Z' });
+      const sub1 = await svc.requestSubscription({ email: 'retry@example.org', locale: 'en', publicationId: 'retry-pub', nowIso: '2026-12-25T10:00:00.000Z' });
       await svc.confirmDoubleOptIn({ email: 'retry@example.org', token: sub1.data!.optInToken!, nowIso: '2026-12-25T10:00:10.000Z' });
-      const sub2 = await svc.requestSubscription({ email: 'reject@example.org', locale: 'en', nowIso: '2026-12-25T10:00:00.000Z' });
+      const sub2 = await svc.requestSubscription({ email: 'reject@example.org', locale: 'en', publicationId: 'retry-pub', nowIso: '2026-12-25T10:00:00.000Z' });
       await svc.confirmDoubleOptIn({ email: 'reject@example.org', token: sub2.data!.optInToken!, nowIso: '2026-12-25T10:00:10.000Z' });
 
       transport.enqueueRecipientBehavior('retry@example.org', {
@@ -317,7 +319,7 @@ test('8-10. RFC 8058 one-click unsubscribe and suppression survive restart, and 
           transport,
         });
 
-        const req = await svc.requestSubscription({ email: 'reader@example.org', locale: 'zh-CN', nowIso: '2026-12-25T10:00:00.000Z' });
+        const req = await svc.requestSubscription({ email: 'reader@example.org', locale: 'zh-CN', publicationId: 'unsub-pub', nowIso: '2026-12-25T10:00:00.000Z' });
         await svc.confirmDoubleOptIn({ email: 'reader@example.org', token: req.data!.optInToken!, nowIso: '2026-12-25T10:00:10.000Z' });
 
         const enq = await svc.enqueueIssueDispatch({
@@ -446,6 +448,7 @@ test(
       const sub = await svc.requestSubscription({
         email,
         locale: 'en',
+        publicationId: pubId,
         segments: [`seg-${runTag}`],
         nowIso: '2026-12-25T12:00:00.000Z',
       });

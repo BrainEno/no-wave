@@ -80,6 +80,7 @@ test('enqueueing separates queued from accepted/delivered and unconfigured trans
     const req = await service.requestSubscription({
       email: 'alice@example.org',
       locale: 'en',
+      publicationId: 'nowave-weekly',
       nowIso: '2026-12-25T08:00:00.000Z',
     });
     await service.confirmDoubleOptIn({
@@ -149,6 +150,7 @@ test('deliverability circuit breaker blocks dispatch when complaint threshold is
     const req = await service.requestSubscription({
       email: 'healthy@example.org',
       locale: 'zh-CN',
+      publicationId: 'nowave-weekly',
       nowIso: '2026-12-25T08:02:00.000Z',
     });
     await service.confirmDoubleOptIn({

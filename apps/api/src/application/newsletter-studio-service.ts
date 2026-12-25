@@ -98,6 +98,7 @@ export interface DoubleOptInRequestReceipt {
   readonly optInOutboxId: string;
   readonly optInDispatchStatus: "queued" | "accepted" | "retrying" | "failed" | "mail_unconfigured";
   readonly mailProviderReady: boolean;
+  readonly cooldownSuppressed?: boolean;
   readonly errorCode?: string;
 }
 
@@ -234,21 +235,68 @@ export function resolveNewsletterMailTransportFromEnv(
   };
 }
 
-function deriveEncryptionKey(secret?: string, env: NodeJS.ProcessEnv = process.env): Buffer {
-  const material =
-    (secret && secret.trim().length > 0 ? secret.trim() : null) ??
-    (env.NEWSLETTER_OUTBOX_ENCRYPTION_KEY?.trim() || null) ??
-    (env.AUTH_JWT_SECRET?.trim() || null) ??
-    "no-wave-dev-ephemeral-opt-in-outbox-key";
+export const NEWSLETTER_OPT_IN_HKDF_SALT_V1 = "nowave:newsletter:optin:salt:v1";
+export const NEWSLETTER_OPT_IN_HKDF_INFO_V1 = "aes-256-gcm-key";
+const DEV_FALLBACK_OPT_IN_SECRET = "no-wave-dev-ephemeral-opt-in-outbox-key";
+
+function deriveSingleHkdfKey(material: string): Buffer {
   return Buffer.from(
     hkdfSync(
       "sha256",
       Buffer.from(material, "utf8"),
-      Buffer.from("nowave:newsletter:optin:salt:v1", "utf8"),
-      Buffer.from("aes-256-gcm-key", "utf8"),
+      Buffer.from(NEWSLETTER_OPT_IN_HKDF_SALT_V1, "utf8"),
+      Buffer.from(NEWSLETTER_OPT_IN_HKDF_INFO_V1, "utf8"),
       32,
     ),
   );
+}
+
+/**
+ * Derives the AES-256-GCM key for encrypting opt-in confirmation URLs at rest.
+ *
+ * Production security policy (fail-closed):
+ * - When `NODE_ENV === "production"`, an explicit secret MUST be configured via
+ *   `secret` argument, `NEWSLETTER_OUTBOX_ENCRYPTION_KEY`, or `AUTH_JWT_SECRET`.
+ *   Falling back to the development key is strictly forbidden and throws
+ *   `NEWSLETTER_OUTBOX_ENCRYPTION_KEY_REQUIRED`.
+ */
+export function deriveEncryptionKey(
+  secret?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Buffer {
+  const configured =
+    (secret && secret.trim().length > 0 ? secret.trim() : null) ??
+    (env.NEWSLETTER_OUTBOX_ENCRYPTION_KEY?.trim() || null) ??
+    (env.AUTH_JWT_SECRET?.trim() || null);
+
+  if (!configured) {
+    if ((env.NODE_ENV ?? "").trim().toLowerCase() === "production") {
+      throw new Error(
+        "NEWSLETTER_OUTBOX_ENCRYPTION_KEY_REQUIRED: Refusing to fall back to the development encryption key in production. Configure NEWSLETTER_OUTBOX_ENCRYPTION_KEY.",
+      );
+    }
+    return deriveSingleHkdfKey(DEV_FALLBACK_OPT_IN_SECRET);
+  }
+  return deriveSingleHkdfKey(configured);
+}
+
+export function deriveFallbackEncryptionKeys(
+  previousSecrets?: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+): readonly Buffer[] {
+  const candidates: string[] = [];
+  if (previousSecrets) {
+    for (const s of previousSecrets) {
+      if (s && s.trim().length > 0) candidates.push(s.trim());
+    }
+  }
+  const envPrev = env.NEWSLETTER_OUTBOX_ENCRYPTION_KEY_PREVIOUS?.trim();
+  if (envPrev) {
+    for (const part of envPrev.split(",")) {
+      if (part.trim().length > 0) candidates.push(part.trim());
+    }
+  }
+  return candidates.map((m) => deriveSingleHkdfKey(m));
 }
 
 export function encryptOptInConfirmationUrl(plaintextUrl: string, key: Buffer): string {
@@ -259,7 +307,17 @@ export function encryptOptInConfirmationUrl(plaintextUrl: string, key: Buffer): 
   return `v1.${iv.toString("base64url")}.${tag.toString("base64url")}.${encrypted.toString("base64url")}`;
 }
 
-export function decryptOptInConfirmationUrl(ciphertext: string, key: Buffer): string {
+function decryptWithSingleKey(iv: Buffer, tag: Buffer, encrypted: Buffer, key: Buffer): string {
+  const decipher = createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
+}
+
+export function decryptOptInConfirmationUrl(
+  ciphertext: string,
+  key: Buffer,
+  fallbackKeys: readonly Buffer[] = [],
+): string {
   const parts = ciphertext.split(".");
   if (parts.length !== 4 || parts[0] !== "v1") {
     throw new Error("Invalid encrypted confirmation URL format.");
@@ -267,9 +325,22 @@ export function decryptOptInConfirmationUrl(ciphertext: string, key: Buffer): st
   const iv = Buffer.from(parts[1]!, "base64url");
   const tag = Buffer.from(parts[2]!, "base64url");
   const encrypted = Buffer.from(parts[3]!, "base64url");
-  const decipher = createDecipheriv("aes-256-gcm", key, iv);
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
+  if (iv.length !== 12 || tag.length !== 16) {
+    throw new Error("Invalid encrypted confirmation URL nonce or authentication tag length.");
+  }
+
+  const keysToTry = [key, ...fallbackKeys];
+  let lastError: unknown;
+  for (const candidateKey of keysToTry) {
+    try {
+      return decryptWithSingleKey(iv, tag, encrypted, candidateKey);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("Failed to decrypt confirmation URL with configured encryption keys.");
 }
 
 function escapeHtml(text: string): string {
@@ -348,8 +419,12 @@ export interface NewsletterStudioServiceOptions {
   readonly mailCapability?: MailCapability;
   readonly publicBaseUrl?: string;
   readonly encryptionSecret?: string;
+  readonly previousEncryptionSecrets?: readonly string[];
+  readonly optInCooldownMs?: number;
   readonly env?: NodeJS.ProcessEnv;
 }
+
+const DEFAULT_OPT_IN_COOLDOWN_MS = 60_000;
 
 export class NewsletterStudioService {
   readonly orchestrator: NewsletterOrchestratorService;
@@ -358,6 +433,8 @@ export class NewsletterStudioService {
   private readonly mailCapability: MailCapability;
   private readonly publicBaseUrl: string;
   private readonly encryptionKey: Buffer;
+  private readonly fallbackEncryptionKeys: readonly Buffer[];
+  private readonly optInCooldownMs: number;
 
   constructor(options: NewsletterStudioServiceOptions) {
     const resolvedEnv =
@@ -371,6 +448,11 @@ export class NewsletterStudioService {
       options.publicBaseUrl ?? resolveTrustedPublicBaseUrl(options.env)
     ).replace(/\/+$/, "");
     this.encryptionKey = deriveEncryptionKey(options.encryptionSecret, options.env);
+    this.fallbackEncryptionKeys = deriveFallbackEncryptionKeys(
+      options.previousEncryptionSecrets,
+      options.env,
+    );
+    this.optInCooldownMs = options.optInCooldownMs ?? DEFAULT_OPT_IN_COOLDOWN_MS;
     this.orchestrator = new NewsletterOrchestratorService({
       store: options.store,
       transport: this.transport,
@@ -466,7 +548,7 @@ export class NewsletterStudioService {
       this.studioStore.listPublicationsForOwner(params.actorUserId),
       this.studioStore.listDrafts(publication.id),
       this.studioStore.listSubscribersForPublication(publication.id),
-      this.studioStore.listSuppressions(),
+      this.studioStore.listSuppressionsForPublication(publication.id),
       this.studioStore.listCampaignSummaries(publication.id),
       this.studioStore.listRecentDeliveries(publication.id),
       this.studioStore.listOptInOutboxJobs(publication.id),
@@ -652,9 +734,10 @@ export class NewsletterStudioService {
 
     const workerId = params.workerId ?? `studio-worker-${params.actorUserId}`;
     const limit = params.limit ?? 50;
+    const publicationId = pubRes.data.id;
     const [optInDispatch, campaignDispatch] = await Promise.all([
-      this.drainOptInOutbox({ workerId, limit, nowIso }),
-      this.orchestrator.drainOutboxBatch({ workerId, limit, nowIso }),
+      this.drainOptInOutbox({ workerId, publicationId, limit, nowIso }),
+      this.orchestrator.drainOutboxBatch({ workerId, publicationId, limit, nowIso }),
     ]);
 
     return {
@@ -748,9 +831,42 @@ export class NewsletterStudioService {
   }): Promise<StudioServiceResult<DoubleOptInRequestReceipt>> {
     const nowIso = params.nowIso ?? new Date().toISOString();
     const publicationId = params.publicationId?.trim() || "default";
+    const normalizedEmail = params.email.trim().toLowerCase();
+
+    if (this.optInCooldownMs > 0 && normalizedEmail.length > 0) {
+      const sinceIso = new Date(Date.parse(nowIso) - this.optInCooldownMs).toISOString();
+      const recentJob = await this.studioStore.findRecentOptInOutboxForEmail({
+        publicationId,
+        recipientEmail: normalizedEmail,
+        sinceIso,
+      });
+      if (recentJob) {
+        const existingSub = await this.orchestrator.getSubscriber(normalizedEmail);
+        if (existingSub && existingSub.status === "pending_opt_in") {
+          return {
+            ok: true,
+            data: {
+              subscriberId: existingSub.subscriberId,
+              email: existingSub.email,
+              status: existingSub.status,
+              optInOutboxId: recentJob.id,
+              optInDispatchStatus:
+                recentJob.status === "completed"
+                  ? "accepted"
+                  : recentJob.status === "dead_letter"
+                    ? "failed"
+                    : "queued",
+              mailProviderReady: this.transport.isProductionReady,
+              cooldownSuppressed: true,
+            },
+          };
+        }
+      }
+    }
 
     const subResult = await this.orchestrator.requestSubscription({
       email: params.email,
+      publicationId,
       locale: params.locale,
       tier: params.tier ?? "free",
       segments: params.segments,
@@ -766,11 +882,13 @@ export class NewsletterStudioService {
     }
 
     const { subscriber, optInToken } = subResult.data;
-    await this.studioStore.assignSubscriberPublication({
-      subscriberId: subscriber.subscriberId,
-      publicationId,
-      nowIso,
-    });
+    if (subscriber.publicationId !== publicationId && subscriber.publicationId === "default") {
+      await this.studioStore.assignSubscriberPublication({
+        subscriberId: subscriber.subscriberId,
+        publicationId,
+        nowIso,
+      });
+    }
 
     if (!optInToken) {
       // Already active subscriber
@@ -834,9 +952,13 @@ export class NewsletterStudioService {
     }
 
     if (params.dispatchImmediately) {
+      // Scope strictly to this single newly-created opt-in job and publication so
+      // a public subscribe request can NEVER drain other jobs or other publications.
       const report = await this.drainOptInOutbox({
         workerId: "inline-opt-in-dispatcher",
-        limit: 10,
+        publicationId,
+        outboxId: job.id,
+        limit: 1,
         nowIso,
       });
       const failedErr = report.errors.find((e) => e.outboxId === job.id);
@@ -884,6 +1006,8 @@ export class NewsletterStudioService {
 
   async drainOptInOutbox(params: {
     readonly workerId: string;
+    readonly publicationId?: string;
+    readonly outboxId?: string;
     readonly limit?: number;
     readonly leaseMs?: number;
     readonly nowIso?: string;
@@ -899,6 +1023,8 @@ export class NewsletterStudioService {
       leaseExpiresAtIso,
       limit: params.limit ?? 25,
       nowIso,
+      ...(params.publicationId ? { publicationId: params.publicationId.trim() } : {}),
+      ...(params.outboxId ? { outboxId: params.outboxId.trim() } : {}),
     });
 
     let acceptedCount = 0;
@@ -911,6 +1037,7 @@ export class NewsletterStudioService {
         const confirmationUrl = decryptOptInConfirmationUrl(
           job.confirmationUrlEncrypted,
           this.encryptionKey,
+          this.fallbackEncryptionKeys,
         );
         const pub =
           job.publicationId !== "default"

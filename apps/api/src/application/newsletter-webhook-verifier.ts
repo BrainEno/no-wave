@@ -1,27 +1,40 @@
 /**
- * Cryptographic Webhook Signature & Replay-Window Verification (P0-5).
+ * Cryptographic Webhook Signature & Replay-Window Verification.
  *
  * Ensures unverified external HTTP requests can NEVER mutate subscriber,
  * delivery, or suppression state.
  *
  * Fail-closed policy:
- * - If the provider's webhook secret is not configured in environment/options,
- *   returns `{ ok: false, statusCode: 503, errorCode: 'WEBHOOK_SECRET_NOT_CONFIGURED' }`.
+ * - If the provider's webhook key/secret is not configured in environment or
+ *   options, returns `{ ok: false, statusCode: 503, errorCode: 'WEBHOOK_SECRET_NOT_CONFIGURED' }`.
  * - If signature headers are missing, malformed, outside the replay window
- *   (default 300s), or fail constant-time `crypto.timingSafeEqual` HMAC
- *   verification, returns `{ ok: false, statusCode: 401, errorCode: ... }`.
+ *   (default 300s), or fail cryptographic verification over the exact raw
+ *   request bytes, returns `{ ok: false, statusCode: 401, errorCode: ... }`.
  *
- * Supported provider schemes:
- * - `resend`: Svix standard (`svix-id`, `svix-timestamp`, `svix-signature` with
- *   `whsec_<base64>` secret; HMAC-SHA256 over `${id}.${timestamp}.${rawBody}`
- *   formatted as `v1,<base64>`).
- * - `sendgrid` / `brevo` / `generic`: `x-nowave-webhook-timestamp` +
- *   `x-nowave-webhook-signature` (`sha256=<hex>` over `${timestamp}.${rawBody}`)
- *   or `x-twilio-email-event-webhook-timestamp` + `x-twilio-email-event-webhook-signature`
- *   HMAC-SHA256 hex/base64 fallback for gateway-signed SendGrid/Brevo webhooks.
+ * Provider verification protocols:
+ * - `sendgrid`: Official Twilio SendGrid Signed Event Webhook protocol.
+ *   Uses ECDSA P-256 SHA-256 (`crypto.verify('sha256', ...)`) with the
+ *   configured public key (`NEWSLETTER_WEBHOOK_PUBLIC_KEY_SENDGRID`, PEM or
+ *   base64 SPKI DER), verifying `X-Twilio-Email-Event-Webhook-Signature`
+ *   (base64 ASN.1 DER) over exact bytes:
+ *   `Buffer.concat([Buffer.from(timestamp, 'utf8'), rawBodyBuffer])`.
+ * - `resend`: Official Svix webhook signature standard (`svix-id`,
+ *   `svix-timestamp`, `svix-signature` with `whsec_<base64>` secret;
+ *   HMAC-SHA256 over `${id}.${timestamp}.${rawBody}` formatted as `v1,<base64>`).
+ * - `brevo` / `smtp`: Gateway/relay HMAC-SHA256 (`x-nowave-webhook-timestamp` +
+ *   `x-nowave-webhook-signature: sha256=<hex>` over `${timestamp}.${rawBody}`),
+ *   because Brevo and self-hosted SMTP do not provide a uniform native
+ *   asymmetric webhook signature standard.
  */
 
-import { createHmac, timingSafeEqual } from "node:crypto";
+import {
+  createHmac,
+  createPublicKey,
+  sign as cryptoSign,
+  timingSafeEqual,
+  verify as cryptoVerify,
+  type KeyObject,
+} from "node:crypto";
 
 export type SupportedWebhookProvider = "resend" | "sendgrid" | "brevo" | "smtp";
 
@@ -30,6 +43,7 @@ export interface WebhookVerificationResult {
   readonly statusCode: 200 | 401 | 503;
   readonly errorCode?:
     | "WEBHOOK_SECRET_NOT_CONFIGURED"
+    | "WEBHOOK_PUBLIC_KEY_INVALID"
     | "WEBHOOK_SIGNATURE_MISSING"
     | "WEBHOOK_TIMESTAMP_INVALID"
     | "WEBHOOK_TIMESTAMP_EXPIRED"
@@ -39,6 +53,15 @@ export interface WebhookVerificationResult {
 
 export interface WebhookSecretConfig {
   readonly resendSecret?: string;
+  /**
+   * SendGrid ECDSA P-256 public key (PEM or raw base64 SubjectPublicKeyInfo
+   * as exported from SendGrid Mail Settings -> Signed Event Webhook).
+   */
+  readonly sendgridPublicKey?: string;
+  /**
+   * @deprecated Alias for `sendgridPublicKey`; must still be a valid ECDSA
+   * public key (HMAC secrets are rejected fail-closed for SendGrid).
+   */
   readonly sendgridSecret?: string;
   readonly brevoSecret?: string;
   readonly smtpSecret?: string;
@@ -68,18 +91,53 @@ function timingSafeMatch(expected: Buffer, actual: Buffer): boolean {
   return timingSafeEqual(expected, actual);
 }
 
+function toRawBuffer(rawBody: string | Buffer): Buffer {
+  return Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(rawBody, "utf8");
+}
+
+/**
+ * Parses a SendGrid ECDSA P-256 public key from either PEM format or the raw
+ * base64-encoded SubjectPublicKeyInfo string displayed in SendGrid Console.
+ */
+export function parseSendGridPublicKey(rawPublicKey: string): KeyObject {
+  const trimmed = rawPublicKey.trim();
+  const pem = trimmed.includes("BEGIN PUBLIC KEY")
+    ? trimmed
+    : (() => {
+        const compact = trimmed.replace(/\s+/g, "");
+        const lines = compact.match(/.{1,64}/g) ?? [compact];
+        return `-----BEGIN PUBLIC KEY-----\n${lines.join("\n")}\n-----END PUBLIC KEY-----`;
+      })();
+
+  const keyObject = createPublicKey(pem);
+  if (keyObject.asymmetricKeyType !== "ec") {
+    throw new Error("SendGrid webhook public key must be an EC (P-256) public key.");
+  }
+  const curve = keyObject.asymmetricKeyDetails?.namedCurve;
+  if (curve && curve !== "prime256v1" && curve !== "P-256") {
+    throw new Error(`Unsupported SendGrid EC curve "${curve}"; expected prime256v1 (P-256).`);
+  }
+  return keyObject;
+}
+
 export function resolveWebhookSecretFromEnv(
   provider: SupportedWebhookProvider,
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
+  if (provider === "sendgrid") {
+    const candidate = (
+      env.NEWSLETTER_WEBHOOK_PUBLIC_KEY_SENDGRID ??
+      env.NEWSLETTER_WEBHOOK_SECRET_SENDGRID ??
+      ""
+    ).trim();
+    return candidate.length > 0 ? candidate : undefined;
+  }
   const perProvider =
     provider === "resend"
       ? env.NEWSLETTER_WEBHOOK_SECRET_RESEND
-      : provider === "sendgrid"
-        ? env.NEWSLETTER_WEBHOOK_SECRET_SENDGRID
-        : provider === "brevo"
-          ? env.NEWSLETTER_WEBHOOK_SECRET_BREVO
-          : env.NEWSLETTER_WEBHOOK_SECRET_SMTP;
+      : provider === "brevo"
+        ? env.NEWSLETTER_WEBHOOK_SECRET_BREVO
+        : env.NEWSLETTER_WEBHOOK_SECRET_SMTP;
   const candidate = (perProvider ?? env.NEWSLETTER_WEBHOOK_SECRET ?? "").trim();
   return candidate.length > 0 ? candidate : undefined;
 }
@@ -88,24 +146,47 @@ export function signSvixPayload(options: {
   readonly secret: string;
   readonly svixId: string;
   readonly svixTimestamp: string;
-  readonly rawBody: string;
+  readonly rawBody: string | Buffer;
 }): string {
   const keyBytes = options.secret.startsWith("whsec_")
     ? Buffer.from(options.secret.slice("whsec_".length), "base64")
     : Buffer.from(options.secret, "utf8");
-  const digest = createHmac("sha256", keyBytes)
-    .update(`${options.svixId}.${options.svixTimestamp}.${options.rawBody}`, "utf8")
-    .digest("base64");
+  const signedBytes = Buffer.concat([
+    Buffer.from(`${options.svixId}.${options.svixTimestamp}.`, "utf8"),
+    toRawBuffer(options.rawBody),
+  ]);
+  const digest = createHmac("sha256", keyBytes).update(signedBytes).digest("base64");
   return `v1,${digest}`;
+}
+
+/**
+ * Signs a payload using Twilio SendGrid's official Signed Event Webhook
+ * algorithm: ECDSA SHA-256 over `Buffer.concat([timestampUtf8, rawBodyBytes])`,
+ * returning a base64-encoded ASN.1 DER signature.
+ */
+export function signSendGridEcdsaPayload(options: {
+  readonly privateKeyPem: string | KeyObject;
+  readonly timestamp: string;
+  readonly rawBody: string | Buffer;
+}): string {
+  const signedBytes = Buffer.concat([
+    Buffer.from(options.timestamp, "utf8"),
+    toRawBuffer(options.rawBody),
+  ]);
+  return cryptoSign("sha256", signedBytes, options.privateKeyPem).toString("base64");
 }
 
 export function signHmacWebhookPayload(options: {
   readonly secret: string;
   readonly timestamp: string;
-  readonly rawBody: string;
+  readonly rawBody: string | Buffer;
 }): string {
+  const signedBytes = Buffer.concat([
+    Buffer.from(`${options.timestamp}.`, "utf8"),
+    toRawBuffer(options.rawBody),
+  ]);
   const digest = createHmac("sha256", Buffer.from(options.secret, "utf8"))
-    .update(`${options.timestamp}.${options.rawBody}`, "utf8")
+    .update(signedBytes)
     .digest("hex");
   return `sha256=${digest}`;
 }
@@ -146,7 +227,7 @@ function checkReplayWindow(
 
 export function verifyNewsletterWebhookRequest(options: {
   readonly provider: SupportedWebhookProvider;
-  readonly rawBody: string;
+  readonly rawBody: string | Buffer;
   readonly headers: Readonly<Record<string, string | string[] | undefined>>;
   readonly secrets?: WebhookSecretConfig;
   readonly env?: NodeJS.ProcessEnv;
@@ -155,15 +236,99 @@ export function verifyNewsletterWebhookRequest(options: {
   const nowMs = options.nowMs ?? Date.now();
   const replayWindowSeconds =
     options.secrets?.replayWindowSeconds ?? DEFAULT_REPLAY_WINDOW_SECONDS;
+  const rawBodyBuffer = toRawBuffer(options.rawBody);
 
+  // 1. Official Twilio SendGrid ECDSA P-256 SHA-256 verification path
+  if (options.provider === "sendgrid") {
+    const rawPublicKey = (
+      options.secrets?.sendgridPublicKey ??
+      options.secrets?.sendgridSecret ??
+      resolveWebhookSecretFromEnv("sendgrid", options.env) ??
+      ""
+    ).trim();
+
+    if (rawPublicKey.length === 0) {
+      return {
+        ok: false,
+        statusCode: 503,
+        errorCode: "WEBHOOK_SECRET_NOT_CONFIGURED",
+        message:
+          'SendGrid ECDSA webhook public key is not configured (set NEWSLETTER_WEBHOOK_PUBLIC_KEY_SENDGRID).',
+      };
+    }
+
+    let publicKey: KeyObject;
+    try {
+      publicKey = parseSendGridPublicKey(rawPublicKey);
+    } catch {
+      return {
+        ok: false,
+        statusCode: 503,
+        errorCode: "WEBHOOK_PUBLIC_KEY_INVALID",
+        message:
+          "Configured SendGrid webhook verification key is not a valid ECDSA P-256 public key.",
+      };
+    }
+
+    const signature = readHeader(options.headers, "x-twilio-email-event-webhook-signature");
+    const timestamp = readHeader(options.headers, "x-twilio-email-event-webhook-timestamp");
+    if (!signature) {
+      return {
+        ok: false,
+        statusCode: 401,
+        errorCode: "WEBHOOK_SIGNATURE_MISSING",
+        message: "Missing required X-Twilio-Email-Event-Webhook-Signature header.",
+      };
+    }
+
+    const tsCheck = checkReplayWindow(timestamp, nowMs, replayWindowSeconds);
+    if (!tsCheck.ok) return tsCheck;
+
+    const normalizedSig = signature.replace(/\s+/g, "");
+    if (!/^[A-Za-z0-9+/]+=*$/.test(normalizedSig)) {
+      return {
+        ok: false,
+        statusCode: 401,
+        errorCode: "WEBHOOK_SIGNATURE_INVALID",
+        message: "SendGrid ECDSA webhook signature is not valid base64.",
+      };
+    }
+    const signatureBuffer = Buffer.from(normalizedSig, "base64");
+    if (signatureBuffer.length === 0) {
+      return {
+        ok: false,
+        statusCode: 401,
+        errorCode: "WEBHOOK_SIGNATURE_INVALID",
+        message: "SendGrid ECDSA webhook signature is empty.",
+      };
+    }
+
+    const signedBytes = Buffer.concat([Buffer.from(tsCheck.timestamp, "utf8"), rawBodyBuffer]);
+    let verified = false;
+    try {
+      verified = cryptoVerify("sha256", signedBytes, publicKey, signatureBuffer);
+    } catch {
+      verified = false;
+    }
+
+    if (!verified) {
+      return {
+        ok: false,
+        statusCode: 401,
+        errorCode: "WEBHOOK_SIGNATURE_INVALID",
+        message: "SendGrid ECDSA P-256 webhook signature verification failed.",
+      };
+    }
+    return { ok: true, statusCode: 200 };
+  }
+
+  // 2. Secret lookup for Resend (Svix) and Brevo / SMTP (gateway HMAC)
   const explicitSecret =
     options.provider === "resend"
       ? options.secrets?.resendSecret
-      : options.provider === "sendgrid"
-        ? options.secrets?.sendgridSecret
-        : options.provider === "brevo"
-          ? options.secrets?.brevoSecret
-          : options.secrets?.smtpSecret;
+      : options.provider === "brevo"
+        ? options.secrets?.brevoSecret
+        : options.secrets?.smtpSecret;
   const secret = (
     explicitSecret ??
     resolveWebhookSecretFromEnv(options.provider, options.env) ??
@@ -179,7 +344,7 @@ export function verifyNewsletterWebhookRequest(options: {
     };
   }
 
-  // Resend / Svix verification path
+  // 3. Resend / Svix verification path
   const svixId = readHeader(options.headers, "svix-id");
   const svixTimestamp = readHeader(options.headers, "svix-timestamp");
   const svixSignature = readHeader(options.headers, "svix-signature");
@@ -199,7 +364,7 @@ export function verifyNewsletterWebhookRequest(options: {
       secret,
       svixId,
       svixTimestamp: tsCheck.timestamp,
-      rawBody: options.rawBody,
+      rawBody: rawBodyBuffer,
     });
     const expectedB64 = expected.slice("v1,".length);
     const expectedBuf = Buffer.from(expectedB64, "base64");
@@ -222,28 +387,25 @@ export function verifyNewsletterWebhookRequest(options: {
     };
   }
 
-  // Standard HMAC-SHA256 verification for SendGrid / Brevo / SMTP relay webhooks
-  const timestamp =
-    readHeader(options.headers, "x-nowave-webhook-timestamp") ??
-    readHeader(options.headers, "x-twilio-email-event-webhook-timestamp");
-  const signature =
-    readHeader(options.headers, "x-nowave-webhook-signature") ??
-    readHeader(options.headers, "x-twilio-email-event-webhook-signature");
+  // 4. Gateway HMAC-SHA256 verification for Brevo / SMTP relay webhooks
+  const timestamp = readHeader(options.headers, "x-nowave-webhook-timestamp");
+  const signature = readHeader(options.headers, "x-nowave-webhook-signature");
 
   if (!signature) {
     return {
       ok: false,
       statusCode: 401,
       errorCode: "WEBHOOK_SIGNATURE_MISSING",
-      message: "Missing required webhook signature header.",
+      message: "Missing required x-nowave-webhook-signature header.",
     };
   }
 
   const tsCheck = checkReplayWindow(timestamp, nowMs, replayWindowSeconds);
   if (!tsCheck.ok) return tsCheck;
 
+  const signedBytes = Buffer.concat([Buffer.from(`${tsCheck.timestamp}.`, "utf8"), rawBodyBuffer]);
   const expectedHex = createHmac("sha256", Buffer.from(secret, "utf8"))
-    .update(`${tsCheck.timestamp}.${options.rawBody}`, "utf8")
+    .update(signedBytes)
     .digest("hex");
   const normalizedSig = signature.startsWith("sha256=")
     ? signature.slice("sha256=".length)

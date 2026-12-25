@@ -45,6 +45,7 @@ export type ProviderWebhookEventType =
 
 export interface PersistedSubscriber {
   readonly subscriberId: string;
+  readonly publicationId: string;
   readonly email: string;
   readonly locale: 'zh-CN' | 'en';
   readonly tier: 'free' | 'patron';
@@ -151,9 +152,10 @@ export interface WebhookProcessResult {
 export interface NewsletterStore {
   findSubscriberByEmail(email: string): Promise<PersistedSubscriber | null>;
   findSuppression(email: string): Promise<PersistedSuppression | null>;
-  listSubscribers(): Promise<readonly PersistedSubscriber[]>;
+  listSubscribers(publicationId?: string): Promise<readonly PersistedSubscriber[]>;
   createPendingSubscription(params: {
     readonly subscriberId: string;
+    readonly publicationId?: string;
     readonly email: string;
     readonly locale: 'zh-CN' | 'en';
     readonly tier: 'free' | 'patron';
@@ -195,6 +197,7 @@ export interface NewsletterStore {
     readonly leaseExpiresAtIso: string;
     readonly limit: number;
     readonly nowIso: string;
+    readonly publicationId?: string;
   }): Promise<readonly ClaimedOutboxJob[]>;
   markOutboxAccepted(params: {
     readonly outboxId: string;
@@ -252,6 +255,7 @@ function mapSubscriberRow(row: SqliteRow | PgRow): PersistedSubscriber {
   const confirmedAtIso = isoDateOrNull(row.confirmed_at);
   return {
     subscriberId: String(row.id),
+    publicationId: row.publication_id ? String(row.publication_id) : 'default',
     email: String(row.email),
     locale: row.locale === 'en' ? 'en' : 'zh-CN',
     tier: row.tier === 'patron' ? 'patron' : 'free',
@@ -377,10 +381,16 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
       return row ? mapSuppressionRow(row) : null;
     },
 
-    async listSubscribers() {
-      const rows = db
-        .prepare('SELECT * FROM newsletter_subscribers ORDER BY created_at ASC, id ASC')
-        .all();
+    async listSubscribers(publicationId) {
+      const rows = publicationId
+        ? db
+            .prepare(
+              'SELECT * FROM newsletter_subscribers WHERE publication_id = ? ORDER BY created_at ASC, id ASC',
+            )
+            .all(publicationId)
+        : db
+            .prepare('SELECT * FROM newsletter_subscribers ORDER BY created_at ASC, id ASC')
+            .all();
       return rows.map(mapSubscriberRow);
     },
 
@@ -450,12 +460,14 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
           return { ok: true as const, subscriber: mapSubscriberRow(updated) };
         }
 
+        const publicationId = params.publicationId?.trim() || 'default';
         db.prepare(
           `INSERT INTO newsletter_subscribers
-           (id, email, locale, tier, segments_json, status, created_at, confirmed_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 'pending_opt_in', ?, NULL, ?)`,
+           (id, publication_id, email, locale, tier, segments_json, status, created_at, confirmed_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'pending_opt_in', ?, NULL, ?)`,
         ).run(
           params.subscriberId,
+          publicationId,
           params.email,
           params.locale,
           params.tier,
@@ -680,8 +692,10 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
         );
 
         const allSubs = db
-          .prepare('SELECT * FROM newsletter_subscribers ORDER BY created_at ASC, id ASC')
-          .all()
+          .prepare(
+            'SELECT * FROM newsletter_subscribers WHERE publication_id = ? ORDER BY created_at ASC, id ASC',
+          )
+          .all(params.publicationId)
           .map(mapSubscriberRow);
 
         const suppressedRows = db.prepare('SELECT email FROM newsletter_suppressions').all();
@@ -772,6 +786,16 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
 
     async claimOutboxBatch(params) {
       return withSqliteImmediateTransaction(db, () => {
+        const whereClauses = [
+          `((o.status = 'pending' AND o.available_at <= ?) OR (o.status = 'leased' AND o.lease_expires_at <= ?))`,
+        ];
+        const queryArgs: (string | number)[] = [params.nowIso, params.nowIso];
+        if (params.publicationId) {
+          whereClauses.push(`c.publication_id = ?`);
+          queryArgs.push(params.publicationId);
+        }
+        queryArgs.push(params.limit);
+
         const candidates = db
           .prepare(
             `SELECT o.id AS outbox_id, o.delivery_id, o.campaign_id, o.attempts, o.max_attempts,
@@ -780,14 +804,11 @@ export function createSqliteNewsletterStore(db: SqliteRunner): NewsletterStore {
              FROM newsletter_outbox_events o
              JOIN newsletter_deliveries d ON d.id = o.delivery_id
              JOIN newsletter_campaigns c ON c.id = o.campaign_id
-             WHERE (
-               (o.status = 'pending' AND o.available_at <= ?)
-               OR (o.status = 'leased' AND o.lease_expires_at <= ?)
-             )
+             WHERE ${whereClauses.join(' AND ')}
              ORDER BY o.available_at ASC, o.created_at ASC, o.id ASC
              LIMIT ?`,
           )
-          .all(params.nowIso, params.nowIso, params.limit);
+          .all(...queryArgs);
 
         const claimed: ClaimedOutboxJob[] = [];
         for (const row of candidates) {
@@ -1019,8 +1040,13 @@ export function createPostgresNewsletterStore(sql: PgDatabase): NewsletterStore 
       return rows[0] ? mapSuppressionRow(rows[0]) : null;
     },
 
-    async listSubscribers() {
-      const rows = await sql.unsafe('SELECT * FROM newsletter_subscribers ORDER BY created_at ASC, id ASC');
+    async listSubscribers(publicationId) {
+      const rows = publicationId
+        ? await sql.unsafe(
+            'SELECT * FROM newsletter_subscribers WHERE publication_id = $1 ORDER BY created_at ASC, id ASC',
+            [publicationId],
+          )
+        : await sql.unsafe('SELECT * FROM newsletter_subscribers ORDER BY created_at ASC, id ASC');
       return rows.map(mapSubscriberRow);
     },
 
@@ -1080,11 +1106,21 @@ export function createPostgresNewsletterStore(sql: PgDatabase): NewsletterStore 
           return { ok: true as const, subscriber: mapSubscriberRow(updated[0]!) };
         }
 
+        const publicationId = params.publicationId?.trim() || 'default';
         await tx.unsafe(
           `INSERT INTO newsletter_subscribers
-           (id, email, locale, tier, segments_json, status, created_at, confirmed_at, updated_at)
-           VALUES ($1, $2, $3, $4, $5, 'pending_opt_in', $6, NULL, $7)`,
-          [params.subscriberId, params.email, params.locale, params.tier, JSON.stringify(params.segments), params.nowIso, params.nowIso],
+           (id, publication_id, email, locale, tier, segments_json, status, created_at, confirmed_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, 'pending_opt_in', $7, NULL, $8)`,
+          [
+            params.subscriberId,
+            publicationId,
+            params.email,
+            params.locale,
+            params.tier,
+            JSON.stringify(params.segments),
+            params.nowIso,
+            params.nowIso,
+          ],
         );
         await tx.unsafe(
           `INSERT INTO newsletter_subscription_tokens
@@ -1264,7 +1300,10 @@ export function createPostgresNewsletterStore(sql: PgDatabase): NewsletterStore 
         );
 
         const allSubs = (
-          await tx.unsafe('SELECT * FROM newsletter_subscribers ORDER BY created_at ASC, id ASC')
+          await tx.unsafe(
+            'SELECT * FROM newsletter_subscribers WHERE publication_id = $1 ORDER BY created_at ASC, id ASC',
+            [params.publicationId],
+          )
         ).map(mapSubscriberRow);
         const suppressedSet = new Set(
           (await tx.unsafe('SELECT email FROM newsletter_suppressions')).map((r) => String(r.email)),
@@ -1340,6 +1379,15 @@ export function createPostgresNewsletterStore(sql: PgDatabase): NewsletterStore 
 
     async claimOutboxBatch(params) {
       return sql.begin(async (tx) => {
+        const whereClauses = [
+          `((o.status = 'pending' AND o.available_at <= $1) OR (o.status = 'leased' AND o.lease_expires_at <= $1))`,
+        ];
+        const queryArgs: (string | number)[] = [params.nowIso, params.limit];
+        if (params.publicationId) {
+          queryArgs.push(params.publicationId);
+          whereClauses.push(`c.publication_id = $${queryArgs.length}`);
+        }
+
         const candidates = await tx.unsafe(
           `SELECT o.id AS outbox_id, o.delivery_id, o.campaign_id, o.attempts, o.max_attempts,
                   d.subscriber_id, d.recipient_email, d.idempotency_key AS delivery_idem_key,
@@ -1347,14 +1395,11 @@ export function createPostgresNewsletterStore(sql: PgDatabase): NewsletterStore 
            FROM newsletter_outbox_events o
            JOIN newsletter_deliveries d ON d.id = o.delivery_id
            JOIN newsletter_campaigns c ON c.id = o.campaign_id
-           WHERE (
-             (o.status = 'pending' AND o.available_at <= $1)
-             OR (o.status = 'leased' AND o.lease_expires_at <= $1)
-           )
+           WHERE ${whereClauses.join(' AND ')}
            ORDER BY o.available_at ASC, o.created_at ASC, o.id ASC
            FOR UPDATE OF o SKIP LOCKED
            LIMIT $2`,
-          [params.nowIso, params.limit],
+          queryArgs,
         );
 
         const claimed: ClaimedOutboxJob[] = [];

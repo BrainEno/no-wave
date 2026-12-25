@@ -110,12 +110,18 @@ process reads has to be in it, commented or not.
 | Variable | Scope | Default | Required | Read by | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | `NEWSLETTER_PUBLIC_BASE_URL` | runtime | falls back to `AUTH_IDENTITY_BASE_URL`, then `SITE_URL` | no | `apps/api/src/application/newsletter-studio-service.ts` | Trusted public origin used to construct Double Opt-In confirmation URLs and RFC 8058 unsubscribe URLs. |
-| `NEWSLETTER_OUTBOX_ENCRYPTION_KEY` | runtime | derived from `AUTH_JWT_SECRET` | no | `apps/api/src/application/newsletter-studio-service.ts` | Optional dedicated secret used to derive the AES-256-GCM key that encrypts confirmation URLs in `newsletter_opt_in_outbox`. |
-| `NEWSLETTER_WEBHOOK_SECRET` | runtime | unset | conditional | `apps/api/src/application/newsletter-webhook-verifier.ts` | Shared fallback HMAC signing secret for inbound newsletter delivery webhooks when a provider-specific secret is unset. |
+| `NEWSLETTER_OUTBOX_ENCRYPTION_KEY` | runtime | derived from `AUTH_JWT_SECRET` (fails closed in production when both are unset) | conditional | `apps/api/src/application/newsletter-studio-service.ts` | Dedicated secret used to derive the HKDF-SHA256 AES-256-GCM key that encrypts confirmation URLs in `newsletter_opt_in_outbox`. |
+| `NEWSLETTER_OUTBOX_ENCRYPTION_KEY_PREVIOUS` | runtime | unset | no | `apps/api/src/application/newsletter-studio-service.ts` | Optional comma-separated previous secrets accepted during key rotation to decrypt in-flight opt-in outbox rows. |
+| `NEWSLETTER_WEBHOOK_PUBLIC_KEY_SENDGRID` | runtime | unset | conditional | `apps/api/src/application/newsletter-webhook-verifier.ts` | Official Twilio SendGrid Signed Event Webhook ECDSA P-256 public key (PEM or raw base64 SPKI) used to verify `X-Twilio-Email-Event-Webhook-Signature`. |
+| `NEWSLETTER_WEBHOOK_SECRET` | runtime | unset | conditional | `apps/api/src/application/newsletter-webhook-verifier.ts` | Shared fallback HMAC signing secret for inbound newsletter delivery webhooks (Brevo/SMTP gateway) when a provider-specific secret is unset. |
 | `NEWSLETTER_WEBHOOK_SECRET_RESEND` | runtime | unset | conditional | `apps/api/src/application/newsletter-webhook-verifier.ts` | Resend/Svix signing secret used to verify `POST /api/v1/newsletter/webhooks/resend` signatures. |
-| `NEWSLETTER_WEBHOOK_SECRET_SENDGRID` | runtime | unset | conditional | `apps/api/src/application/newsletter-webhook-verifier.ts` | SendGrid HMAC signing secret used to verify `POST /api/v1/newsletter/webhooks/sendgrid` signatures. |
-| `NEWSLETTER_WEBHOOK_SECRET_BREVO` | runtime | unset | conditional | `apps/api/src/application/newsletter-webhook-verifier.ts` | Brevo HMAC signing secret used to verify `POST /api/v1/newsletter/webhooks/brevo` signatures. |
-| `NEWSLETTER_WEBHOOK_SECRET_SMTP` | runtime | unset | conditional | `apps/api/src/application/newsletter-webhook-verifier.ts` | Custom SMTP relay HMAC signing secret used to verify `POST /api/v1/newsletter/webhooks/smtp` signatures. |
+| `NEWSLETTER_WEBHOOK_SECRET_SENDGRID` | runtime | unset | conditional | `apps/api/src/application/newsletter-webhook-verifier.ts` | Optional alias for `NEWSLETTER_WEBHOOK_PUBLIC_KEY_SENDGRID` (must be an ECDSA P-256 public key; non-ECDSA secrets fail closed with 503). |
+| `NEWSLETTER_WEBHOOK_SECRET_BREVO` | runtime | unset | conditional | `apps/api/src/application/newsletter-webhook-verifier.ts` | Brevo reverse-proxy/gateway HMAC-SHA256 signing secret used to verify `POST /api/v1/newsletter/webhooks/brevo`. |
+| `NEWSLETTER_WEBHOOK_SECRET_SMTP` | runtime | unset | conditional | `apps/api/src/application/newsletter-webhook-verifier.ts` | Custom SMTP relay gateway HMAC-SHA256 signing secret used to verify `POST /api/v1/newsletter/webhooks/smtp`. |
+| `NEWSLETTER_SUBSCRIBE_RATE_LIMIT_IP_MAX` | runtime | `20` | no | `apps/api/src/transport/rest/routes/newsletter.ts` | Maximum public `POST /api/v1/newsletter/subscribe` requests per client IP per 15-minute window. |
+| `NEWSLETTER_SUBSCRIBE_RATE_LIMIT_EMAIL_MAX` | runtime | `5` | no | `apps/api/src/transport/rest/routes/newsletter.ts` | Maximum public `POST /api/v1/newsletter/subscribe` requests per normalized email address per 15-minute window. |
+| `NEWSLETTER_SUBSCRIBE_RATE_LIMIT_PUB_MAX` | runtime | `60` | no | `apps/api/src/transport/rest/routes/newsletter.ts` | Maximum public `POST /api/v1/newsletter/subscribe` requests per publication per 15-minute window. |
+| `NODE_ENV` | runtime | unset | no | `apps/api/src/application/newsletter-studio-service.ts` | Runtime environment (`production` enforces fail-closed requirement for `NEWSLETTER_OUTBOX_ENCRYPTION_KEY` or `AUTH_JWT_SECRET`). |
 
 ## Media storage
 

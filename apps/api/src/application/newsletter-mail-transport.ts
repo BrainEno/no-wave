@@ -45,9 +45,28 @@ export interface NewsletterTransportReceipt {
   readonly idempotencyKey: string;
 }
 
+export type ProviderIdempotencySupport = 'native_provider_dedupe' | 'tracing_header_only' | 'none';
+
+/**
+ * Classifies whether a given mail provider enforces server-side delivery
+ * deduplication on the idempotency key or only accepts tracing headers:
+ * - `resend`: enforces native HTTP `Idempotency-Key` deduplication.
+ * - `sendgrid`, `brevo`, `smtp`: idempotency key is passed only as a custom
+ *   tracing header (`X-Idempotency-Key` / `X-NoWave-Idempotency-Key`); retries
+ *   after an ambiguous network timeout may cause duplicate delivery.
+ */
+export function resolveProviderIdempotencySupport(
+  kind: MailProviderKind | 'fake' | 'unconfigured',
+): ProviderIdempotencySupport {
+  if (kind === 'resend') return 'native_provider_dedupe';
+  if (kind === 'sendgrid' || kind === 'brevo' || kind === 'smtp') return 'tracing_header_only';
+  return 'none';
+}
+
 export interface NewsletterMailTransport {
   readonly kind: MailProviderKind | 'fake' | 'unconfigured';
   readonly isProductionReady: boolean;
+  readonly idempotencySupport?: ProviderIdempotencySupport;
   send(message: NewsletterMailMessage): Promise<NewsletterTransportReceipt>;
 }
 
@@ -80,6 +99,7 @@ export function createMailProviderNewsletterTransport(options: {
   return {
     kind: options.provider.kind,
     isProductionReady: true,
+    idempotencySupport: resolveProviderIdempotencySupport(options.provider.kind),
     async send(message: NewsletterMailMessage): Promise<NewsletterTransportReceipt> {
       const rfc8058Headers = buildRfc8058Headers(
         message.listUnsubscribeUrl,

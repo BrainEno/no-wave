@@ -182,6 +182,10 @@ export interface NewsletterStudioStore {
     limit?: number,
   ): Promise<readonly PersistedSubscriber[]>;
   listSuppressions(limit?: number): Promise<readonly PersistedSuppression[]>;
+  listSuppressionsForPublication(
+    publicationId: string,
+    limit?: number,
+  ): Promise<readonly PersistedSuppression[]>;
   listCampaignSummaries(
     publicationId: string,
     limit?: number,
@@ -191,12 +195,19 @@ export interface NewsletterStudioStore {
     limit?: number,
   ): Promise<readonly PersistedDelivery[]>;
   enqueueOptInOutbox(input: EnqueueOptInOutboxInput): Promise<PersistedOptInOutboxJob>;
+  findRecentOptInOutboxForEmail(params: {
+    readonly publicationId: string;
+    readonly recipientEmail: string;
+    readonly sinceIso: string;
+  }): Promise<PersistedOptInOutboxJob | null>;
   claimOptInOutboxBatch(params: {
     readonly workerId: string;
     readonly leaseToken: string;
     readonly leaseExpiresAtIso: string;
     readonly limit: number;
     readonly nowIso: string;
+    readonly publicationId?: string;
+    readonly outboxId?: string;
   }): Promise<readonly PersistedOptInOutboxJob[]>;
   markOptInOutboxCompleted(params: {
     readonly outboxId: string;
@@ -303,6 +314,7 @@ function mapSubscriberRow(row: SqliteRow | PgRow): PersistedSubscriber {
   const confirmedAtIso = isoDateOrNull(row.confirmed_at);
   return {
     subscriberId: String(row.id),
+    publicationId: row.publication_id ? String(row.publication_id) : "default",
     email: String(row.email),
     locale: row.locale === "en" ? "en" : "zh-CN",
     tier: row.tier === "patron" ? "patron" : "free",
@@ -547,7 +559,7 @@ export function createSqliteNewsletterStudioStore(db: SqliteRunner): NewsletterS
       const rows = db
         .prepare(
           `SELECT * FROM newsletter_subscribers
-           WHERE publication_id = ? OR publication_id = 'default'
+           WHERE publication_id = ?
            ORDER BY updated_at DESC LIMIT ?`,
         )
         .all(publicationId, limit);
@@ -558,6 +570,19 @@ export function createSqliteNewsletterStudioStore(db: SqliteRunner): NewsletterS
       const rows = db
         .prepare(`SELECT * FROM newsletter_suppressions ORDER BY suppressed_at DESC LIMIT ?`)
         .all(limit);
+      return rows.map(mapSuppressionRow);
+    },
+
+    async listSuppressionsForPublication(publicationId, limit = 200) {
+      const rows = db
+        .prepare(
+          `SELECT s.*
+           FROM newsletter_suppressions s
+           INNER JOIN newsletter_subscribers sub ON sub.email = s.email
+           WHERE sub.publication_id = ?
+           ORDER BY s.suppressed_at DESC LIMIT ?`,
+        )
+        .all(publicationId, limit);
       return rows.map(mapSuppressionRow);
     },
 
@@ -626,19 +651,43 @@ export function createSqliteNewsletterStudioStore(db: SqliteRunner): NewsletterS
       return mapOptInOutboxRow(row);
     },
 
+    async findRecentOptInOutboxForEmail(params) {
+      const row = db
+        .prepare(
+          `SELECT * FROM newsletter_opt_in_outbox
+           WHERE publication_id = ? AND recipient_email = ? AND created_at >= ?
+           ORDER BY created_at DESC LIMIT 1`,
+        )
+        .get(params.publicationId, params.recipientEmail, params.sinceIso);
+      return row ? mapOptInOutboxRow(row) : null;
+    },
+
     async claimOptInOutboxBatch(params) {
       const claimed: PersistedOptInOutboxJob[] = [];
       db.exec("BEGIN IMMEDIATE");
       try {
+        const whereClauses = [
+          `((status = 'pending' AND available_at <= ?) OR (status = 'leased' AND lease_expires_at <= ?))`,
+        ];
+        const queryArgs: (string | number)[] = [params.nowIso, params.nowIso];
+        if (params.publicationId) {
+          whereClauses.push(`publication_id = ?`);
+          queryArgs.push(params.publicationId);
+        }
+        if (params.outboxId) {
+          whereClauses.push(`id = ?`);
+          queryArgs.push(params.outboxId);
+        }
+        queryArgs.push(params.limit);
+
         const candidates = db
           .prepare(
             `SELECT * FROM newsletter_opt_in_outbox
-             WHERE (status = 'pending' AND available_at <= ?)
-                OR (status = 'leased' AND lease_expires_at <= ?)
+             WHERE ${whereClauses.join(" AND ")}
              ORDER BY available_at ASC, created_at ASC, id ASC
              LIMIT ?`,
           )
-          .all(params.nowIso, params.nowIso, params.limit);
+          .all(...queryArgs);
 
         for (const candidate of candidates) {
           const id = String(candidate.id);
@@ -723,7 +772,7 @@ export function createSqliteNewsletterStudioStore(db: SqliteRunner): NewsletterS
       const rows = db
         .prepare(
           `SELECT * FROM newsletter_opt_in_outbox
-           WHERE publication_id = ? OR publication_id = 'default'
+           WHERE publication_id = ?
            ORDER BY updated_at DESC LIMIT ?`,
         )
         .all(publicationId, limit);
@@ -886,7 +935,7 @@ export function createPostgresNewsletterStudioStore(db: PgDatabase): NewsletterS
     async listSubscribersForPublication(publicationId, limit = 200) {
       const rows = await db.unsafe<Record<string, unknown>>(
         `SELECT * FROM newsletter_subscribers
-         WHERE publication_id = $1 OR publication_id = 'default'
+         WHERE publication_id = $1
          ORDER BY updated_at DESC LIMIT $2`,
         [publicationId, limit],
       );
@@ -897,6 +946,18 @@ export function createPostgresNewsletterStudioStore(db: PgDatabase): NewsletterS
       const rows = await db.unsafe<Record<string, unknown>>(
         `SELECT * FROM newsletter_suppressions ORDER BY suppressed_at DESC LIMIT $1`,
         [limit],
+      );
+      return rows.map(mapSuppressionRow);
+    },
+
+    async listSuppressionsForPublication(publicationId, limit = 200) {
+      const rows = await db.unsafe<Record<string, unknown>>(
+        `SELECT s.*
+         FROM newsletter_suppressions s
+         INNER JOIN newsletter_subscribers sub ON sub.email = s.email
+         WHERE sub.publication_id = $1
+         ORDER BY s.suppressed_at DESC LIMIT $2`,
+        [publicationId, limit],
       );
       return rows.map(mapSuppressionRow);
     },
@@ -965,12 +1026,39 @@ export function createPostgresNewsletterStudioStore(db: PgDatabase): NewsletterS
       return mapOptInOutboxRow(rows[0]!);
     },
 
+    async findRecentOptInOutboxForEmail(params) {
+      const rows = await db.unsafe<Record<string, unknown>>(
+        `SELECT * FROM newsletter_opt_in_outbox
+         WHERE publication_id = $1 AND recipient_email = $2 AND created_at >= $3
+         ORDER BY created_at DESC LIMIT 1`,
+        [params.publicationId, params.recipientEmail, params.sinceIso],
+      );
+      return rows[0] ? mapOptInOutboxRow(rows[0]) : null;
+    },
+
     async claimOptInOutboxBatch(params) {
+      const whereClauses = [
+        `((status = 'pending' AND available_at <= $1) OR (status = 'leased' AND lease_expires_at <= $1))`,
+      ];
+      const args: (string | number)[] = [
+        params.nowIso,
+        params.limit,
+        params.workerId,
+        params.leaseToken,
+        params.leaseExpiresAtIso,
+      ];
+      if (params.publicationId) {
+        args.push(params.publicationId);
+        whereClauses.push(`publication_id = $${args.length}`);
+      }
+      if (params.outboxId) {
+        args.push(params.outboxId);
+        whereClauses.push(`id = $${args.length}`);
+      }
       const rows = await db.unsafe<Record<string, unknown>>(
         `WITH next_jobs AS (
            SELECT id FROM newsletter_opt_in_outbox
-           WHERE (status = 'pending' AND available_at <= $1)
-              OR (status = 'leased' AND lease_expires_at <= $1)
+           WHERE ${whereClauses.join(" AND ")}
            ORDER BY available_at ASC, created_at ASC, id ASC
            FOR UPDATE SKIP LOCKED
            LIMIT $2
@@ -985,13 +1073,7 @@ export function createPostgresNewsletterStudioStore(db: PgDatabase): NewsletterS
          FROM next_jobs
          WHERE o.id = next_jobs.id
          RETURNING o.*`,
-        [
-          params.nowIso,
-          params.limit,
-          params.workerId,
-          params.leaseToken,
-          params.leaseExpiresAtIso,
-        ],
+        args,
       );
       return rows.map(mapOptInOutboxRow);
     },
@@ -1051,7 +1133,7 @@ export function createPostgresNewsletterStudioStore(db: PgDatabase): NewsletterS
     async listOptInOutboxJobs(publicationId, limit = 50) {
       const rows = await db.unsafe<Record<string, unknown>>(
         `SELECT * FROM newsletter_opt_in_outbox
-         WHERE publication_id = $1 OR publication_id = 'default'
+         WHERE publication_id = $1
          ORDER BY updated_at DESC LIMIT $2`,
         [publicationId, limit],
       );

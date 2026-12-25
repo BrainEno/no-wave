@@ -6,6 +6,7 @@
  * - Cryptographically verified provider webhooks (`POST /api/v1/newsletter/webhooks/:provider`)
  */
 
+import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { RestRouteContext, RestRouteHandler } from "./context.ts";
 import {
@@ -31,11 +32,61 @@ import type {
 } from "../../../persistence/newsletter-studio-store.ts";
 
 const MAX_RAW_BODY_BYTES = 128 * 1024;
+const MAX_WEBHOOK_BODY_BYTES = 512 * 1024;
+const MAX_SUBSCRIBE_BODY_BYTES = 8 * 1024;
+const MAX_EMAIL_LENGTH = 254;
+const MAX_PUBLICATION_ID_LENGTH = 128;
+const MAX_SEGMENTS_COUNT = 10;
+const MAX_SEGMENT_LENGTH = 64;
 
-async function readRawTextBody(
+const FALLBACK_RATE_BUCKETS = new Map<string, { count: number; resetAtMs: number }>();
+
+function parsePositiveIntEnv(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+}
+
+function hashRateLimitDimension(namespace: string, value: string): string {
+  // auth_rate_limits enforces CHECK (length(key) = 64) — return full 64-char SHA-256 hex.
+  return createHash("sha256").update(`newsletter:${namespace}:${value}`, "utf8").digest("hex");
+}
+
+async function consumeSubscribeQuota(params: {
+  readonly ctx: RestRouteContext;
+  readonly key: string;
+  readonly limit: number;
+  readonly windowSeconds: number;
+}): Promise<{ readonly allowed: boolean; readonly retryAfterSeconds: number }> {
+  const { ctx, key, limit, windowSeconds } = params;
+  if (ctx.services && typeof ctx.services.consumeRateLimit === "function") {
+    const res = await ctx.services.consumeRateLimit({ key, limit, windowSeconds });
+    const resetMs = Date.parse(res.resetAt);
+    const computedRetry = Number.isFinite(resetMs)
+      ? Math.max(1, Math.ceil((resetMs - Date.now()) / 1000))
+      : windowSeconds;
+    return {
+      allowed: res.allowed,
+      retryAfterSeconds: computedRetry,
+    };
+  }
+  const now = Date.now();
+  const existing = FALLBACK_RATE_BUCKETS.get(key);
+  if (!existing || existing.resetAtMs <= now) {
+    FALLBACK_RATE_BUCKETS.set(key, { count: 1, resetAtMs: now + windowSeconds * 1000 });
+    return { allowed: true, retryAfterSeconds: windowSeconds };
+  }
+  existing.count += 1;
+  const retryAfterSeconds = Math.max(1, Math.ceil((existing.resetAtMs - now) / 1000));
+  return { allowed: existing.count <= limit, retryAfterSeconds };
+}
+
+async function readRawBodyBuffer(
   request: IncomingMessage,
   maxBytes = MAX_RAW_BODY_BYTES,
-): Promise<{ ok: true; text: string } | { ok: false; status: number; message: string }> {
+): Promise<
+  { ok: true; buffer: Buffer; text: string } | { ok: false; status: number; message: string }
+> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of request) {
@@ -46,7 +97,17 @@ async function readRawTextBody(
     }
     chunks.push(buf);
   }
-  return { ok: true, text: Buffer.concat(chunks).toString("utf8") };
+  const buffer = Buffer.concat(chunks);
+  return { ok: true, buffer, text: buffer.toString("utf8") };
+}
+
+async function readRawTextBody(
+  request: IncomingMessage,
+  maxBytes = MAX_RAW_BODY_BYTES,
+): Promise<{ ok: true; text: string } | { ok: false; status: number; message: string }> {
+  const res = await readRawBodyBuffer(request, maxBytes);
+  if (!res.ok) return res;
+  return { ok: true, text: res.text };
 }
 
 function asOptionalString(value: unknown): string | undefined {
@@ -84,7 +145,12 @@ function normalizeWebhookEventType(raw: unknown): ProviderWebhookEventType | nul
   if (typeof raw !== "string") return null;
   const lower = raw.trim().toLowerCase();
   if (lower === "email.delivered" || lower === "delivered") return "delivered";
-  if (lower === "email.bounced" || lower === "bounce" || lower === "hard_bounce") {
+  if (
+    lower === "email.bounced" ||
+    lower === "bounce" ||
+    lower === "dropped" ||
+    lower === "hard_bounce"
+  ) {
     return "hard_bounce";
   }
   if (lower === "deferred" || lower === "soft_bounce") return "soft_bounce";
@@ -93,6 +159,53 @@ function normalizeWebhookEventType(raw: unknown): ProviderWebhookEventType | nul
   }
   if (lower === "unsubscribe" || lower === "group_unsubscribe") return "unsubscribe";
   return null;
+}
+
+function extractWebhookEventFields(
+  item: Record<string, unknown>,
+  headers: Readonly<Record<string, string | string[] | undefined>>,
+): {
+  readonly eventType: ProviderWebhookEventType | null;
+  readonly providerEventId: string | undefined;
+  readonly recipientEmail: string | undefined;
+  readonly providerMessageId: string | null;
+} {
+  const nestedData =
+    item.data && typeof item.data === "object" && !Array.isArray(item.data)
+      ? (item.data as Record<string, unknown>)
+      : null;
+
+  const eventType = normalizeWebhookEventType(
+    item.eventType ?? item.type ?? item.event ?? nestedData?.eventType ?? nestedData?.event,
+  );
+  const rawSvixId = headers["svix-id"];
+  const svixId = Array.isArray(rawSvixId) ? rawSvixId[0] : rawSvixId;
+  const providerEventId = asOptionalString(
+    item.providerEventId ??
+      item.sg_event_id ??
+      item.event_id ??
+      item.id ??
+      nestedData?.id ??
+      svixId,
+  );
+  let recipientEmail = asOptionalString(
+    item.recipientEmail ?? item.email ?? item.to ?? nestedData?.email,
+  );
+  if (!recipientEmail && nestedData && Array.isArray(nestedData.to)) {
+    const firstTo = nestedData.to.find((v): v is string => typeof v === "string" && v.trim().length > 0);
+    if (firstTo) recipientEmail = firstTo.trim();
+  }
+  const providerMessageId =
+    asOptionalString(
+      item.providerMessageId ??
+        item.sg_message_id ??
+        item.messageId ??
+        item.email_id ??
+        nestedData?.email_id ??
+        nestedData?.message_id,
+    ) ?? null;
+
+  return { eventType, providerEventId, recipientEmail, providerMessageId };
 }
 
 const NEWSLETTER_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object.freeze({
@@ -334,39 +447,144 @@ const NEWSLETTER_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Ob
   },
 
   "newsletter.subscribe": async (ctx: RestRouteContext): Promise<void> => {
-    const { request, response, newsletterStudio } = ctx;
+    const { request, response, env, clientAddress, newsletterStudio } = ctx;
     if (!newsletterStudio) {
       sendUnavailable(response);
       return;
     }
     try {
-      const parsed = await readJsonObject(request);
-      if (!parsed.ok) {
-        sendJsonBodyError(response, request, parsed);
+      const raw = await readRawBodyBuffer(request, MAX_SUBSCRIBE_BODY_BYTES);
+      if (!raw.ok) {
+        sendJson(response, raw.status, {
+          error: {
+            code: raw.status === 413 ? "PAYLOAD_TOO_LARGE" : "BAD_REQUEST",
+            message: raw.message,
+          },
+        });
         return;
       }
-      const body = parsed.value;
-      const email = asString(body.email);
+
+      let body: Record<string, unknown>;
+      try {
+        const parsed = JSON.parse(raw.text) as unknown;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          sendBadInput(response, "Subscription payload must be a JSON object.");
+          return;
+        }
+        body = parsed as Record<string, unknown>;
+      } catch {
+        sendBadInput(response, "Subscription payload must be valid JSON.");
+        return;
+      }
+
+      const email = asString(body.email).trim().toLowerCase();
+      if (
+        email.length === 0 ||
+        email.length > MAX_EMAIL_LENGTH ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+      ) {
+        sendBadInput(response, "A valid email address (max 254 characters) is required.");
+        return;
+      }
+
+      const publicationId = asOptionalString(body.publicationId);
+      if (
+        publicationId &&
+        (publicationId.length > MAX_PUBLICATION_ID_LENGTH ||
+          !/^[a-zA-Z0-9._:-]+$/.test(publicationId))
+      ) {
+        sendBadInput(response, "publicationId is malformed or exceeds length limit.");
+        return;
+      }
+
+      let segments: string[] | undefined;
+      if (body.segments !== undefined) {
+        if (!Array.isArray(body.segments) || body.segments.length > MAX_SEGMENTS_COUNT) {
+          sendBadInput(response, `segments must be an array of at most ${MAX_SEGMENTS_COUNT} items.`);
+          return;
+        }
+        const cleaned: string[] = [];
+        for (const item of body.segments) {
+          if (typeof item !== "string" || item.trim().length > MAX_SEGMENT_LENGTH) {
+            sendBadInput(response, `Each segment must be a string up to ${MAX_SEGMENT_LENGTH} characters.`);
+            return;
+          }
+          if (item.trim().length > 0) cleaned.push(item.trim().toLowerCase());
+        }
+        segments = cleaned;
+      }
+
+      // Multi-dimensional abuse protection: IP, email, and publication quotas.
+      const ipLimit = parsePositiveIntEnv(env.NEWSLETTER_SUBSCRIBE_RATE_LIMIT_IP_MAX, 10);
+      const emailLimit = parsePositiveIntEnv(env.NEWSLETTER_SUBSCRIBE_RATE_LIMIT_EMAIL_MAX, 5);
+      const pubLimit = parsePositiveIntEnv(env.NEWSLETTER_SUBSCRIBE_RATE_LIMIT_PUB_MAX, 60);
+      const effectivePub = publicationId ?? "default";
+
+      const quotaChecks = [
+        {
+          key: hashRateLimitDimension("sub:ip", clientAddress || "unknown"),
+          limit: ipLimit,
+          windowSeconds: 60,
+        },
+        {
+          key: hashRateLimitDimension("sub:email", email),
+          limit: emailLimit,
+          windowSeconds: 300,
+        },
+        {
+          key: hashRateLimitDimension("sub:pub", effectivePub),
+          limit: pubLimit,
+          windowSeconds: 60,
+        },
+      ];
+      for (const check of quotaChecks) {
+        const verdict = await consumeSubscribeQuota({
+          ctx,
+          key: check.key,
+          limit: check.limit,
+          windowSeconds: check.windowSeconds,
+        });
+        if (!verdict.allowed) {
+          response.setHeader("Retry-After", String(verdict.retryAfterSeconds));
+          sendJson(response, 429, {
+            error: {
+              code: "RATE_LIMITED",
+              message: "Too many subscription requests. Please try again later.",
+            },
+          });
+          return;
+        }
+      }
+
       const locale = body.locale === "en" ? "en" : "zh-CN";
       const tier = body.tier === "patron" ? "patron" : "free";
-      const segments = Array.isArray(body.segments)
-        ? body.segments.filter((s): s is string => typeof s === "string")
-        : undefined;
       const result = await newsletterStudio.requestDoubleOptInSubscription({
         email,
         locale,
         tier,
         segments,
-        publicationId: asOptionalString(body.publicationId),
+        publicationId,
         dispatchImmediately: true,
       });
-      if (!result.ok) {
-        sendJson(response, result.statusCode, {
+
+      // Only surface syntax/validation 400 errors; never enumerate whether an
+      // address is already active, suppressed, bounced, or in cooldown.
+      if (!result.ok && result.statusCode === 400) {
+        sendJson(response, 400, {
           error: { code: result.errorCode, message: result.errorMessage },
         });
         return;
       }
-      sendJson(response, 202, { data: result.data });
+
+      sendJson(response, 202, {
+        data: {
+          accepted: true,
+          message:
+            locale === "en"
+              ? "If this email is eligible, a confirmation link will be sent shortly."
+              : "若该邮箱符合订阅条件，确认链接将很快发送至您的收件箱。",
+        },
+      });
     } catch (error: unknown) {
       sendServiceError(response, error);
     }
@@ -493,17 +711,20 @@ const NEWSLETTER_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Ob
       return;
     }
     try {
-      const raw = await readRawTextBody(request);
+      const raw = await readRawBodyBuffer(request, MAX_WEBHOOK_BODY_BYTES);
       if (!raw.ok) {
         sendJson(response, raw.status, {
-          error: { code: "BAD_REQUEST", message: raw.message },
+          error: {
+            code: raw.status === 413 ? "PAYLOAD_TOO_LARGE" : "BAD_REQUEST",
+            message: raw.message,
+          },
         });
         return;
       }
 
       const verification = verifyNewsletterWebhookRequest({
         provider,
-        rawBody: raw.text,
+        rawBody: raw.buffer,
         headers: request.headers,
         env,
       });
@@ -517,30 +738,131 @@ const NEWSLETTER_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Ob
         return;
       }
 
-      let payload: Record<string, unknown>;
+      let parsed: unknown;
       try {
-        const parsed = JSON.parse(raw.text) as unknown;
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-          sendBadInput(response, "Webhook payload must be a JSON object.");
-          return;
-        }
-        payload = parsed as Record<string, unknown>;
+        parsed = JSON.parse(raw.text);
       } catch {
         sendBadInput(response, "Webhook payload must be valid JSON.");
         return;
       }
 
-      const eventType = normalizeWebhookEventType(payload.eventType ?? payload.type ?? payload.event);
-      const providerEventId = asOptionalString(
-        payload.providerEventId ?? payload.id ?? payload.event_id ?? payload.sg_event_id,
-      );
-      const recipientEmail = asOptionalString(
-        payload.recipientEmail ?? payload.email ?? payload.to,
-      );
-      const providerMessageId =
-        asOptionalString(
-          payload.providerMessageId ?? payload.messageId ?? payload.email_id ?? payload.sg_message_id,
-        ) ?? null;
+      // SendGrid Event Webhook ALWAYS delivers a JSON array of event objects.
+      if (provider === "sendgrid") {
+        if (!Array.isArray(parsed) || parsed.length === 0) {
+          sendBadInput(
+            response,
+            "SendGrid Event Webhook payload must be a non-empty JSON array of event objects.",
+          );
+          return;
+        }
+        const nowIso = new Date().toISOString();
+        let processedCount = 0;
+        let duplicateCount = 0;
+        let suppressedCount = 0;
+        let invalidCount = 0;
+        const results: {
+          readonly index: number;
+          readonly providerEventId: string;
+          readonly duplicate: boolean;
+          readonly suppressed: boolean;
+        }[] = [];
+        const invalidEvents: {
+          readonly index: number;
+          readonly errorCode: string;
+          readonly message: string;
+        }[] = [];
+
+        for (let index = 0; index < parsed.length; index += 1) {
+          const item = parsed[index];
+          if (!item || typeof item !== "object" || Array.isArray(item)) {
+            invalidCount += 1;
+            invalidEvents.push({
+              index,
+              errorCode: "INVALID_EVENT_ITEM",
+              message: "Event entry must be a JSON object.",
+            });
+            continue;
+          }
+          const record = item as Record<string, unknown>;
+          const { eventType, providerEventId, recipientEmail, providerMessageId } =
+            extractWebhookEventFields(record, request.headers);
+          if (!eventType || !providerEventId || !recipientEmail) {
+            invalidCount += 1;
+            invalidEvents.push({
+              index,
+              errorCode: "INVALID_EVENT_FIELDS",
+              message: "SendGrid event must include event, sg_event_id, and email.",
+            });
+            continue;
+          }
+          const ingestRes = await newsletterStudio.ingestVerifiedWebhook({
+            providerKind: "sendgrid",
+            providerEventId,
+            providerMessageId,
+            eventType,
+            recipientEmail,
+            payload: record,
+            nowIso,
+          });
+          if (!ingestRes.ok || !ingestRes.data) {
+            invalidCount += 1;
+            invalidEvents.push({
+              index,
+              errorCode: ingestRes.errorCode ?? "WEBHOOK_PROCESSING_FAILED",
+              message: ingestRes.errorMessage ?? "Failed to process SendGrid event.",
+            });
+            continue;
+          }
+          processedCount += 1;
+          if (ingestRes.data.duplicate) duplicateCount += 1;
+          if (ingestRes.data.suppressed) suppressedCount += 1;
+          results.push({
+            index,
+            providerEventId,
+            duplicate: ingestRes.data.duplicate,
+            suppressed: ingestRes.data.suppressed,
+          });
+        }
+
+        if (processedCount === 0 && invalidCount > 0) {
+          sendJson(response, 400, {
+            error: {
+              code: "WEBHOOK_BATCH_INVALID",
+              message: "All events in the SendGrid webhook batch were invalid.",
+            },
+            data: {
+              totalCount: parsed.length,
+              processedCount,
+              duplicateCount,
+              suppressedCount,
+              invalidCount,
+              invalidEvents,
+            },
+          });
+          return;
+        }
+
+        sendJson(response, 200, {
+          data: {
+            totalCount: parsed.length,
+            processedCount,
+            duplicateCount,
+            suppressedCount,
+            invalidCount,
+            results,
+            invalidEvents,
+          },
+        });
+        return;
+      }
+
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        sendBadInput(response, "Webhook payload must be a JSON object.");
+        return;
+      }
+      const payload = parsed as Record<string, unknown>;
+      const { eventType, providerEventId, recipientEmail, providerMessageId } =
+        extractWebhookEventFields(payload, request.headers);
 
       if (!eventType || !providerEventId || !recipientEmail) {
         sendBadInput(

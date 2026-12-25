@@ -379,7 +379,11 @@ for (const provider of ["sqlite", "postgres"] as const) {
 
     await waitFor(async () => (await f.store.getMyNotionImportJob({ actorId: f.actorId, jobId: created1.id }))?.state === "succeeded");
 
-    const metricsAfter = await (await fetch(`http://127.0.0.1:${port2}/metrics`)).text();
+    let metricsAfter = "";
+    await waitFor(async () => {
+      metricsAfter = await (await fetch(`http://127.0.0.1:${port2}/metrics`)).text();
+      return /no_wave_notion_import_jobs_succeeded_total 1/.test(metricsAfter);
+    });
     assert.match(metricsAfter, /no_wave_notion_import_jobs_succeeded_total 1/);
     assert.match(metricsAfter, /no_wave_notion_import_end_to_end_duration_ms_count 1/);
     assert.equal((await f.store.listMyArticles({ actorId: f.actorId, locale: "en" })).length, 1);

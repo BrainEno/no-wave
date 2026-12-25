@@ -89,6 +89,10 @@ export default [
   route("forgot-password", "routes/forgot-password.tsx"),
   route("reset-password", "routes/reset-password.tsx"),
   route("verify-email", "routes/verify-email.tsx"),
+  route("newsletter/confirm", "routes/newsletter.confirm.tsx"),
+  route("en/newsletter/confirm", "routes/newsletter.confirm.tsx", {
+    id: "en-newsletter-confirm",
+  }),
   route("write", "routes/write.tsx"),
   route("write/library", "routes/write.library.tsx"),
   route("write/insights", "routes/write.insights.tsx"),
@@ -121,6 +125,7 @@ export default [
   // The deployment's account-mail capability: a public read, because the
   // recovery pages need it before a visitor has an account.
   route("api/mail", "routes/api.mail.ts"),
+  route("api/newsletter/confirm", "routes/api.newsletter.confirm.ts"),
   route("api/authoring/session", "routes/api.authoring.session.ts"),
   route("api/authoring/profile", "routes/api.authoring.profile.ts"),
   // Devices: the collection is a read (list) and a write (end the others);

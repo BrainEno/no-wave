@@ -84,8 +84,14 @@ export interface OutboxDrainReport {
   readonly claimedCount: number;
   readonly acceptedCount: number;
   readonly retryingCount: number;
+  readonly uncertainCount: number;
   readonly failedCount: number;
-  readonly errors: readonly { readonly deliveryId: string; readonly code: string; readonly retryable: boolean }[];
+  readonly errors: readonly {
+    readonly deliveryId: string;
+    readonly code: string;
+    readonly retryable: boolean;
+    readonly uncertainOutcome?: boolean;
+  }[];
 }
 
 export interface ProviderWebhookCommand {
@@ -211,6 +217,7 @@ export class NewsletterOrchestratorService {
    */
   async requestSubscription(params: {
     readonly email: string;
+    readonly publicationId?: string;
     readonly locale: 'zh-CN' | 'en';
     readonly tier?: 'free' | 'patron';
     readonly segments?: readonly string[];
@@ -238,6 +245,7 @@ export class NewsletterOrchestratorService {
 
     const persisted = await this.store.createPendingSubscription({
       subscriberId: `subr_${randomUUID()}`,
+      ...(params.publicationId ? { publicationId: params.publicationId.trim() } : {}),
       email,
       locale: params.locale,
       tier: params.tier ?? 'free',
@@ -397,7 +405,7 @@ export class NewsletterOrchestratorService {
     const snapshot = this.observability.snapshot();
     const idempotencyKey = `${cmd.publicationId.trim()}:issue-${cmd.issueNumber}:${segment}`;
 
-    const subscribers = await this.store.listSubscribers();
+    const subscribers = await this.store.listSubscribers(cmd.publicationId.trim());
     const activeMatchingCount = subscribers.filter(
       (s) => s.status === 'active' && s.segments.includes(segment),
     ).length;
@@ -470,6 +478,7 @@ export class NewsletterOrchestratorService {
    */
   async drainOutboxBatch(params: {
     readonly workerId: string;
+    readonly publicationId?: string;
     readonly limit?: number;
     readonly leaseMs?: number;
     readonly baseBackoffMs?: number;
@@ -485,12 +494,19 @@ export class NewsletterOrchestratorService {
       leaseExpiresAtIso,
       limit: params.limit ?? 25,
       nowIso: params.nowIso,
+      ...(params.publicationId ? { publicationId: params.publicationId.trim() } : {}),
     });
 
     let acceptedCount = 0;
     let retryingCount = 0;
+    let uncertainCount = 0;
     let failedCount = 0;
-    const errors: { deliveryId: string; code: string; retryable: boolean }[] = [];
+    const errors: {
+      deliveryId: string;
+      code: string;
+      retryable: boolean;
+      uncertainOutcome?: boolean;
+    }[] = [];
 
     for (const job of jobs) {
       const rawUnsubToken = generateCryptographicToken();
@@ -532,8 +548,23 @@ export class NewsletterOrchestratorService {
         acceptedCount += 1;
       } catch (error) {
         const isProviderErr = error instanceof MailProviderError;
-        const code = isProviderErr ? error.code : 'TRANSPORT_ERROR';
-        const message = error instanceof Error ? error.message : String(error);
+        const rawCode = isProviderErr ? error.code : 'TRANSPORT_ERROR';
+        const rawMessage = error instanceof Error ? error.message : String(error);
+        const isAmbiguousTimeout =
+          rawCode === 'MAIL_PROVIDER_TIMEOUT' ||
+          rawCode === 'PROVIDER_TIMEOUT' ||
+          rawCode === 'ETIMEDOUT' ||
+          rawCode === 'ABORT_ERR' ||
+          /timeout|timed out|aborted|socket hang up/i.test(rawMessage);
+        const code = isAmbiguousTimeout ? 'PROVIDER_TIMEOUT_UNCERTAIN' : rawCode;
+        const hasNativeIdempotency =
+          this.transport.idempotencySupport === 'native_provider_dedupe' ||
+          this.transport.kind === 'resend';
+        const message = isAmbiguousTimeout
+          ? hasNativeIdempotency
+            ? `${rawMessage} [ambiguous timeout; provider supports native Idempotency-Key deduplication on retry]`
+            : `${rawMessage} [ambiguous timeout; provider (${this.transport.kind}) does NOT enforce server-side idempotency — delivery acceptance is unknown and retry risks duplicate send]`
+          : rawMessage;
         const retryable = isProviderErr ? error.retryable : true;
         const nextAttemptNumber = job.attempts + 1;
         const deadLetter = !retryable || nextAttemptNumber >= job.maxAttempts;
@@ -555,7 +586,13 @@ export class NewsletterOrchestratorService {
           nowIso: params.nowIso,
         });
 
-        errors.push({ deliveryId: job.deliveryId, code, retryable: !deadLetter });
+        errors.push({
+          deliveryId: job.deliveryId,
+          code,
+          retryable: !deadLetter,
+          ...(isAmbiguousTimeout ? { uncertainOutcome: true } : {}),
+        });
+        if (isAmbiguousTimeout) uncertainCount += 1;
         if (deadLetter) failedCount += 1;
         else retryingCount += 1;
       }
@@ -566,6 +603,7 @@ export class NewsletterOrchestratorService {
       claimedCount: jobs.length,
       acceptedCount,
       retryingCount,
+      uncertainCount,
       failedCount,
       errors,
     };
