@@ -700,14 +700,14 @@ export function ArticleEditor({
           ? "作品已撤销发布，所有语言版本转为草稿，公开页面已不可访问；重新发布即可恢复同一地址。"
           : `${data.status === "published" ? "作品已发布。" : "草稿已保存。"} ${address}`;
       setConfirmedReplay(replayed);
-      setStatus(`${completion}${hasLaterEdits || saveBody(latest.current, target, currentArticle) !== body ? " 你又有新输入，稍后可再次保存。" : hasOtherAction ? " 所选操作尚未执行，请再次保存或发布。" : ""}`);
+      setStatus(`${completion}${hasLaterEdits || saveBody(latest.current, target, currentArticle) !== body ? " 当前修改尚未保存，请再次保存或发布。" : hasOtherAction ? " 所选操作尚未执行，请再次保存或发布。" : ""}`);
     } catch (caught) {
       if (!dispatched) {
         if (create && !create.mayHaveCommitted) clearPending();
         setError(recoveryProblem(caught));
       } else if (create) {
         create.mayHaveCommitted = true;
-        setError("暂时无法确认刚才的保存是否已到达服务器。你可以点下方「确认上次保存」，或先核对作品列表。");
+        setError("暂时无法确认作品是否已创建。你可以点下方「确认上次保存」，或先核对作品列表。");
       } else {
         setError(caught instanceof Error ? caught.message : "保存失败，请重试。");
       }
@@ -1149,7 +1149,7 @@ export function ArticleEditor({
       {status ? <p className="nw-notice-status" role="status">{status}{confirmedReplay ? <> <Link href="/write" target="_blank" rel="noopener noreferrer">在新标签页核对服务器版本</Link></> : null}</p> : null}
       {hasPending && !busy ? (
         <div className="nw-authoring-recovery">
-          <p>刚才的首次保存仍在等待服务器回执，你当前的文字都安全保留在页面中。为避免产生重复草稿，建议先点下方「确认上次保存」。 <Link href="/write" target="_blank" rel="noopener noreferrer">在新标签页查看作品列表</Link></p>
+          <p>刚才的首次保存仍在等待服务器回执，你当前的文字都安全保留在页面中。为避免产生重复草稿，建议先点下方「确认上次保存」。 <Link href="/write" target="_blank" rel="noopener noreferrer">在新标签页核对作品列表</Link></p>
           <div className="nw-authoring-actions">
             <button className="nw-btn" type="button" onClick={retryPending}>确认上次保存</button>
             <button className="nw-btn" type="button" onClick={() => void discardPending()}>放弃上次未确认的请求</button>
