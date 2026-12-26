@@ -211,7 +211,7 @@ export class GovernanceRuntimeService {
     nextReviewDays?: unknown;
     idempotencyKey: string;
   }): Promise<GovernanceHoldReassessmentRecord> {
-    this.requireAdministrator(input.actorId, input.env);
+    const admins = this.requireAdministrator(input.actorId, input.env);
     if (!input.idempotencyKey || input.idempotencyKey.trim().length === 0) {
       throw new ModerationInputError("Reassessing a hold requires an Idempotency-Key.");
     }
@@ -226,6 +226,11 @@ export class GovernanceRuntimeService {
     ) {
       throw new ModerationForbiddenError(
         "A subject or reporter of a case may not reassess its visibility hold.",
+      );
+    }
+    if (admins.size > 1 && context.originalReviewerId === input.actorId) {
+      throw new ModerationForbiddenError(
+        "The original reviewer who imposed a visibility hold may not reassess it when another administrator is available.",
       );
     }
 

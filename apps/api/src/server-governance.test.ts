@@ -5,6 +5,7 @@
  */
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { GovernanceRuntimeService } from "./application/governance-service.ts";
 import { attachGovernanceRuntime } from "./infrastructure/governance-runtime.ts";
@@ -132,6 +133,146 @@ test("REST governance routes enforce public transparency, auth, admin allowlist,
       assert.ok(
         auditJson.data.some((entry) => entry.action === "governance.transparency.publish"),
       );
+    },
+  );
+});
+
+test("REST governance routes return 401 before 503 when governance runtime is unattached", async () => {
+  const db = createSqliteClient({ filename: ":memory:", enableWal: false });
+  await runSqliteMigrations(db);
+  const store = createSqliteStore(db);
+  const env: NodeJS.ProcessEnv = { ...authEnv, MODERATION_ENABLED: "true", ADMIN_USER_IDS: "gov-admin-1" };
+  // Intentionally do NOT call attachGovernanceRuntime(env, ...)
+  const server = createApiServer({ env, store });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === "object");
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+  try {
+    const anonAudit = await fetch(`${baseUrl}/api/v1/admin/governance/audit`);
+    assert.equal(anonAudit.status, 401);
+
+    const anonDecisions = await fetch(`${baseUrl}/api/v1/me/moderation-decisions`);
+    assert.equal(anonDecisions.status, 401);
+
+    const authedAudit = await fetch(`${baseUrl}/api/v1/admin/governance/audit`, {
+      headers: { authorization: `Bearer ${signedToken("gov-admin-1")}` },
+    });
+    assert.equal(authedAudit.status, 503);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    db.close();
+  }
+});
+
+test("REST governance routes enforce original-reviewer COI, parameter validation, and deep zero-PII transparency", async () => {
+  await withGovernanceApiServer(
+    {
+      MODERATION_ENABLED: "true",
+      ADMIN_USER_IDS: "gov-admin-1,gov-admin-2",
+    },
+    async ({ baseUrl, db }) => {
+      const admin1Token = signedToken("gov-admin-1");
+      const admin2Token = signedToken("gov-admin-2");
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const caseId = randomUUID();
+      const decisionId = randomUUID();
+      const holdId = randomUUID();
+      const reportId = randomUUID();
+      const hash = "f".repeat(64);
+
+      db.prepare("INSERT INTO user_profiles (user_id, created_at, updated_at) VALUES (?, ?, ?)").run("secret-subject-user", nowIso, nowIso);
+      db.prepare("INSERT INTO user_profiles (user_id, created_at, updated_at) VALUES (?, ?, ?)").run("secret-reporter-user", nowIso, nowIso);
+      db.prepare(
+        `INSERT INTO moderation_cases (id, status, version, target_type, target_id, subject_id, created_at, updated_at)
+         VALUES (?, 'decided', 1, 'comment', 'secret-comment-42', 'secret-subject-user', ?, ?)`,
+      ).run(caseId, nowMs - 10_000, nowMs);
+      db.prepare(
+        `INSERT INTO moderation_reports (id, case_id, reporter_id, target_type, target_id, reason, note, idempotency_key_hash, request_hash, created_at)
+         VALUES (?, ?, 'secret-reporter-user', 'comment', 'secret-comment-42', 'spam', 'Confidential reporter note PII-12345', ?, ?, ?)`,
+      ).run(reportId, caseId, hash, hash, nowMs - 10_000);
+      db.prepare(
+        `INSERT INTO moderation_decisions (id, case_id, reviewer_id, action, reason_category, notice_sent_at, appeal_deadline, idempotency_key_hash, request_hash, created_at)
+         VALUES (?, ?, 'gov-admin-1', 'visibility_hold', 'spam', ?, ?, ?, ?, ?)`,
+      ).run(decisionId, caseId, nowMs - 5_000, nowMs + 86_400_000, hash, hash, nowMs - 5_000);
+      db.prepare(
+        `INSERT INTO moderation_holds (id, case_id, target_type, target_id, active, created_at)
+         VALUES (?, ?, 'comment', 'secret-comment-42', 1, ?)`,
+      ).run(holdId, caseId, nowMs - 5_000);
+
+      // 1. Original reviewer (gov-admin-1) is blocked by COI (403) when gov-admin-2 exists
+      const coiRes = await fetch(`${baseUrl}/api/v1/admin/governance/holds/${holdId}/reassess`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${admin1Token}`,
+          "content-type": "application/json",
+          "idempotency-key": "http-coi-1",
+        },
+        body: JSON.stringify({
+          outcome: "renewed",
+          rationale: "Original reviewer attempting to renew own hold.",
+          nextReviewDays: 30,
+        }),
+      });
+      assert.equal(coiRes.status, 403);
+
+      // 2. Missing Idempotency-Key returns 400
+      const missingKeyRes = await fetch(`${baseUrl}/api/v1/admin/governance/holds/${holdId}/reassess`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${admin2Token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          outcome: "renewed",
+          rationale: "Missing idempotency key.",
+          nextReviewDays: 30,
+        }),
+      });
+      assert.equal(missingKeyRes.status, 400);
+
+      // 3. Invalid escalation status filter returns 400
+      const badStatusRes = await fetch(`${baseUrl}/api/v1/admin/governance/escalations?status=bogus`, {
+        headers: { authorization: `Bearer ${admin2Token}` },
+      });
+      assert.equal(badStatusRes.status, 400);
+
+      // 4. Independent admin (gov-admin-2) succeeds (201)
+      const okRes = await fetch(`${baseUrl}/api/v1/admin/governance/holds/${holdId}/reassess`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${admin2Token}`,
+          "content-type": "application/json",
+          "idempotency-key": "http-ok-1",
+        },
+        body: JSON.stringify({
+          outcome: "renewed",
+          rationale: "Independent reviewer confirms hold remains justified.",
+          nextReviewDays: 30,
+        }),
+      });
+      assert.equal(okRes.status, 201);
+
+      // 5. Deep zero-PII inspection on public transparency report
+      const pubRes = await fetch(`${baseUrl}/api/v1/governance/transparency`);
+      assert.equal(pubRes.status, 200);
+      const rawText = await pubRes.text();
+      for (const secret of [
+        "secret-subject-user",
+        "secret-reporter-user",
+        "secret-comment-42",
+        "Confidential reporter note PII-12345",
+        "gov-admin-1",
+        "gov-admin-2",
+        caseId,
+        decisionId,
+        holdId,
+        reportId,
+      ]) {
+        assert.equal(rawText.includes(secret), false, `Public transparency leaked ${secret}`);
+      }
     },
   );
 });

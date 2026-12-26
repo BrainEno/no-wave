@@ -6,8 +6,8 @@
 
 CREATE TABLE governance_hold_reassessments (
   id text PRIMARY KEY CHECK (length(id) = 36),
-  hold_id text NOT NULL REFERENCES moderation_holds(id) ON DELETE CASCADE,
-  case_id text NOT NULL REFERENCES moderation_cases(id) ON DELETE CASCADE,
+  hold_id text NOT NULL REFERENCES moderation_holds(id) ON DELETE RESTRICT,
+  case_id text NOT NULL REFERENCES moderation_cases(id) ON DELETE RESTRICT,
   reviewer_id text NOT NULL CHECK (length(reviewer_id) BETWEEN 1 AND 300),
   outcome text NOT NULL CHECK (outcome IN ('renewed', 'released')),
   rationale text NOT NULL CHECK (length(rationale) BETWEEN 1 AND 2000),
@@ -25,9 +25,9 @@ CREATE INDEX governance_hold_reassessments_case_idx
 
 CREATE TABLE governance_escalations (
   id text PRIMARY KEY CHECK (length(id) = 36),
-  case_id text REFERENCES moderation_cases(id) ON DELETE CASCADE,
-  hold_id text REFERENCES moderation_holds(id) ON DELETE CASCADE,
-  appeal_id text REFERENCES moderation_appeals(id) ON DELETE CASCADE,
+  case_id text REFERENCES moderation_cases(id) ON DELETE SET NULL,
+  hold_id text REFERENCES moderation_holds(id) ON DELETE SET NULL,
+  appeal_id text REFERENCES moderation_appeals(id) ON DELETE SET NULL,
   kind text NOT NULL CHECK (kind IN (
     'case_sla_warning',
     'case_180d_overdue',

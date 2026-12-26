@@ -9,6 +9,7 @@ import { TransparencyReportView } from "@/components/governance/transparency-rep
 import governanceStyles from "../../../../packages/web-ui/src/components/governance/governance.css?url";
 import type { GovernanceLocale } from "@/lib/governance/governance-types.ts";
 import { loadPublicTransparencyReport } from "../lib/governance-loader.ts";
+import { PUBLIC_PAGE_HEADERS } from "../lib/http-policy.ts";
 
 export const links: LinksFunction = () => [
   { rel: "stylesheet", href: governanceStyles },
@@ -28,9 +29,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
   };
 }
 
-export const headers: HeadersFunction = () => ({
-  "Cache-Control": "public, max-age=60, stale-while-revalidate=300",
-});
+export const headers: HeadersFunction = () => PUBLIC_PAGE_HEADERS;
 
 export const meta: MetaFunction<typeof loader> = ({ loaderData }) =>
   loaderData?.locale === "en"

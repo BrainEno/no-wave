@@ -40,6 +40,7 @@ const PUBLIC_PAGES = [
   "category",
   "home",
   "tag",
+  "transparency",
 ];
 
 /**
@@ -52,6 +53,7 @@ const PUBLIC_PAGES = [
 const PRIVATE_PAGES = [
   "account",
   "admin.featured",
+  "admin.governance",
   "admin.moderation",
   "dev.components",
   "discover",

@@ -1,7 +1,7 @@
 import { homePath, type Locale } from "./content.ts";
 import { localeQuery } from "./locale-query.ts";
 
-export type LocalePage = "home" | "article" | "tag" | "archive" | "authors" | "author" | "categories" | "category" | "tags" | "search" | "discover" | "feed" | "interactions" | "messages" | "conversation" | "notifications" | "reading-list" | "newsletter-confirm";
+export type LocalePage = "home" | "article" | "tag" | "archive" | "authors" | "author" | "categories" | "category" | "tags" | "search" | "discover" | "feed" | "interactions" | "messages" | "conversation" | "notifications" | "reading-list" | "newsletter-confirm" | "transparency";
 export type LocaleDestination = Readonly<{ href: string; page: LocalePage; exact: boolean }>;
 const LOCAL_ORIGIN = "https://navigation.no-wave.invalid";
 const SEGMENT_LIMIT = 300;
@@ -61,6 +61,7 @@ function pageFor(parts: readonly string[], sameLocale: boolean): { page: LocaleP
       case "messages": return { page: "messages", bare, exact: true };
       case "notifications": return { page: "notifications", bare, exact: true };
       case "reading-list": return { page: "reading-list", bare, exact: true };
+      case "transparency": return { page: "transparency", bare, exact: true };
       default: return null;
     }
   }

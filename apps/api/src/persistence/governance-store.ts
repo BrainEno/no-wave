@@ -360,12 +360,12 @@ export function createSqliteGovernanceStore(db: SqliteRunner): GovernanceStore {
     const rows = all(
       `SELECT d.id AS decision_id, d.case_id, c.target_type, c.target_id, d.action,
               d.reason_category, d.created_at, d.notice_sent_at, d.appeal_deadline,
-              a.id AS appeal_id, a.status AS appeal_status,
-              h.id AS hold_id, h.active AS hold_active
+              (SELECT a.id FROM moderation_appeals a WHERE a.decision_id = d.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS appeal_id,
+              (SELECT a.status FROM moderation_appeals a WHERE a.decision_id = d.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS appeal_status,
+              (SELECT h.id FROM moderation_holds h WHERE h.case_id = d.case_id ORDER BY h.active DESC, h.created_at DESC, h.id DESC LIMIT 1) AS hold_id,
+              (SELECT h.active FROM moderation_holds h WHERE h.case_id = d.case_id ORDER BY h.active DESC, h.created_at DESC, h.id DESC LIMIT 1) AS hold_active
        FROM moderation_decisions d
        JOIN moderation_cases c ON c.id = d.case_id
-       LEFT JOIN moderation_appeals a ON a.decision_id = d.id
-       LEFT JOIN moderation_holds h ON h.case_id = d.case_id
        WHERE c.subject_id = ?
        ORDER BY d.created_at DESC, d.id DESC
        LIMIT ? OFFSET ?`,
@@ -447,10 +447,9 @@ export function createSqliteGovernanceStore(db: SqliteRunner): GovernanceStore {
   const getHoldContext: GovernanceStore["getHoldContext"] = async ({ holdId }) => {
     const hold = get(
       `SELECT h.id, h.case_id, h.target_type, h.target_id, h.active, c.subject_id,
-              d.reviewer_id AS original_reviewer_id
+              (SELECT d.reviewer_id FROM moderation_decisions d WHERE d.case_id = h.case_id ORDER BY d.created_at DESC, d.id DESC LIMIT 1) AS original_reviewer_id
        FROM moderation_holds h
        JOIN moderation_cases c ON c.id = h.case_id
-       LEFT JOIN moderation_decisions d ON d.case_id = h.case_id
        WHERE h.id = ?`,
       holdId,
     );
@@ -473,41 +472,50 @@ export function createSqliteGovernanceStore(db: SqliteRunner): GovernanceStore {
   };
 
   const reassessModerationHold: GovernanceStore["reassessModerationHold"] = async (input) => {
-    const existing = get(
-      `SELECT * FROM governance_hold_reassessments
-       WHERE reviewer_id = ? AND idempotency_key_hash = ?`,
-      input.reviewerId,
-      input.idempotencyKeyHash,
-    );
-    if (existing) {
-      if (String(existing.request_hash) !== input.requestHash) {
-        throw new ModerationConflictError("Idempotency-Key already used with a different reassessment payload.");
-      }
-      return {
-        id: String(existing.id),
-        holdId: String(existing.hold_id),
-        caseId: String(existing.case_id),
-        reviewerId: String(existing.reviewer_id),
-        outcome: String(existing.outcome) as GovernanceHoldReassessmentOutcome,
-        rationale: String(existing.rationale),
-        nextReviewAt: msToIsoOrNull(existing.next_review_at),
-        createdAt: msToIso(existing.created_at),
-        holdReleased: String(existing.outcome) === "released",
-        articleDemotedToDraft: false,
-        idempotentReplay: true,
-      };
-    }
-
-    const hold = get("SELECT id, case_id, target_type, target_id, active FROM moderation_holds WHERE id = ?", input.holdId);
-    if (!hold) throw new ModerationNotFoundError("The moderation hold was not found.");
-    if (Number(hold.active) !== 1) {
-      throw new ModerationConflictError("The moderation hold is already released.");
-    }
-
     const reassessmentId = randomUUID();
     let articleDemotedToDraft = false;
+    let replayed: GovernanceHoldReassessmentRecord | null = null;
+
     run("BEGIN IMMEDIATE");
     try {
+      const existing = get(
+        `SELECT * FROM governance_hold_reassessments
+         WHERE reviewer_id = ? AND idempotency_key_hash = ?`,
+        input.reviewerId,
+        input.idempotencyKeyHash,
+      );
+      if (existing) {
+        if (String(existing.request_hash) !== input.requestHash) {
+          throw new ModerationConflictError(
+            "Idempotency-Key already used with a different reassessment payload.",
+          );
+        }
+        replayed = {
+          id: String(existing.id),
+          holdId: String(existing.hold_id),
+          caseId: String(existing.case_id),
+          reviewerId: String(existing.reviewer_id),
+          outcome: String(existing.outcome) as GovernanceHoldReassessmentOutcome,
+          rationale: String(existing.rationale),
+          nextReviewAt: msToIsoOrNull(existing.next_review_at),
+          createdAt: msToIso(existing.created_at),
+          holdReleased: String(existing.outcome) === "released",
+          articleDemotedToDraft: false,
+          idempotentReplay: true,
+        };
+        run("COMMIT");
+        return replayed;
+      }
+
+      const hold = get(
+        "SELECT id, case_id, target_type, target_id, active FROM moderation_holds WHERE id = ?",
+        input.holdId,
+      );
+      if (!hold) throw new ModerationNotFoundError("The moderation hold was not found.");
+      if (Number(hold.active) !== 1) {
+        throw new ModerationConflictError("The moderation hold is already released.");
+      }
+
       run(
         `INSERT INTO governance_hold_reassessments (
            id, hold_id, case_id, reviewer_id, outcome, rationale, next_review_at,
@@ -526,11 +534,14 @@ export function createSqliteGovernanceStore(db: SqliteRunner): GovernanceStore {
       );
 
       if (input.outcome === "released") {
-        run(
+        const holdRes = run(
           "UPDATE moderation_holds SET active = 0, released_at = ? WHERE id = ? AND active = 1",
           input.nowMs,
           input.holdId,
         );
+        if (Number(holdRes.changes ?? 0) === 0) {
+          throw new ModerationConflictError("The moderation hold is already released.");
+        }
         if (String(hold.target_type) === "article") {
           const remaining = get(
             "SELECT COUNT(*) AS remaining FROM moderation_holds WHERE target_type = 'article' AND target_id = ? AND active = 1",
@@ -625,16 +636,12 @@ export function createSqliteGovernanceStore(db: SqliteRunner): GovernanceStore {
       dedupeKey: string;
       summary: string;
     }) => {
-      const existing = get(
-        "SELECT id FROM governance_escalations WHERE dedupe_key = ? AND status IN ('open', 'acknowledged')",
-        params.dedupeKey,
-      );
-      if (existing) return;
       const id = randomUUID();
-      run(
+      const res = run(
         `INSERT INTO governance_escalations (
            id, case_id, hold_id, appeal_id, kind, severity, status, dedupe_key, summary, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)
+         ON CONFLICT (dedupe_key) WHERE status IN ('open', 'acknowledged') DO NOTHING`,
         id,
         params.caseId,
         params.holdId,
@@ -646,7 +653,9 @@ export function createSqliteGovernanceStore(db: SqliteRunner): GovernanceStore {
         nowMs,
         nowMs,
       );
-      createdIds.push(id);
+      if (Number(res.changes ?? 0) > 0) {
+        createdIds.push(id);
+      }
     };
 
     // 1. Open cases exceeding SLA warning or 180-day mandatory escalation
@@ -752,43 +761,56 @@ export function createSqliteGovernanceStore(db: SqliteRunner): GovernanceStore {
     note,
     nowMs,
   }) => {
-    const existing = get("SELECT * FROM governance_escalations WHERE id = ?", escalationId);
-    if (!existing) throw new ModerationNotFoundError("The governance escalation was not found.");
-    if (String(existing.status) === "resolved") {
-      throw new ModerationConflictError("The governance escalation is already resolved.");
-    }
-    if (status === "acknowledged") {
+    run("BEGIN IMMEDIATE");
+    try {
+      const existing = get("SELECT * FROM governance_escalations WHERE id = ?", escalationId);
+      if (!existing) throw new ModerationNotFoundError("The governance escalation was not found.");
+      if (String(existing.status) === "resolved") {
+        throw new ModerationConflictError("The governance escalation is already resolved.");
+      }
+      if (status === "acknowledged") {
+        const res = run(
+          `UPDATE governance_escalations
+           SET status = 'acknowledged', acknowledged_by = ?, acknowledged_at = ?, updated_at = ?
+           WHERE id = ? AND status != 'resolved'`,
+          actorId,
+          nowMs,
+          nowMs,
+          escalationId,
+        );
+        if (Number(res.changes ?? 0) === 0) {
+          throw new ModerationConflictError("The governance escalation is already resolved.");
+        }
+      } else {
+        const res = run(
+          `UPDATE governance_escalations
+           SET status = 'resolved', resolved_by = ?, resolved_at = ?, resolution_note = ?, updated_at = ?
+           WHERE id = ? AND status != 'resolved'`,
+          actorId,
+          nowMs,
+          note,
+          nowMs,
+          escalationId,
+        );
+        if (Number(res.changes ?? 0) === 0) {
+          throw new ModerationConflictError("The governance escalation is already resolved.");
+        }
+      }
       run(
-        `UPDATE governance_escalations
-         SET status = 'acknowledged', acknowledged_by = ?, acknowledged_at = ?, updated_at = ?
-         WHERE id = ?`,
+        "INSERT INTO moderation_audit (id, actor_id, action, case_id, created_at) VALUES (?, ?, ?, ?, ?)",
+        randomUUID(),
         actorId,
+        `escalation.${status}`,
+        existing.case_id == null ? null : String(existing.case_id),
         nowMs,
-        nowMs,
-        escalationId,
       );
-    } else {
-      run(
-        `UPDATE governance_escalations
-         SET status = 'resolved', resolved_by = ?, resolved_at = ?, resolution_note = ?, updated_at = ?
-         WHERE id = ?`,
-        actorId,
-        nowMs,
-        note,
-        nowMs,
-        escalationId,
-      );
+      const updated = get("SELECT * FROM governance_escalations WHERE id = ?", escalationId);
+      run("COMMIT");
+      return mapEscalationRow(updated!);
+    } catch (error) {
+      run("ROLLBACK");
+      throw error;
     }
-    run(
-      "INSERT INTO moderation_audit (id, actor_id, action, case_id, created_at) VALUES (?, ?, ?, ?, ?)",
-      randomUUID(),
-      actorId,
-      `escalation.${status}`,
-      existing.case_id == null ? null : String(existing.case_id),
-      nowMs,
-    );
-    const updated = get("SELECT * FROM governance_escalations WHERE id = ?", escalationId);
-    return mapEscalationRow(updated!);
   };
 
   const listGlobalAuditEntries: GovernanceStore["listGlobalAuditEntries"] = async ({
@@ -835,37 +857,44 @@ export function createSqliteGovernanceStore(db: SqliteRunner): GovernanceStore {
   const saveGovernancePolicyVersion: GovernanceStore["saveGovernancePolicyVersion"] = async (
     input,
   ) => {
-    const current = get("SELECT MAX(version) AS max_ver FROM governance_policies");
-    const nextVersion = Number(current?.max_ver ?? 0) + 1;
     const id = randomUUID();
-    run(
-      `INSERT INTO governance_policies (
-         id, version, hold_reassessment_interval_days, case_sla_warning_days, case_escalation_days,
-         appeal_window_days, evidence_retention_days, audit_retention_days,
-         rubric_summary, bright_lines_json, updated_by, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      id,
-      nextVersion,
-      input.holdReassessmentIntervalDays,
-      input.caseSlaWarningDays,
-      input.caseEscalationDays,
-      input.appealWindowDays,
-      input.evidenceRetentionDays,
-      input.auditRetentionDays,
-      input.rubricSummary,
-      JSON.stringify(input.brightLines),
-      input.actorId,
-      input.nowMs,
-    );
-    run(
-      "INSERT INTO moderation_audit (id, actor_id, action, case_id, created_at) VALUES (?, ?, ?, NULL, ?)",
-      randomUUID(),
-      input.actorId,
-      `governance.policy.v${nextVersion}`,
-      input.nowMs,
-    );
-    const saved = get("SELECT * FROM governance_policies WHERE id = ?", id);
-    return mapPolicyRow(saved!);
+    run("BEGIN IMMEDIATE");
+    try {
+      const current = get("SELECT MAX(version) AS max_ver FROM governance_policies");
+      const nextVersion = Number(current?.max_ver ?? 0) + 1;
+      run(
+        `INSERT INTO governance_policies (
+           id, version, hold_reassessment_interval_days, case_sla_warning_days, case_escalation_days,
+           appeal_window_days, evidence_retention_days, audit_retention_days,
+           rubric_summary, bright_lines_json, updated_by, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id,
+        nextVersion,
+        input.holdReassessmentIntervalDays,
+        input.caseSlaWarningDays,
+        input.caseEscalationDays,
+        input.appealWindowDays,
+        input.evidenceRetentionDays,
+        input.auditRetentionDays,
+        input.rubricSummary,
+        JSON.stringify(input.brightLines),
+        input.actorId,
+        input.nowMs,
+      );
+      run(
+        "INSERT INTO moderation_audit (id, actor_id, action, case_id, created_at) VALUES (?, ?, ?, NULL, ?)",
+        randomUUID(),
+        input.actorId,
+        `governance.policy.v${nextVersion}`,
+        input.nowMs,
+      );
+      const saved = get("SELECT * FROM governance_policies WHERE id = ?", id);
+      run("COMMIT");
+      return mapPolicyRow(saved!);
+    } catch (error) {
+      run("ROLLBACK");
+      throw error;
+    }
   };
 
   const computeTransparencyMetrics: GovernanceStore["computeTransparencyMetrics"] = async ({
@@ -978,11 +1007,17 @@ export function createSqliteGovernanceStore(db: SqliteRunner): GovernanceStore {
     const appealsTotal = appealsPending + appealsUpheld + appealsReversed;
     const resolvedAppeals = appealsUpheld + appealsReversed;
 
+    const eFilter = timeFilter("created_at");
+    const escWhere =
+      eFilter.clause.length > 0
+        ? `${eFilter.clause} AND status IN ('open', 'acknowledged')`
+        : "WHERE status IN ('open', 'acknowledged')";
     const escRow = get(
       `SELECT COUNT(*) AS open_cnt,
-              SUM(CASE WHEN severity = 'critical' THEN 1 ELSE 0 END) AS critical_cnt
+              COALESCE(SUM(CASE WHEN severity = 'critical' THEN 1 ELSE 0 END), 0) AS critical_cnt
        FROM governance_escalations
-       WHERE status IN ('open', 'acknowledged')`,
+       ${escWhere}`,
+      ...eFilter.params,
     );
 
     return {
@@ -1026,35 +1061,44 @@ export function createSqliteGovernanceStore(db: SqliteRunner): GovernanceStore {
   const publishTransparencySnapshot: GovernanceStore["publishTransparencySnapshot"] = async (
     input,
   ) => {
-    const dup = get(
-      "SELECT id FROM governance_transparency_snapshots WHERE period_label = ?",
-      input.periodLabel,
-    );
-    if (dup) {
-      throw new ModerationConflictError(`Transparency snapshot '${input.periodLabel}' already exists.`);
-    }
     const id = randomUUID();
-    run(
-      `INSERT INTO governance_transparency_snapshots (
-         id, period_label, period_start, period_end, metrics_json, published_by, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      id,
-      input.periodLabel,
-      input.periodStartMs,
-      input.periodEndMs,
-      JSON.stringify(input.metrics),
-      input.publishedBy,
-      input.nowMs,
-    );
-    run(
-      "INSERT INTO moderation_audit (id, actor_id, action, case_id, created_at) VALUES (?, ?, ?, NULL, ?)",
-      randomUUID(),
-      input.publishedBy,
-      "governance.transparency.publish",
-      input.nowMs,
-    );
-    const saved = get("SELECT * FROM governance_transparency_snapshots WHERE id = ?", id);
-    return mapSnapshotRow(saved!);
+    run("BEGIN IMMEDIATE");
+    try {
+      const dup = get(
+        "SELECT id FROM governance_transparency_snapshots WHERE period_label = ?",
+        input.periodLabel,
+      );
+      if (dup) {
+        throw new ModerationConflictError(
+          `Transparency snapshot '${input.periodLabel}' already exists.`,
+        );
+      }
+      run(
+        `INSERT INTO governance_transparency_snapshots (
+           id, period_label, period_start, period_end, metrics_json, published_by, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        id,
+        input.periodLabel,
+        input.periodStartMs,
+        input.periodEndMs,
+        JSON.stringify(input.metrics),
+        input.publishedBy,
+        input.nowMs,
+      );
+      run(
+        "INSERT INTO moderation_audit (id, actor_id, action, case_id, created_at) VALUES (?, ?, ?, NULL, ?)",
+        randomUUID(),
+        input.publishedBy,
+        "governance.transparency.publish",
+        input.nowMs,
+      );
+      const saved = get("SELECT * FROM governance_transparency_snapshots WHERE id = ?", id);
+      run("COMMIT");
+      return mapSnapshotRow(saved!);
+    } catch (error) {
+      run("ROLLBACK");
+      throw error;
+    }
   };
 
   const getGovernanceOverview: GovernanceStore["getGovernanceOverview"] = async ({ nowMs }) => {
@@ -1135,12 +1179,12 @@ export function createPostgresGovernanceStore(pg: PgDatabase): GovernanceStore {
     const rows = await query(
       `SELECT d.id AS decision_id, d.case_id, c.target_type, c.target_id, d.action,
               d.reason_category, d.created_at, d.notice_sent_at, d.appeal_deadline,
-              a.id AS appeal_id, a.status AS appeal_status,
-              h.id AS hold_id, h.active AS hold_active
+              (SELECT a.id FROM moderation_appeals a WHERE a.decision_id = d.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS appeal_id,
+              (SELECT a.status FROM moderation_appeals a WHERE a.decision_id = d.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS appeal_status,
+              (SELECT h.id FROM moderation_holds h WHERE h.case_id = d.case_id ORDER BY h.active DESC, h.created_at DESC, h.id DESC LIMIT 1) AS hold_id,
+              (SELECT h.active FROM moderation_holds h WHERE h.case_id = d.case_id ORDER BY h.active DESC, h.created_at DESC, h.id DESC LIMIT 1) AS hold_active
        FROM moderation_decisions d
        JOIN moderation_cases c ON c.id = d.case_id
-       LEFT JOIN moderation_appeals a ON a.decision_id = d.id
-       LEFT JOIN moderation_holds h ON h.case_id = d.case_id
        WHERE c.subject_id = $1
        ORDER BY d.created_at DESC, d.id DESC
        LIMIT $2 OFFSET $3`,
@@ -1217,10 +1261,9 @@ export function createPostgresGovernanceStore(pg: PgDatabase): GovernanceStore {
   const getHoldContext: GovernanceStore["getHoldContext"] = async ({ holdId }) => {
     const holds = await query(
       `SELECT h.id, h.case_id, h.target_type, h.target_id, h.active, c.subject_id,
-              d.reviewer_id AS original_reviewer_id
+              (SELECT d.reviewer_id FROM moderation_decisions d WHERE d.case_id = h.case_id ORDER BY d.created_at DESC, d.id DESC LIMIT 1) AS original_reviewer_id
        FROM moderation_holds h
        JOIN moderation_cases c ON c.id = h.case_id
-       LEFT JOIN moderation_decisions d ON d.case_id = h.case_id
        WHERE h.id = $1`,
       [holdId],
     );
@@ -1244,33 +1287,9 @@ export function createPostgresGovernanceStore(pg: PgDatabase): GovernanceStore {
   };
 
   const reassessModerationHold: GovernanceStore["reassessModerationHold"] = async (input) => {
-    const existingRows = await query(
-      `SELECT * FROM governance_hold_reassessments
-       WHERE reviewer_id = $1 AND idempotency_key_hash = $2`,
-      [input.reviewerId, input.idempotencyKeyHash],
-    );
-    const existing = existingRows[0];
-    if (existing) {
-      if (String(existing.request_hash) !== input.requestHash) {
-        throw new ModerationConflictError("Idempotency-Key already used with a different reassessment payload.");
-      }
-      return {
-        id: String(existing.id),
-        holdId: String(existing.hold_id),
-        caseId: String(existing.case_id),
-        reviewerId: String(existing.reviewer_id),
-        outcome: String(existing.outcome) as GovernanceHoldReassessmentOutcome,
-        rationale: String(existing.rationale),
-        nextReviewAt: msToIsoOrNull(existing.next_review_at),
-        createdAt: msToIso(existing.created_at),
-        holdReleased: String(existing.outcome) === "released",
-        articleDemotedToDraft: false,
-        idempotentReplay: true,
-      };
-    }
-
     const reassessmentId = randomUUID();
     let articleDemotedToDraft = false;
+    let replayed: GovernanceHoldReassessmentRecord | null = null;
 
     await pg.begin(async (tx) => {
       const holds = await tx.unsafe(
@@ -1279,15 +1298,46 @@ export function createPostgresGovernanceStore(pg: PgDatabase): GovernanceStore {
       );
       const hold = holds[0];
       if (!hold) throw new ModerationNotFoundError("The moderation hold was not found.");
+
+      const existingRows = await tx.unsafe(
+        `SELECT * FROM governance_hold_reassessments
+         WHERE reviewer_id = $1 AND idempotency_key_hash = $2`,
+        [input.reviewerId, input.idempotencyKeyHash],
+      );
+      const existing = existingRows[0];
+      if (existing) {
+        if (String(existing.request_hash) !== input.requestHash) {
+          throw new ModerationConflictError(
+            "Idempotency-Key already used with a different reassessment payload.",
+          );
+        }
+        replayed = {
+          id: String(existing.id),
+          holdId: String(existing.hold_id),
+          caseId: String(existing.case_id),
+          reviewerId: String(existing.reviewer_id),
+          outcome: String(existing.outcome) as GovernanceHoldReassessmentOutcome,
+          rationale: String(existing.rationale),
+          nextReviewAt: msToIsoOrNull(existing.next_review_at),
+          createdAt: msToIso(existing.created_at),
+          holdReleased: String(existing.outcome) === "released",
+          articleDemotedToDraft: false,
+          idempotentReplay: true,
+        };
+        return;
+      }
+
       if (Number(hold.active) !== 1) {
         throw new ModerationConflictError("The moderation hold is already released.");
       }
 
-      await tx.unsafe(
+      const inserted = await tx.unsafe(
         `INSERT INTO governance_hold_reassessments (
            id, hold_id, case_id, reviewer_id, outcome, rationale, next_review_at,
            idempotency_key_hash, request_hash, created_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         ON CONFLICT (reviewer_id, idempotency_key_hash) DO NOTHING
+         RETURNING id`,
         [
           reassessmentId,
           input.holdId,
@@ -1301,12 +1351,42 @@ export function createPostgresGovernanceStore(pg: PgDatabase): GovernanceStore {
           input.nowMs,
         ],
       );
+      if (inserted.length === 0) {
+        const raceRows = await tx.unsafe(
+          `SELECT * FROM governance_hold_reassessments
+           WHERE reviewer_id = $1 AND idempotency_key_hash = $2`,
+          [input.reviewerId, input.idempotencyKeyHash],
+        );
+        const raceRow = raceRows[0];
+        if (!raceRow || String(raceRow.request_hash) !== input.requestHash) {
+          throw new ModerationConflictError(
+            "Idempotency-Key already used with a different reassessment payload.",
+          );
+        }
+        replayed = {
+          id: String(raceRow.id),
+          holdId: String(raceRow.hold_id),
+          caseId: String(raceRow.case_id),
+          reviewerId: String(raceRow.reviewer_id),
+          outcome: String(raceRow.outcome) as GovernanceHoldReassessmentOutcome,
+          rationale: String(raceRow.rationale),
+          nextReviewAt: msToIsoOrNull(raceRow.next_review_at),
+          createdAt: msToIso(raceRow.created_at),
+          holdReleased: String(raceRow.outcome) === "released",
+          articleDemotedToDraft: false,
+          idempotentReplay: true,
+        };
+        return;
+      }
 
       if (input.outcome === "released") {
-        await tx.unsafe(
-          "UPDATE moderation_holds SET active = 0, released_at = $1 WHERE id = $2 AND active = 1",
+        const releasedRows = await tx.unsafe(
+          "UPDATE moderation_holds SET active = 0, released_at = $1 WHERE id = $2 AND active = 1 RETURNING id",
           [input.nowMs, input.holdId],
         );
+        if (releasedRows.length === 0) {
+          throw new ModerationConflictError("The moderation hold is already released.");
+        }
         if (String(hold.target_type) === "article") {
           const remaining = await tx.unsafe(
             "SELECT COUNT(*) AS remaining FROM moderation_holds WHERE target_type = 'article' AND target_id = $1 AND active = 1",
@@ -1314,7 +1394,7 @@ export function createPostgresGovernanceStore(pg: PgDatabase): GovernanceStore {
           );
           if (Number(remaining[0]?.remaining ?? 0) === 0) {
             const updated = await tx.unsafe(
-              "UPDATE articles SET status = 'draft', published_at = NULL, updated_at = $1 WHERE id = $2 AND status = 'published' AND deleted_at IS NULL RETURNING id",
+              "UPDATE articles SET status = 'draft', published_at = NULL, updated_at = $1 WHERE id::text = $2 AND status = 'published' AND deleted_at IS NULL RETURNING id",
               [new Date(input.nowMs).toISOString(), String(hold.target_id)],
             );
             articleDemotedToDraft = updated.length > 0;
@@ -1334,6 +1414,8 @@ export function createPostgresGovernanceStore(pg: PgDatabase): GovernanceStore {
         [randomUUID(), input.reviewerId, `hold.reassess.${input.outcome}`, input.caseId, input.nowMs],
       );
     });
+
+    if (replayed) return replayed;
 
     return {
       id: reassessmentId,
@@ -1384,16 +1466,13 @@ export function createPostgresGovernanceStore(pg: PgDatabase): GovernanceStore {
       dedupeKey: string;
       summary: string;
     }) => {
-      const existing = await query(
-        "SELECT id FROM governance_escalations WHERE dedupe_key = $1 AND status IN ('open', 'acknowledged')",
-        [params.dedupeKey],
-      );
-      if (existing.length > 0) return;
       const id = randomUUID();
-      await query(
+      const inserted = await query(
         `INSERT INTO governance_escalations (
            id, case_id, hold_id, appeal_id, kind, severity, status, dedupe_key, summary, created_at, updated_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, 'open', $7, $8, $9, $9)`,
+         ) VALUES ($1, $2, $3, $4, $5, $6, 'open', $7, $8, $9, $9)
+         ON CONFLICT (dedupe_key) WHERE status IN ('open', 'acknowledged') DO NOTHING
+         RETURNING id`,
         [
           id,
           params.caseId,
@@ -1406,7 +1485,9 @@ export function createPostgresGovernanceStore(pg: PgDatabase): GovernanceStore {
           nowMs,
         ],
       );
-      createdIds.push(id);
+      if (inserted.length > 0) {
+        createdIds.push(id);
+      }
     };
 
     const openCases = await query("SELECT id, created_at FROM moderation_cases WHERE status = 'open'");
@@ -1509,43 +1590,54 @@ export function createPostgresGovernanceStore(pg: PgDatabase): GovernanceStore {
     note,
     nowMs,
   }) => {
-    const existingRows = await query("SELECT * FROM governance_escalations WHERE id = $1", [
-      escalationId,
-    ]);
-    const existing = existingRows[0];
-    if (!existing) throw new ModerationNotFoundError("The governance escalation was not found.");
-    if (String(existing.status) === "resolved") {
-      throw new ModerationConflictError("The governance escalation is already resolved.");
-    }
-    if (status === "acknowledged") {
-      await query(
-        `UPDATE governance_escalations
-         SET status = 'acknowledged', acknowledged_by = $1, acknowledged_at = $2, updated_at = $2
-         WHERE id = $3`,
-        [actorId, nowMs, escalationId],
+    let savedRow: Record<string, unknown> | undefined;
+    await pg.begin(async (tx) => {
+      const existingRows = await tx.unsafe(
+        "SELECT * FROM governance_escalations WHERE id = $1 FOR UPDATE",
+        [escalationId],
       );
-    } else {
-      await query(
-        `UPDATE governance_escalations
-         SET status = 'resolved', resolved_by = $1, resolved_at = $2, resolution_note = $3, updated_at = $2
-         WHERE id = $4`,
-        [actorId, nowMs, note, escalationId],
+      const existing = existingRows[0];
+      if (!existing) throw new ModerationNotFoundError("The governance escalation was not found.");
+      if (String(existing.status) === "resolved") {
+        throw new ModerationConflictError("The governance escalation is already resolved.");
+      }
+      if (status === "acknowledged") {
+        const updated = await tx.unsafe(
+          `UPDATE governance_escalations
+           SET status = 'acknowledged', acknowledged_by = $1, acknowledged_at = $2, updated_at = $2
+           WHERE id = $3 AND status != 'resolved'
+           RETURNING *`,
+          [actorId, nowMs, escalationId],
+        );
+        if (updated.length === 0) {
+          throw new ModerationConflictError("The governance escalation is already resolved.");
+        }
+        savedRow = updated[0];
+      } else {
+        const updated = await tx.unsafe(
+          `UPDATE governance_escalations
+           SET status = 'resolved', resolved_by = $1, resolved_at = $2, resolution_note = $3, updated_at = $2
+           WHERE id = $4 AND status != 'resolved'
+           RETURNING *`,
+          [actorId, nowMs, note, escalationId],
+        );
+        if (updated.length === 0) {
+          throw new ModerationConflictError("The governance escalation is already resolved.");
+        }
+        savedRow = updated[0];
+      }
+      await tx.unsafe(
+        "INSERT INTO moderation_audit (id, actor_id, action, case_id, created_at) VALUES ($1, $2, $3, $4, $5)",
+        [
+          randomUUID(),
+          actorId,
+          `escalation.${status}`,
+          existing.case_id == null ? null : String(existing.case_id),
+          nowMs,
+        ],
       );
-    }
-    await query(
-      "INSERT INTO moderation_audit (id, actor_id, action, case_id, created_at) VALUES ($1, $2, $3, $4, $5)",
-      [
-        randomUUID(),
-        actorId,
-        `escalation.${status}`,
-        existing.case_id == null ? null : String(existing.case_id),
-        nowMs,
-      ],
-    );
-    const updated = await query("SELECT * FROM governance_escalations WHERE id = $1", [
-      escalationId,
-    ]);
-    return mapEscalationRow(updated[0]!);
+    });
+    return mapEscalationRow(savedRow!);
   };
 
   const listGlobalAuditEntries: GovernanceStore["listGlobalAuditEntries"] = async ({
@@ -1591,36 +1683,41 @@ export function createPostgresGovernanceStore(pg: PgDatabase): GovernanceStore {
   const saveGovernancePolicyVersion: GovernanceStore["saveGovernancePolicyVersion"] = async (
     input,
   ) => {
-    const current = await query("SELECT MAX(version) AS max_ver FROM governance_policies");
-    const nextVersion = Number(current[0]?.max_ver ?? 0) + 1;
-    const id = randomUUID();
-    await query(
-      `INSERT INTO governance_policies (
-         id, version, hold_reassessment_interval_days, case_sla_warning_days, case_escalation_days,
-         appeal_window_days, evidence_retention_days, audit_retention_days,
-         rubric_summary, bright_lines_json, updated_by, created_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-      [
-        id,
-        nextVersion,
-        input.holdReassessmentIntervalDays,
-        input.caseSlaWarningDays,
-        input.caseEscalationDays,
-        input.appealWindowDays,
-        input.evidenceRetentionDays,
-        input.auditRetentionDays,
-        input.rubricSummary,
-        JSON.stringify(input.brightLines),
-        input.actorId,
-        input.nowMs,
-      ],
-    );
-    await query(
-      "INSERT INTO moderation_audit (id, actor_id, action, case_id, created_at) VALUES ($1, $2, $3, NULL, $4)",
-      [randomUUID(), input.actorId, `governance.policy.v${nextVersion}`, input.nowMs],
-    );
-    const saved = await query("SELECT * FROM governance_policies WHERE id = $1", [id]);
-    return mapPolicyRow(saved[0]!);
+    let savedRow: Record<string, unknown> | undefined;
+    await pg.begin(async (tx) => {
+      await tx.unsafe("LOCK TABLE governance_policies IN EXCLUSIVE MODE");
+      const current = await tx.unsafe("SELECT MAX(version) AS max_ver FROM governance_policies");
+      const nextVersion = Number(current[0]?.max_ver ?? 0) + 1;
+      const id = randomUUID();
+      const inserted = await tx.unsafe(
+        `INSERT INTO governance_policies (
+           id, version, hold_reassessment_interval_days, case_sla_warning_days, case_escalation_days,
+           appeal_window_days, evidence_retention_days, audit_retention_days,
+           rubric_summary, bright_lines_json, updated_by, created_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+         RETURNING *`,
+        [
+          id,
+          nextVersion,
+          input.holdReassessmentIntervalDays,
+          input.caseSlaWarningDays,
+          input.caseEscalationDays,
+          input.appealWindowDays,
+          input.evidenceRetentionDays,
+          input.auditRetentionDays,
+          input.rubricSummary,
+          JSON.stringify(input.brightLines),
+          input.actorId,
+          input.nowMs,
+        ],
+      );
+      await tx.unsafe(
+        "INSERT INTO moderation_audit (id, actor_id, action, case_id, created_at) VALUES ($1, $2, $3, NULL, $4)",
+        [randomUUID(), input.actorId, `governance.policy.v${nextVersion}`, input.nowMs],
+      );
+      savedRow = inserted[0];
+    });
+    return mapPolicyRow(savedRow!);
   };
 
   const computeTransparencyMetrics: GovernanceStore["computeTransparencyMetrics"] = async ({
@@ -1733,11 +1830,22 @@ export function createPostgresGovernanceStore(pg: PgDatabase): GovernanceStore {
     const appealsTotal = appealsPending + appealsUpheld + appealsReversed;
     const resolvedAppeals = appealsUpheld + appealsReversed;
 
+    const eParts = ["status IN ('open', 'acknowledged')"];
+    const eParams: unknown[] = [];
+    if (periodStartMs !== null) {
+      eParams.push(periodStartMs);
+      eParts.push(`created_at >= $${eParams.length}`);
+    }
+    if (periodEndMs !== null) {
+      eParams.push(periodEndMs);
+      eParts.push(`created_at <= $${eParams.length}`);
+    }
     const escRows = await query(
       `SELECT COUNT(*) AS open_cnt,
               COALESCE(SUM(CASE WHEN severity = 'critical' THEN 1 ELSE 0 END), 0) AS critical_cnt
        FROM governance_escalations
-       WHERE status IN ('open', 'acknowledged')`,
+       WHERE ${eParts.join(" AND ")}`,
+      eParams,
     );
 
     return {
@@ -1781,34 +1889,35 @@ export function createPostgresGovernanceStore(pg: PgDatabase): GovernanceStore {
   const publishTransparencySnapshot: GovernanceStore["publishTransparencySnapshot"] = async (
     input,
   ) => {
-    const dup = await query(
-      "SELECT id FROM governance_transparency_snapshots WHERE period_label = $1",
-      [input.periodLabel],
-    );
-    if (dup.length > 0) {
-      throw new ModerationConflictError(`Transparency snapshot '${input.periodLabel}' already exists.`);
-    }
-    const id = randomUUID();
-    await query(
-      `INSERT INTO governance_transparency_snapshots (
-         id, period_label, period_start, period_end, metrics_json, published_by, created_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [
-        id,
-        input.periodLabel,
-        input.periodStartMs,
-        input.periodEndMs,
-        JSON.stringify(input.metrics),
-        input.publishedBy,
-        input.nowMs,
-      ],
-    );
-    await query(
-      "INSERT INTO moderation_audit (id, actor_id, action, case_id, created_at) VALUES ($1, $2, $3, NULL, $4)",
-      [randomUUID(), input.publishedBy, "governance.transparency.publish", input.nowMs],
-    );
-    const saved = await query("SELECT * FROM governance_transparency_snapshots WHERE id = $1", [id]);
-    return mapSnapshotRow(saved[0]!);
+    let savedRow: Record<string, unknown> | undefined;
+    await pg.begin(async (tx) => {
+      const id = randomUUID();
+      const inserted = await tx.unsafe(
+        `INSERT INTO governance_transparency_snapshots (
+           id, period_label, period_start, period_end, metrics_json, published_by, created_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (period_label) DO NOTHING
+         RETURNING *`,
+        [
+          id,
+          input.periodLabel,
+          input.periodStartMs,
+          input.periodEndMs,
+          JSON.stringify(input.metrics),
+          input.publishedBy,
+          input.nowMs,
+        ],
+      );
+      if (inserted.length === 0) {
+        throw new ModerationConflictError(`Transparency snapshot '${input.periodLabel}' already exists.`);
+      }
+      await tx.unsafe(
+        "INSERT INTO moderation_audit (id, actor_id, action, case_id, created_at) VALUES ($1, $2, $3, NULL, $4)",
+        [randomUUID(), input.publishedBy, "governance.transparency.publish", input.nowMs],
+      );
+      savedRow = inserted[0];
+    });
+    return mapSnapshotRow(savedRow!);
   };
 
   const getGovernanceOverview: GovernanceStore["getGovernanceOverview"] = async ({ nowMs }) => {
