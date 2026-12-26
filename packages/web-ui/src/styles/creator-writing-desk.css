@@ -123,6 +123,53 @@
   letter-spacing: 0.015em;
 }
 
+.nw-lexical-shell[data-form="prose"][data-indent="true"] .nw-lexical-paragraph {
+  text-indent: 2em;
+}
+
+/* 新稿零丢稿温和提示条 */
+.nw-new-draft-cue {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  margin: -10px 0 18px;
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--or);
+  background: color-mix(in srgb, var(--paper) 82%, var(--paper-2));
+  font: 400 12px/1.5 var(--f-ss);
+  color: var(--t2);
+}
+
+.nw-new-draft-cue-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 发布栏上方的轻量权益预览条：让写作者在发布前一眼确认原创与版权归属 */
+.nw-publish-rights-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 14px 0 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--paper) 78%, var(--paper-2));
+  font: 400 12px/1.5 var(--f-ss);
+  color: var(--t2);
+}
+
+.nw-publish-rights-strip strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+
 .nw-lexical-shell[data-form="poem"] .nw-lexical-input {
   font-family: var(--f-zh);
   font-size: 18px;

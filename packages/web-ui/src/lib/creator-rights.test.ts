@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildAttestationReceiptJson,
+  DEFAULT_CREATOR_RIGHTS_DRAFT,
   diffParagraphs,
+  formatRightsBadgeSummary,
   licenseLabel,
   originalityLabel,
+  readAuthorRightsDefaults,
+  writeAuthorRightsDefaults,
   type AuthorshipAttestation,
 } from './creator-rights.ts';
 
@@ -54,4 +58,63 @@ test('buildAttestationReceiptJson serializes verifiable JSON receipt', () => {
   assert.equal(parsed.contentSha256, 'a'.repeat(64));
   assert.equal(parsed.payloadSha256, 'b'.repeat(64));
   assert.equal(parsed.allowAiTraining, false);
+});
+
+test('readAuthorRightsDefaults and writeAuthorRightsDefaults persist per-author preferences safely', () => {
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+  };
+
+  assert.deepEqual(readAuthorRightsDefaults(storage, 'author-1'), DEFAULT_CREATOR_RIGHTS_DRAFT);
+  assert.equal(writeAuthorRightsDefaults(storage, null, DEFAULT_CREATOR_RIGHTS_DRAFT), false);
+
+  const saved = writeAuthorRightsDefaults(storage, 'author-1', {
+    originalityKind: 'original_repost',
+    licenseCode: 'CC_BY_NC_ND_4_0',
+    allowReprint: true,
+    allowAiTraining: false,
+    firstPublishedNote: 'should not leak to other drafts',
+    sourceAttribution: 'should not leak to other drafts',
+    rightsStatement: '纸刊选用请站内私信联系。',
+  });
+  assert.equal(saved, true);
+
+  const loaded = readAuthorRightsDefaults(storage, 'author-1');
+  assert.equal(loaded.originalityKind, 'original_repost');
+  assert.equal(loaded.licenseCode, 'CC_BY_NC_ND_4_0');
+  assert.equal(loaded.allowReprint, true);
+  assert.equal(loaded.allowAiTraining, false);
+  assert.equal(loaded.firstPublishedNote, '');
+  assert.equal(loaded.sourceAttribution, '');
+  assert.equal(loaded.rightsStatement, '纸刊选用请站内私信联系。');
+
+  // Another account does not inherit author-1's defaults
+  assert.deepEqual(readAuthorRightsDefaults(storage, 'author-2'), DEFAULT_CREATOR_RIGHTS_DRAFT);
+
+  // Corrupted storage falls back cleanly
+  store.set('nw:author-rights-defaults:v1:author-3', '{not-json');
+  assert.deepEqual(readAuthorRightsDefaults(storage, 'author-3'), DEFAULT_CREATOR_RIGHTS_DRAFT);
+});
+
+test('formatRightsBadgeSummary produces concise writer-facing summary', () => {
+  assert.equal(
+    formatRightsBadgeSummary({
+      originalityKind: 'original_first',
+      licenseCode: 'ALL_RIGHTS_RESERVED',
+      allowAiTraining: false,
+    }),
+    '原创首发 · 保留所有权利 · 谢绝 AI 训练',
+  );
+  assert.equal(
+    formatRightsBadgeSummary({
+      originalityKind: 'translation',
+      licenseCode: 'CC_BY_4_0',
+      allowAiTraining: true,
+    }),
+    '文学译作 · CC BY 4.0',
+  );
 });
