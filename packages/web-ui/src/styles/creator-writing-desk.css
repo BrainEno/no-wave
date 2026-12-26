@@ -465,18 +465,39 @@
 }
 
 /* -------------------------------------------------------------------------- */
-/* Round 16 · 书桌归属感、纸面氛围、今日笔耕、提纲导航与成稿清样预览           */
+/* 写作台结构优化：侧栏检索筛选、账户区视觉分离、文稿提纲与成稿预览             */
 /* -------------------------------------------------------------------------- */
 
-.nw-desk-salutation {
-  margin: 4px 0 6px;
-  font: 400 14px/1.5 var(--f-zh);
-  color: var(--ink);
+.nw-desk-nav-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--line-2);
+  align-self: center;
+  flex: none;
 }
 
-.nw-desk-salutation strong {
-  font-weight: 700;
-  letter-spacing: 0.02em;
+.nw-desk-separated {
+  margin-top: 72px;
+  padding-top: 32px;
+  border-top: 1px solid var(--line);
+}
+
+.nw-desk-separated-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin-bottom: 20px;
+}
+
+.nw-desk-separated-head h2 {
+  margin: 0 0 6px;
+}
+
+.nw-desk-separated-head p {
+  margin: 0;
 }
 
 .nw-desk-sidebar-filter {
@@ -527,262 +548,11 @@
   color: var(--accent-text);
 }
 
-/* 轻语栏：今日笔耕字数与发丝级进度线 */
-.nw-writing-whisper-bar {
-  position: relative;
-}
-
-.nw-whisper-rhythm {
-  color: var(--accent-text);
-  font-weight: 500;
-}
-
-.nw-whisper-rhythm-track {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  background: color-mix(in srgb, var(--line) 60%, transparent);
-  overflow: hidden;
-}
-
-.nw-whisper-rhythm-track span {
-  display: block;
-  height: 100%;
-  background: var(--or);
-  transition: width 0.35s ease;
-}
-
-/* 纸面氛围（宣纸 / 素白 / 暖灯 / 夜读）、字体、字号与栏宽 */
-.nw-article-editor {
-  transition: background-color 0.25s ease, color 0.25s ease;
-}
-
-.nw-article-editor[data-paper-tone="clean"] {
-  --paper: #ffffff;
-  --paper-2: #f6f6f4;
-  --field: #ffffff;
-  --ink: #141413;
-  --t2: #575652;
-  --line: #e4e3de;
-  --line-2: #cfcec8;
-  background: var(--paper);
-  padding: 18px 20px;
-  border: 1px solid var(--line);
-}
-
-.nw-article-editor[data-paper-tone="warm"] {
-  --paper: #f7f0e2;
-  --paper-2: #efe4cf;
-  --field: #faf5ea;
-  --ink: #2b241c;
-  --t2: #6b5e4f;
-  --line: #dfd2bc;
-  --line-2: #cbbba0;
-  background: var(--paper);
-  padding: 18px 20px;
-  border: 1px solid var(--line);
-}
-
-.nw-article-editor[data-paper-tone="night"] {
-  --paper: #171614;
-  --paper-2: #201e1b;
-  --field: #1c1a17;
-  --ink: #e8e2d7;
-  --t2: #a89f91;
-  --line: #322f29;
-  --line-2: #464139;
-  --or: #d98a54;
-  --wash: rgba(217, 138, 84, 0.14);
-  --accent-text: #f0b183;
-  background: var(--paper);
-  color: var(--ink);
-  padding: 18px 20px;
-  border: 1px solid var(--line);
-}
-
-.nw-article-editor[data-paper-tone="night"] input,
-.nw-article-editor[data-paper-tone="night"] textarea,
-.nw-article-editor[data-paper-tone="night"] select {
-  background: var(--field);
-  color: var(--ink);
-  border-color: var(--line-2);
-}
-
-.nw-article-editor[data-paper-tone="night"] .nw-lexical-shell {
-  background: #1b1916;
-  border-color: var(--line);
-}
-
-.nw-article-editor[data-paper-tone="night"] .nw-lexical-input {
-  color: var(--ink);
-  caret-color: var(--or);
-}
-
-.nw-article-editor[data-paper-tone="night"] .nw-btn {
-  color: var(--ink);
-  border-color: var(--line-2);
-  background: var(--paper-2);
-}
-
-.nw-article-editor[data-paper-tone="night"] .nw-btn.nw-pri {
-  background: var(--or);
-  border-color: var(--or);
-  color: #161310;
-}
-
-.nw-article-editor[data-font-voice="sans"] .nw-lexical-shell .nw-lexical-input,
-.nw-article-editor[data-font-voice="sans"] .nw-proof-article {
-  font-family: var(--f-ss);
-}
-
-.nw-article-editor[data-type-scale="compact"] .nw-lexical-shell .nw-lexical-input,
-.nw-article-editor[data-type-scale="compact"] .nw-proof-body {
-  font-size: 16px;
-  line-height: 1.85;
-}
-
-.nw-article-editor[data-type-scale="spacious"] .nw-lexical-shell .nw-lexical-input,
-.nw-article-editor[data-type-scale="spacious"] .nw-proof-body {
-  font-size: 20px;
-  line-height: 2.05;
-}
-
-.nw-article-editor[data-measure="wide"] .nw-editor-canvas-wrap,
-.nw-article-editor[data-measure="wide"] .nw-proof-article {
-  max-width: 860px;
-}
-
-.nw-article-editor[data-measure="standard"] .nw-proof-article {
-  max-width: 680px;
-}
-
-/* 书桌纸面与提纲抽屉 */
-.nw-sanctuary-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px 24px;
-}
-
-@media (max-width: 780px) {
-  .nw-sanctuary-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.nw-sanctuary-col {
-  display: grid;
-  gap: 14px;
-  align-content: start;
-}
-
-.nw-sanctuary-group {
-  display: grid;
-  gap: 7px;
-}
-
-.nw-sanctuary-label {
-  font: 600 12px/1.3 var(--f-ss);
-  color: var(--t2);
-  letter-spacing: 0.04em;
-}
-
-.nw-sanctuary-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-}
-
-.nw-sanctuary-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 0 11px;
-  border: 1px solid var(--line-2);
-  background: var(--paper);
-  color: var(--ink);
-  font: 500 12px/1 var(--f-ss);
-  cursor: pointer;
-  transition: border-color 0.18s, background-color 0.18s, color 0.18s;
-}
-
-.nw-sanctuary-pill:hover {
-  border-color: var(--ink);
-}
-
-.nw-sanctuary-pill[aria-pressed="true"] {
-  border-color: var(--or);
-  background: var(--wash);
-  color: var(--accent-text);
-}
-
-.nw-tone-swatch {
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  border: 1px solid var(--line-2);
-  flex: none;
-}
-
-.nw-sanctuary-pill[data-tone-preview="paper"] .nw-tone-swatch {
-  background: #f4f1ea;
-}
-
-.nw-sanctuary-pill[data-tone-preview="clean"] .nw-tone-swatch {
-  background: #ffffff;
-}
-
-.nw-sanctuary-pill[data-tone-preview="warm"] .nw-tone-swatch {
-  background: #f3e6ce;
-}
-
-.nw-sanctuary-pill[data-tone-preview="night"] .nw-tone-swatch {
-  background: #1b1916;
-}
-
-.nw-sanctuary-card {
-  padding: 13px 15px;
-  border: 1px solid var(--line);
-  background: var(--paper);
-  display: grid;
-  gap: 9px;
-}
-
-.nw-sanctuary-card h4 {
-  margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font: 700 14px/1.3 var(--f-zh);
-}
-
-.nw-sanctuary-rhythm-stat {
-  margin: 0;
-  font: 600 13px/1.4 var(--f-ss);
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
-}
-
-.nw-rhythm-bar {
-  height: 5px;
-  background: color-mix(in srgb, var(--line) 75%, transparent);
-  overflow: hidden;
-}
-
-.nw-rhythm-bar span {
-  display: block;
-  height: 100%;
-  background: var(--or);
-  transition: width 0.3s ease;
-}
-
 .nw-outline-list {
   margin: 0;
   padding: 0;
   list-style: none;
-  max-height: 220px;
+  max-height: 240px;
   overflow-y: auto;
   display: grid;
   gap: 4px;

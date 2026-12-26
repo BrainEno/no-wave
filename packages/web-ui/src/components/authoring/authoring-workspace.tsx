@@ -13,7 +13,6 @@ import { useNotificationActions } from "@/components/chrome/notification-provide
 import { CatalogueDocumentReader } from "@/lib/authoring-catalogue-open.ts";
 import { parseCatalogueOpenIntent, type CatalogueOpenIntent } from "@/lib/authoring-catalogue.ts";
 import { DESK_SIDEBAR_COPY } from "@/lib/creator-desk-copy.ts";
-import { formatDeskSalutation } from "@/lib/writing-rhythm.ts";
 import { AUTHORING_LOCALES, isAuthoringLocale } from "@no-wave/web-http";
 
 type WorkspaceState = "loading" | "unauthenticated" | "ready" | "error";
@@ -148,12 +147,8 @@ export function AuthoringWorkspace({ mailEnabled }: { mailEnabled: boolean }) {
   const [savingBeforeLeave, setSavingBeforeLeave] = useState(false);
   const [sidebarStatusFilter, setSidebarStatusFilter] = useState<"all" | "draft" | "published">("all");
   const [sidebarQuery, setSidebarQuery] = useState("");
-  const [salutationHour, setSalutationHour] = useState<number | null>(null);
   const [recoveryWarning, setRecoveryWarning] = useState<string | null>(null);
   const saveBeforeLeaveRef = useRef<(() => Promise<boolean>) | null>(null);
-  useEffect(() => {
-    setSalutationHour(new Date().getHours());
-  }, []);
   const registerSaveBeforeLeave = useCallback((fn: () => Promise<boolean>) => {
     saveBeforeLeaveRef.current = fn;
     return () => {
@@ -546,25 +541,6 @@ export function AuthoringWorkspace({ mailEnabled }: { mailEnabled: boolean }) {
       <header className="nw-authoring-header nw-desk-bar">
         <div className="nw-desk-id">
           <h1><span className="nw-zh">写作台</span> <i>Authoring</i></h1>
-          {salutationHour !== null ? (
-            <p className="nw-desk-salutation">
-              <strong>{formatDeskSalutation(profile?.displayName ?? "", salutationHour)}</strong>
-              <span className="nw-m"> · {DESK_SIDEBAR_COPY.deskCounts(deskCounts.drafts, deskCounts.published)}</span>
-            </p>
-          ) : null}
-          {account ? (
-            <p className="nw-notice-status nw-desk-account" role="status">
-              <span>已登录：{account.email}</span><span className={account.emailVerifiedAt ? "nw-desk-ok" : "nw-desk-warn"}>邮箱{account.emailVerifiedAt ? "已验证" : "未验证"}</span>
-              {/* Verification gates nothing, so the button is an offer, not a
-                  blocked state: an unverified author can still write and publish. */}
-              {account.emailVerifiedAt || !mailEnabled ? null : (
-                <button className="nw-btn" type="button" disabled={verificationBusy} onClick={() => void requestVerification()}>
-                  {verificationBusy ? "发送中……" : "发送验证邮件"}
-                </button>
-              )}
-              {verificationStatus ? <span> {verificationStatus}</span> : null}
-            </p>
-          ) : <p className="nw-m nw-desk-account">专注文学创作与纯粹写作</p>}
         </div>
         <nav className="nw-authoring-actions nw-desk-nav" aria-label="写作台去处">
           <Link className="nw-desk-link" href="/write/library">全部作品目录</Link>
@@ -593,6 +569,8 @@ export function AuthoringWorkspace({ mailEnabled }: { mailEnabled: boolean }) {
             <summary className="nw-desk-link">稿件保障</summary>
             <p>草稿支持 ⌘S / Ctrl+S 随时保存，也会在编辑停顿后自动同步到云端并留存历史版本；如需在个人设备上应对断网或意外关闭，可在下方开启「本机防丢暂存」。</p>
           </details>
+          <span className="nw-desk-nav-sep" aria-hidden="true" />
+          <Link className="nw-desk-link nw-desk-quiet" href="/account">账户设置</Link>
           <button className="nw-desk-link nw-desk-quiet" type="button" disabled={pendingCreate || signingOut} onClick={() => requestDocumentAction({ kind: "sign-out" })}>退出登录</button>
         </nav>
       </header>
@@ -737,11 +715,13 @@ export function AuthoringWorkspace({ mailEnabled }: { mailEnabled: boolean }) {
         onConfirm={confirmDocumentAction}
       />
       {/* Keep supporting tools mounted and reachable, in a visual auxiliary area without displacing the writing flow. */}
-      <div className="nw-authoring-auxiliary" aria-label="写作台辅助工具">
-        <div className="nw-authoring-auxiliary-intro">
-          <p className="nw-kicker">附录 · Appendix</p>
-          <h2><span className="nw-zh">署名、通知与回收站</span></h2>
-          <p className="nw-m">正常创作与发布都在上方完成；这里放偶尔才用到的东西。</p>
+      <div className="nw-authoring-auxiliary nw-desk-separated" aria-label="账户与管理">
+        <div className="nw-authoring-auxiliary-intro nw-desk-separated-head">
+          <div>
+            <h2><span className="nw-zh">账户与管理</span></h2>
+            <p className="nw-m">写作与排版都在上方完成；邮箱验证、登录设备与安全设置已独立移至<Link href="/account">账户设置</Link>。</p>
+          </div>
+          <Link className="nw-btn" href="/account">打开账户设置 →</Link>
         </div>
         <AuthorProfilePanel profile={profile} onSave={saveProfile} />
         <NotificationInbox locale="zh-CN" />

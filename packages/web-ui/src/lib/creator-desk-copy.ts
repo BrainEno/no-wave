@@ -112,11 +112,11 @@ export const WHISPER_BAR_COPY = {
   tidyNoChanges: '正文标点已经很整洁，无需调整。',
   revisions: '历史版本',
   rights: '原创与版权',
-  sanctuary: '纸面与提纲',
-  proofPreview: '清样预览',
+  outline: '提纲',
+  proofPreview: '预览',
   exitProofPreview: '返回写作',
-  proofTitleMac: '切换成稿清样预览 (⌘⇧P)',
-  proofTitleWin: '切换成稿清样预览 (Ctrl+Shift+P)',
+  proofTitleMac: '切换成稿预览 (⌘⇧P)',
+  proofTitleWin: '切换成稿预览 (Ctrl+Shift+P)',
   exitFocus: '退出专注',
   enterFocus: '专注写作',
   focusTitleMac: '切换专注模式 (⌘⇧F)',
@@ -132,30 +132,15 @@ export const WHISPER_BAR_COPY = {
   publishRightsAdjust: '调整声明',
   formatMetrics: (words: number, paragraphs: number, readingMinutes: number) =>
     `${words.toLocaleString()} 字 · ${paragraphs} 段${readingMinutes > 0 ? ` · 约 ${readingMinutes} 分钟` : ''}`,
-  formatTodayWords: (words: number, goal: number) =>
-    goal > 0 ? `今日 ${words.toLocaleString()} / ${goal.toLocaleString()} 字` : `今日 ${words.toLocaleString()} 字`,
 } as const;
 
-export const SANCTUARY_COPY = {
-  ariaSection: '纸面氛围、今日笔耕与文稿提纲',
-  title: '书桌纸面与文稿提纲',
-  subtitle: '按你最习惯的纸色、字号与宽窄布置这张书桌；所有偏好仅保存在当前浏览器。',
-  paperToneLabel: '纸面氛围',
-  fontVoiceLabel: '字体气质',
-  typeScaleLabel: '正文字号',
-  measureLabel: '稿纸栏宽',
-  rhythmHeading: '今日笔耕',
-  rhythmSubtitle: '静默记录今天在书桌上新写下的字数，删改不会扣减你的笔耕记录。',
-  rhythmGoalOff: '不设目标',
-  rhythmGoalOption: (goal: number) => `${goal.toLocaleString()} 字`,
-  rhythmSummary: (words: number, goal: number) =>
-    goal > 0
-      ? `今日已写 ${words.toLocaleString()} 字（目标 ${goal.toLocaleString()} 字${words >= goal ? ' · 已达成' : ''}）`
-      : `今日已写 ${words.toLocaleString()} 字`,
-  outlineHeading: '文稿提纲',
-  outlineEmpty: '正文中使用「二级 / 三级 / 四级标题」划分章节后，这里会自动生成可点击跳转的提纲目录。',
-  outlineSectionWords: (words: number) => `${words.toLocaleString()} 字`,
-  closeDrawer: '收起',
+export const OUTLINE_COPY = {
+  ariaSection: '文稿提纲',
+  title: '文稿提纲',
+  subtitle: '按标题层级定位正文小节，点击即可跳转。',
+  empty: '正文中使用「二级 / 三级 / 四级标题」划分小节后，这里会列出可点击跳转的提纲。',
+  sectionWords: (words: number) => `${words.toLocaleString()} 字`,
+  close: '收起',
 } as const;
 
 export const PROOF_PREVIEW_COPY = {
@@ -175,12 +160,10 @@ export const DESK_SIDEBAR_COPY = {
   filterAll: '全部',
   filterDrafts: '草稿',
   filterPublished: '已发布',
-  searchPlaceholder: '按标题快速找稿……',
+  searchPlaceholder: '筛选标题……',
   searchAriaLabel: '按标题筛选我的作品',
-  noMatch: '当前筛选下没有找到匹配的作品。',
+  noMatch: '没有匹配的作品。',
   clearFilter: '显示全部',
-  deskCounts: (drafts: number, published: number) =>
-    `书桌上共有 ${drafts} 篇草稿 · ${published} 篇已发布`,
   saveAndSwitch: '先保存草稿并切换',
   saveAndSignOut: '先保存草稿并退出',
   savingBeforeLeave: '正在保存草稿……',

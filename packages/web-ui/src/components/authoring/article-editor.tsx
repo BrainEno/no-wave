@@ -46,27 +46,13 @@ import {
 import { tidyLexicalEditorState } from "@/lib/literary-craft.ts";
 import { exportWritingText, writingDownloadName } from "@/lib/writing-backup.ts";
 import {
-  DEFAULT_WRITER_DESK_PREFS,
-  readWriterDeskPrefs,
-  writeWriterDeskPrefs,
-  type WriterDeskPrefs,
-} from "@/lib/writer-desk-prefs.ts";
-import {
   buildProofBlocks,
   extractManuscriptOutline,
 } from "@/lib/writing-outline.ts";
-import {
-  applyWritingDelta,
-  defaultWritingRhythm,
-  readWritingRhythm,
-  rhythmProgressPercent,
-  writeWritingRhythm,
-  type WritingRhythmState,
-} from "@/lib/writing-rhythm.ts";
 import { ArticleRevisionsPanel } from "./article-revisions-panel.tsx";
 import { ArticleRightsPanel } from "./article-rights-panel.tsx";
+import { ManuscriptOutlineDrawer } from "./manuscript-outline-drawer.tsx";
 import { ManuscriptProofPreview } from "./manuscript-proof-preview.tsx";
-import { WriterSanctuaryDrawer } from "./writer-sanctuary-drawer.tsx";
 
 export type AuthoringArticle = {
   id: string;
@@ -438,11 +424,8 @@ export function ArticleEditor({
   const [offline, setOffline] = useState(false);
   const [serverSavedAt, setServerSavedAt] = useState<number | null>(null);
   const [revisionVersion, setRevisionVersion] = useState(0);
-  const [activeTrustDrawer, setActiveTrustDrawer] = useState<"none" | "revisions" | "rights" | "sanctuary">("none");
+  const [activeTrustDrawer, setActiveTrustDrawer] = useState<"none" | "revisions" | "rights" | "outline">("none");
   const [proofMode, setProofMode] = useState(false);
-  const [deskPrefs, setDeskPrefs] = useState<WriterDeskPrefs>(DEFAULT_WRITER_DESK_PREFS);
-  const [rhythm, setRhythm] = useState<WritingRhythmState>(() => defaultWritingRhythm());
-  const prevWordCountRef = useRef<number | null>(null);
   const editorShellRef = useRef<HTMLDivElement>(null);
   const [rightsDraft, setRightsDraft] = useState<CreatorRightsDraft>(DEFAULT_CREATOR_RIGHTS_DRAFT);
   const [rightsDeclaredOnServer, setRightsDeclaredOnServer] = useState(false);
@@ -1060,8 +1043,7 @@ export function ArticleEditor({
   );
   const localCachedAt = recoverySnapshot.status === "ready" ? recoverySnapshot.savedAt : null;
 
-  // Hydrate per-author default rights preferences, sanctuary paper preferences,
-  // daily rhythm, and prose indent preference on client mount.
+  // Hydrate per-author default rights preferences and prose indent preference on client mount.
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (!activeArticleId && !rightsCustomizedRef.current) {
@@ -1069,8 +1051,6 @@ export function ArticleEditor({
       rightsDraftRef.current = defaults;
       setRightsDraft(defaults);
     }
-    setDeskPrefs(readWriterDeskPrefs(window.localStorage));
-    setRhythm(readWritingRhythm(window.localStorage));
     try {
       const savedIndent = window.localStorage.getItem("nw:desk-prose-indent");
       if (savedIndent === "1") setProseIndent(true);
@@ -1078,41 +1058,6 @@ export function ArticleEditor({
       // Ignore storage access errors in private mode.
     }
   }, [viewerId, activeArticleId]);
-
-  // Quietly record positive word deltas written during this session.
-  useEffect(() => {
-    const currentWords = liveMetrics.words;
-    if (prevWordCountRef.current === null) {
-      prevWordCountRef.current = currentWords;
-      return;
-    }
-    const delta = currentWords - prevWordCountRef.current;
-    prevWordCountRef.current = currentWords;
-    if (delta > 0 && typeof window !== "undefined") {
-      setRhythm((prev) => {
-        const next = applyWritingDelta(prev, delta);
-        writeWritingRhythm(window.localStorage, next);
-        return next;
-      });
-    }
-  }, [liveMetrics.words]);
-
-  const handleDeskPrefsChange = useCallback((next: WriterDeskPrefs) => {
-    setDeskPrefs(next);
-    if (typeof window !== "undefined") {
-      writeWriterDeskPrefs(window.localStorage, next);
-    }
-  }, []);
-
-  const handleDailyGoalChange = useCallback((dailyGoal: number) => {
-    setRhythm((prev) => {
-      const next: WritingRhythmState = { ...prev, dailyGoal };
-      if (typeof window !== "undefined") {
-        writeWritingRhythm(window.localStorage, next);
-      }
-      return next;
-    });
-  }, []);
 
   const manuscriptOutline = useMemo(
     () => extractManuscriptOutline(editorState),
@@ -1123,8 +1068,6 @@ export function ArticleEditor({
     () => (proofMode ? buildProofBlocks(editorState) : []),
     [proofMode, editorState],
   );
-
-  const rhythmPercent = useMemo(() => rhythmProgressPercent(rhythm), [rhythm]);
 
   const jumpToHeading = useCallback((headingIndex: number) => {
     setProofMode(false);
@@ -1267,10 +1210,6 @@ export function ArticleEditor({
     <section
       className="nw-article-editor"
       data-focus-mode={focusMode ? "true" : undefined}
-      data-paper-tone={deskPrefs.paperTone}
-      data-font-voice={deskPrefs.fontVoice}
-      data-type-scale={deskPrefs.typeScale}
-      data-measure={deskPrefs.measure}
       aria-label="作品编辑器"
     >
       <div className="nw-writing-whisper-bar" role="region" aria-label={WHISPER_BAR_COPY.ariaBar}>
@@ -1284,12 +1223,6 @@ export function ArticleEditor({
             liveMetrics.paragraphs,
             liveMetrics.readingMinutes,
           )}
-          {rhythm.wordsWrittenToday > 0 || rhythm.dailyGoal > 0 ? (
-            <span className="nw-whisper-rhythm">
-              {" · "}
-              {WHISPER_BAR_COPY.formatTodayWords(rhythm.wordsWrittenToday, rhythm.dailyGoal)}
-            </span>
-          ) : null}
         </span>
         <div className="nw-whisper-controls">
           <label className="nw-whisper-autosave">
@@ -1321,12 +1254,12 @@ export function ArticleEditor({
           <button
             type="button"
             className="nw-whisper-btn"
-            aria-pressed={activeTrustDrawer === "sanctuary"}
+            aria-pressed={activeTrustDrawer === "outline"}
             onClick={() =>
-              setActiveTrustDrawer((prev) => (prev === "sanctuary" ? "none" : "sanctuary"))
+              setActiveTrustDrawer((prev) => (prev === "outline" ? "none" : "outline"))
             }
           >
-            {WHISPER_BAR_COPY.sanctuary}
+            {WHISPER_BAR_COPY.outline}
           </button>
           <button
             type="button"
@@ -1369,11 +1302,6 @@ export function ArticleEditor({
             </button>
           ) : null}
         </div>
-        {rhythmPercent !== null ? (
-          <div className="nw-whisper-rhythm-track" aria-hidden="true">
-            <span style={{ width: `${rhythmPercent}%` }} />
-          </div>
-        ) : null}
       </div>
 
       {showNewDraftCue ? (
@@ -1438,12 +1366,8 @@ export function ArticleEditor({
         />
       ) : null}
 
-      {activeTrustDrawer === "sanctuary" ? (
-        <WriterSanctuaryDrawer
-          prefs={deskPrefs}
-          onPrefsChange={handleDeskPrefsChange}
-          rhythm={rhythm}
-          onGoalChange={handleDailyGoalChange}
+      {activeTrustDrawer === "outline" ? (
+        <ManuscriptOutlineDrawer
           outline={manuscriptOutline}
           onJumpToHeading={jumpToHeading}
           onClose={() => setActiveTrustDrawer("none")}
