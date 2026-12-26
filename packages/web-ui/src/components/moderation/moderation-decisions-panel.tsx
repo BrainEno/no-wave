@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { MODERATION_MAX_NOTE_LENGTH } from "@no-wave/web-http";
+import { getGovernanceCopy } from "../../lib/governance/governance-copy.ts";
+import type {
+  ReporterModerationReportItem,
+  SubjectModerationDecisionItem,
+} from "../../lib/governance/governance-types.ts";
 import {
   getModerationCopy,
   type ModerationLocale,
@@ -16,14 +21,17 @@ export type ModerationDecisionsPanelProps = {
   initialDecisionId?: string;
   locale?: ModerationLocale;
   decisionEndpointBase?: string;
+  selfServiceEndpoint?: string;
 };
 
 export function ModerationDecisionsPanel({
   initialDecisionId = "",
   locale = "zh-CN",
   decisionEndpointBase = "/api/authoring/moderation/decisions",
+  selfServiceEndpoint = "/api/authoring/moderation/me",
 }: ModerationDecisionsPanelProps) {
   const copy = getModerationCopy(locale);
+  const govCopy = getGovernanceCopy(locale);
   const lookupId = useId();
   const appealNoteId = useId();
 
@@ -31,6 +39,9 @@ export function ModerationDecisionsPanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<ModerationDecisionNotice | null>(null);
+  const [myDecisions, setMyDecisions] = useState<readonly SubjectModerationDecisionItem[]>([]);
+  const [myReports, setMyReports] = useState<readonly ReporterModerationReportItem[]>([]);
+  const [selfServiceLoaded, setSelfServiceLoaded] = useState(false);
 
   const [appealNote, setAppealNote] = useState("");
   const [appealing, setAppealing] = useState(false);
@@ -81,6 +92,49 @@ export function ModerationDecisionsPanel({
       void fetchDecision(initialDecisionId);
     }
   }, [fetchDecision, initialDecisionId]);
+
+  useEffect(() => {
+    let active = true;
+    async function loadSelfService() {
+      try {
+        const [decisionsRes, reportsRes] = await Promise.all([
+          fetch(`${selfServiceEndpoint}?kind=decisions`, { credentials: "same-origin" }),
+          fetch(`${selfServiceEndpoint}?kind=reports`, { credentials: "same-origin" }),
+        ]);
+        if (!active) return;
+        if (decisionsRes.ok) {
+          const payload: unknown = await decisionsRes.json().catch(() => null);
+          if (
+            typeof payload === "object" &&
+            payload !== null &&
+            "data" in payload &&
+            Array.isArray((payload as { data: unknown }).data)
+          ) {
+            setMyDecisions((payload as { data: SubjectModerationDecisionItem[] }).data);
+          }
+        }
+        if (reportsRes.ok) {
+          const payload: unknown = await reportsRes.json().catch(() => null);
+          if (
+            typeof payload === "object" &&
+            payload !== null &&
+            "data" in payload &&
+            Array.isArray((payload as { data: unknown }).data)
+          ) {
+            setMyReports((payload as { data: ReporterModerationReportItem[] }).data);
+          }
+        }
+      } catch {
+        // Non-blocking: manual decision ID lookup remains available.
+      } finally {
+        if (active) setSelfServiceLoaded(true);
+      }
+    }
+    void loadSelfService();
+    return () => {
+      active = false;
+    };
+  }, [selfServiceEndpoint]);
 
   async function handleAppealSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -251,6 +305,76 @@ export function ModerationDecisionsPanel({
             </form>
           ) : null}
         </article>
+      ) : null}
+
+      {selfServiceLoaded ? (
+        <div className="nw-mod-self-service" data-testid="moderation-self-service">
+          <section className="nw-mod-card" aria-labelledby="mod-my-decisions-heading">
+            <h2 id="mod-my-decisions-heading" className="nw-mod-section-title">
+              {govCopy.selfServiceMyDecisionsTitle}
+            </h2>
+            {myDecisions.length === 0 ? (
+              <p className="nw-mod-muted">{govCopy.selfServiceDecisionsEmpty}</p>
+            ) : (
+              <ul className="nw-mod-list">
+                {myDecisions.map((item) => (
+                  <li key={item.decisionId} className="nw-mod-meta__row">
+                    <div>
+                      <span className="nw-mod-code">{item.decisionId}</span>{" "}
+                      <span>
+                        {item.targetType}:{item.targetId}
+                      </span>{" "}
+                      {item.holdActive ? (
+                        <span className="nw-mod-pill">{govCopy.selfServiceHoldActiveLabel}</span>
+                      ) : null}
+                      {item.appealStatus ? (
+                        <span className="nw-mod-muted">
+                          {" "}
+                          {govCopy.selfServiceAppealStatusPrefix}
+                          {item.appealStatus}
+                        </span>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      className="nw-mod-btn"
+                      onClick={() => {
+                        setDecisionIdInput(item.decisionId);
+                        void fetchDecision(item.decisionId);
+                      }}
+                    >
+                      {govCopy.selfServiceInspectDecision}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="nw-mod-card" aria-labelledby="mod-my-reports-heading">
+            <h2 id="mod-my-reports-heading" className="nw-mod-section-title">
+              {govCopy.selfServiceMyReportsTitle}
+            </h2>
+            {myReports.length === 0 ? (
+              <p className="nw-mod-muted">{govCopy.selfServiceReportsEmpty}</p>
+            ) : (
+              <ul className="nw-mod-list">
+                {myReports.map((item) => (
+                  <li key={item.reportId} className="nw-mod-meta__row">
+                    <div>
+                      <span className="nw-mod-code">{item.reportId}</span>{" "}
+                      <span>
+                        {item.targetType}:{item.targetId}
+                      </span>{" "}
+                      <span className="nw-mod-muted">({item.reason})</span>
+                    </div>
+                    <span className="nw-mod-pill">{item.caseStatus}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
       ) : null}
     </section>
   );

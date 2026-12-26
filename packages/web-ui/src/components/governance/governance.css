@@ -1,0 +1,360 @@
+/* Platform Governance Closed-Loop: Public Transparency Report & Admin Console (Round 12 / ADR 0026). */
+
+.nw-gov-page {
+  display: grid;
+  gap: var(--space-8);
+  padding-bottom: var(--space-14);
+}
+
+.nw-gov-header {
+  display: grid;
+  gap: var(--space-3);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: var(--space-6);
+}
+
+.nw-gov-header__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.nw-gov-title {
+  margin: 0;
+  font-family: var(--f-zh);
+  font-size: clamp(1.7rem, 3vw, 2.3rem);
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.nw-gov-subtitle {
+  margin: 0;
+  max-width: 58ch;
+  color: var(--t2);
+  font-size: 0.96rem;
+  line-height: 1.65;
+}
+
+.nw-gov-nav-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.nw-gov-notice {
+  padding: var(--space-4);
+  border-left: 3px solid var(--ink);
+  background: var(--paper-2);
+  color: var(--t2);
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
+.nw-gov-notice--warn {
+  border-left-color: var(--or);
+  background: var(--wash);
+  color: var(--ink);
+}
+
+.nw-gov-notice--ok {
+  border-left-color: var(--ok);
+  background: var(--paper-2);
+  color: var(--ink);
+}
+
+.nw-gov-notice--error {
+  border-left-color: var(--red);
+  background: var(--wash);
+  color: var(--red);
+}
+
+.nw-gov-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--space-4);
+}
+
+.nw-gov-kpi {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--line-2);
+  background: var(--paper);
+}
+
+.nw-gov-kpi__label {
+  font-family: var(--f-ss);
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--t2);
+}
+
+.nw-gov-kpi__value {
+  font-family: var(--f-sf);
+  font-size: 1.75rem;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+.nw-gov-section {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.nw-gov-section__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: var(--space-2);
+}
+
+.nw-gov-section__title {
+  margin: 0;
+  font-family: var(--f-zh);
+  font-size: 1.2rem;
+  color: var(--ink);
+}
+
+.nw-gov-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--line-2);
+  font-family: var(--f-mono);
+  font-size: 0.76rem;
+  color: var(--t2);
+  background: var(--paper-2);
+}
+
+.nw-gov-badge--critical {
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.nw-gov-badge--warning {
+  border-color: var(--or);
+  color: var(--or);
+}
+
+.nw-gov-badge--ok {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.nw-gov-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--space-4);
+}
+
+.nw-gov-card {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border: 1px solid var(--line-2);
+  background: var(--paper);
+}
+
+.nw-gov-card__title {
+  margin: 0;
+  font-family: var(--f-zh);
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.nw-gov-card__body {
+  margin: 0;
+  color: var(--t2);
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
+.nw-gov-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nw-gov-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--line-2);
+  background: var(--paper);
+}
+
+.nw-gov-row__main {
+  display: grid;
+  gap: var(--space-1);
+  flex: 1 1 280px;
+}
+
+.nw-gov-row__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  font-size: 0.82rem;
+  color: var(--t2);
+}
+
+.nw-gov-code {
+  font-family: var(--f-mono);
+  font-size: 0.82rem;
+  color: var(--ink);
+  word-break: break-all;
+}
+
+.nw-gov-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: var(--space-2);
+}
+
+.nw-gov-tab {
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--line-2);
+  background: var(--paper);
+  color: var(--t2);
+  font-family: var(--f-ss);
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+
+.nw-gov-tab--active {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.nw-gov-btn {
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--ink);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--f-ss);
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+
+.nw-gov-btn--primary {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.nw-gov-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.nw-gov-form {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border: 1px solid var(--line-2);
+  background: var(--paper-2);
+}
+
+.nw-gov-form__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-3);
+}
+
+.nw-gov-field {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.nw-gov-label {
+  font-family: var(--f-ss);
+  font-size: 0.82rem;
+  color: var(--t2);
+}
+
+.nw-gov-input,
+.nw-gov-textarea,
+.nw-gov-select {
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-2);
+  background: var(--field);
+  color: var(--ink);
+  font-family: var(--f-body);
+  font-size: 0.92rem;
+}
+
+.nw-gov-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line-2);
+}
+
+.nw-gov-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+
+.nw-gov-table th,
+.nw-gov-table td {
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.nw-gov-table th {
+  background: var(--paper-2);
+  font-family: var(--f-ss);
+  font-size: 0.8rem;
+  color: var(--t2);
+}
+
+.nw-gov-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.nw-gov-kv-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.nw-gov-kv-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: var(--space-1);
+  font-size: 0.88rem;
+}
+
+.nw-gov-kv-row dt {
+  color: var(--t2);
+}
+
+.nw-gov-kv-row dd {
+  margin: 0;
+  font-family: var(--f-mono);
+  color: var(--ink);
+}

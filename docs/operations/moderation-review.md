@@ -267,3 +267,39 @@ stores are held to one behavioural contract by
 HTTP lifecycle against real SQLite migrations (default-off `503` + report,
 hold, public hide, appeal, independent reversal, and visibility restore) is
 verified by `apps/api/src/transport/rest/moderation-lifecycle.integration.test.ts`.
+
+## 10. Platform Governance Closed-Loop (Round 12)
+
+Round 12 closes the software-side operational gaps documented in §4, §7, and §8
+via migrations `0050_platform_governance_closed_loop.sql` (PostgreSQL) and
+`sqlite/0036_platform_governance_closed_loop.sql` (SQLite):
+
+- **Subject & reporter self-service portals**: `GET /api/v1/me/moderation-decisions`
+  and `GET /api/v1/me/reports` (proxied via `/api/authoring/moderation/me` and
+  surfaced in `/moderation/decisions`) so subjects and reporters can view their
+  own decisions, appeal deadlines, and report statuses without pasting raw UUIDs.
+- **Periodic visibility hold reassessment & release (P9)**:
+  `GET /api/v1/admin/governance/holds` and
+  `POST /api/v1/admin/governance/holds/:holdId/reassess` enforce conflict-of-interest
+  checks, `Idempotency-Key` replay safety, renewable review deadlines (7–180 days),
+  and atomic hold release (automatically demoting a linked published article to
+  `draft` when its last active hold clears).
+- **SLA & single-admin appeal deadlock escalations (P3 / T06)**:
+  `POST /api/v1/admin/governance/escalations/sweep` idempotently detects 14-day
+  warning cases, 180-day overdue cases, due hold reassessments, and pending appeals
+  with no eligible independent reviewer, persisting `governance_escalations`
+  with acknowledge/resolve workflows.
+- **Global zero-PII audit log & versioned policy rubric (P1)**:
+  `GET /api/v1/admin/governance/audit` filters `(id, actorId, action, caseId, createdAt)`
+  with zero report text, and `POST /api/v1/admin/governance/policy` appends immutable
+  policy rubric versions (bright-lines, SLA thresholds, retention periods).
+- **Public zero-PII transparency report & snapshots**:
+  `GET /api/v1/governance/transparency` and
+  `POST /api/v1/admin/governance/transparency/snapshots` power `/transparency`,
+  `/en/transparency`, and the five-tab `/admin/governance` console.
+
+External non-code organizational gates — legal basis & jurisdiction sign-off (P8),
+evidence key custody & off-site backup purging procedures (P5), CDN/shared cache
+invalidation policy (P6), and deleted-conversation roster archival (P10) — remain
+operational/legal prerequisites before enabling `MODERATION_ENABLED=true` in production.
+
