@@ -4,6 +4,7 @@ import {
   computeLiveWritingMetrics,
   formatSaveWhisper,
   isFocusModeShortcut,
+  isProofPreviewShortcut,
   isSaveShortcut,
   shouldAutoSaveDraft,
 } from './writing-autosave.ts';
@@ -63,6 +64,21 @@ test('isFocusModeShortcut matches Cmd+Shift+F and Ctrl+Shift+F', () => {
   );
   assert.equal(
     isFocusModeShortcut({ key: 'f', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false }),
+    false,
+  );
+});
+
+test('isProofPreviewShortcut matches Cmd+Shift+P and Ctrl+Shift+P', () => {
+  assert.equal(
+    isProofPreviewShortcut({ key: 'p', metaKey: true, ctrlKey: false, altKey: false, shiftKey: true }),
+    true,
+  );
+  assert.equal(
+    isProofPreviewShortcut({ key: 'P', metaKey: false, ctrlKey: true, altKey: false, shiftKey: true }),
+    true,
+  );
+  assert.equal(
+    isProofPreviewShortcut({ key: 'p', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false }),
     false,
   );
 });

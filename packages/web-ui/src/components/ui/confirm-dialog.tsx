@@ -31,6 +31,9 @@ export type ConfirmAsk = {
   /** Names the action ("删除作品"), not "确定": a button should say what it does. */
   confirmLabel?: string;
   cancelLabel?: string;
+  /** Optional safe alternative action (e.g. "先保存草稿并切换"). */
+  secondaryLabel?: string;
+  secondaryBusy?: boolean;
   /** `danger` colours the confirm button: this cannot be undone. */
   tone?: "default" | "danger";
 };
@@ -41,13 +44,17 @@ export function ConfirmDialog({
   description,
   confirmLabel = "确认",
   cancelLabel = "取消",
+  secondaryLabel,
+  secondaryBusy = false,
   tone = "default",
   onCancel,
   onConfirm,
+  onSecondary,
 }: ConfirmAsk & {
   open: boolean;
   onCancel(): void;
   onConfirm(): void;
+  onSecondary?: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const idBase = useId();
@@ -88,10 +95,19 @@ export function ConfirmDialog({
         ) : null}
         <div className="nw-dialog-actions">
           {/* Cancel is the default: `autoFocus`, no form, no Enter handler. */}
-          <button className="nw-btn" type="button" autoFocus onClick={onCancel}>{cancelLabel}</button>
+          <button className="nw-btn" type="button" autoFocus disabled={secondaryBusy} onClick={onCancel}>{cancelLabel}</button>
+          {secondaryLabel && onSecondary ? (
+            <button
+              className="nw-btn nw-pri"
+              type="button"
+              disabled={secondaryBusy}
+              onClick={onSecondary}
+            >{secondaryLabel}</button>
+          ) : null}
           <button
             className={`nw-btn ${tone === "danger" ? "nw-btn-danger" : "nw-pri"}`}
             type="button"
+            disabled={secondaryBusy}
             onClick={onConfirm}
           >{confirmLabel}</button>
         </div>

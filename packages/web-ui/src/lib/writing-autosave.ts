@@ -33,6 +33,15 @@ export function isFocusModeShortcut(event: ShortcutKeyEvent): boolean {
   return event.key.toLowerCase() === 'f';
 }
 
+/**
+ * Matches Cmd+Shift+P or Ctrl+Shift+P to toggle live Reading Proof Preview ("清样预览").
+ */
+export function isProofPreviewShortcut(event: ShortcutKeyEvent): boolean {
+  if (event.isComposing || event.keyCode === 229) return false;
+  if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return false;
+  return event.key.toLowerCase() === 'p';
+}
+
 export interface AutoSaveGateInput {
   readonly autoSaveEnabled: boolean;
   readonly articleId: string | null;

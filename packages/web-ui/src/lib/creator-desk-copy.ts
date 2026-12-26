@@ -112,6 +112,11 @@ export const WHISPER_BAR_COPY = {
   tidyNoChanges: '正文标点已经很整洁，无需调整。',
   revisions: '历史版本',
   rights: '原创与版权',
+  outline: '提纲',
+  proofPreview: '预览',
+  exitProofPreview: '返回写作',
+  proofTitleMac: '切换成稿预览 (⌘⇧P)',
+  proofTitleWin: '切换成稿预览 (Ctrl+Shift+P)',
   exitFocus: '退出专注',
   enterFocus: '专注写作',
   focusTitleMac: '切换专注模式 (⌘⇧F)',
@@ -127,5 +132,40 @@ export const WHISPER_BAR_COPY = {
   publishRightsAdjust: '调整声明',
   formatMetrics: (words: number, paragraphs: number, readingMinutes: number) =>
     `${words.toLocaleString()} 字 · ${paragraphs} 段${readingMinutes > 0 ? ` · 约 ${readingMinutes} 分钟` : ''}`,
+} as const;
+
+export const OUTLINE_COPY = {
+  ariaSection: '文稿提纲',
+  title: '文稿提纲',
+  subtitle: '按标题层级定位正文小节，点击即可跳转。',
+  empty: '正文中使用「二级 / 三级 / 四级标题」划分小节后，这里会列出可点击跳转的提纲。',
+  sectionWords: (words: number) => `${words.toLocaleString()} 字`,
+  close: '收起',
+} as const;
+
+export const PROOF_PREVIEW_COPY = {
+  ariaSection: '成稿清样预览',
+  kicker: '成稿清样预览 · Reading Proof',
+  subtitle: '实时模拟作品发布后的书刊阅读排版与文末原创版权栏；不会修改或发布草稿。',
+  backToWriting: '返回编辑区',
+  untitled: '无题',
+  anonymousAuthor: '署名待填写',
+  emptyBody: '正文尚为空白。回到编辑区落笔后，可随时按清样预览核对排印效果。',
+  draftBadge: '草稿清样',
+  publishedBadge: '已发布稿清样',
+  colophonDraftHint: '（预览示意：发布后将按当前「原创与版权」设置呈现在文末）',
+} as const;
+
+export const DESK_SIDEBAR_COPY = {
+  filterAll: '全部',
+  filterDrafts: '草稿',
+  filterPublished: '已发布',
+  searchPlaceholder: '筛选标题……',
+  searchAriaLabel: '按标题筛选我的作品',
+  noMatch: '没有匹配的作品。',
+  clearFilter: '显示全部',
+  saveAndSwitch: '先保存草稿并切换',
+  saveAndSignOut: '先保存草稿并退出',
+  savingBeforeLeave: '正在保存草稿……',
 } as const;
 

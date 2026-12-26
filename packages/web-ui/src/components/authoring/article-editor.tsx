@@ -32,6 +32,7 @@ import {
   computeLiveWritingMetrics,
   formatSaveWhisper,
   isFocusModeShortcut,
+  isProofPreviewShortcut,
   isSaveShortcut,
   shouldAutoSaveDraft,
 } from "@/lib/writing-autosave.ts";
@@ -44,8 +45,14 @@ import {
 } from "@/lib/creator-rights.ts";
 import { tidyLexicalEditorState } from "@/lib/literary-craft.ts";
 import { exportWritingText, writingDownloadName } from "@/lib/writing-backup.ts";
+import {
+  buildProofBlocks,
+  extractManuscriptOutline,
+} from "@/lib/writing-outline.ts";
 import { ArticleRevisionsPanel } from "./article-revisions-panel.tsx";
 import { ArticleRightsPanel } from "./article-rights-panel.tsx";
+import { ManuscriptOutlineDrawer } from "./manuscript-outline-drawer.tsx";
+import { ManuscriptProofPreview } from "./manuscript-proof-preview.tsx";
 
 export type AuthoringArticle = {
   id: string;
@@ -417,7 +424,9 @@ export function ArticleEditor({
   const [offline, setOffline] = useState(false);
   const [serverSavedAt, setServerSavedAt] = useState<number | null>(null);
   const [revisionVersion, setRevisionVersion] = useState(0);
-  const [activeTrustDrawer, setActiveTrustDrawer] = useState<"none" | "revisions" | "rights">("none");
+  const [activeTrustDrawer, setActiveTrustDrawer] = useState<"none" | "revisions" | "rights" | "outline">("none");
+  const [proofMode, setProofMode] = useState(false);
+  const editorShellRef = useRef<HTMLDivElement>(null);
   const [rightsDraft, setRightsDraft] = useState<CreatorRightsDraft>(DEFAULT_CREATOR_RIGHTS_DRAFT);
   const [rightsDeclaredOnServer, setRightsDeclaredOnServer] = useState(false);
   const [proseIndent, setProseIndent] = useState(false);
@@ -958,11 +967,21 @@ export function ArticleEditor({
       if (isFocusModeShortcut(event) && onToggleFocusMode) {
         event.preventDefault();
         onToggleFocusMode();
+        return;
+      }
+      if (isProofPreviewShortcut(event)) {
+        event.preventDefault();
+        setProofMode((prev) => !prev);
+        return;
+      }
+      if (event.key === "Escape" && proofMode) {
+        event.preventDefault();
+        setProofMode(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hasPending, onToggleFocusMode]);
+  }, [hasPending, onToggleFocusMode, proofMode]);
 
   // Silent debounced auto-save for existing drafts (never silently mutates published articles).
   useEffect(() => {
@@ -1039,6 +1058,27 @@ export function ArticleEditor({
       // Ignore storage access errors in private mode.
     }
   }, [viewerId, activeArticleId]);
+
+  const manuscriptOutline = useMemo(
+    () => extractManuscriptOutline(editorState),
+    [editorState],
+  );
+
+  const proofBlocks = useMemo(
+    () => (proofMode ? buildProofBlocks(editorState) : []),
+    [proofMode, editorState],
+  );
+
+  const jumpToHeading = useCallback((headingIndex: number) => {
+    setProofMode(false);
+    const root = editorShellRef.current;
+    if (!root) return;
+    const headings = root.querySelectorAll("h2, h3, h4");
+    const target = headings[headingIndex];
+    if (target && typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, []);
 
   const handleRightsDraftChange = useCallback((next: CreatorRightsDraft) => {
     rightsDraftRef.current = next;
@@ -1163,6 +1203,9 @@ export function ArticleEditor({
     return <p className="nw-notice-error" role="alert">此作品含有当前编辑器尚不支持的内容块（例如带署名的引用）。没有修改任何内容；请先返回作品列表。</p>;
   }
 
+  const currentWorkTypeLabel =
+    workTypes.find((item) => item.value === workType)?.label ?? "随笔";
+
   return (
     <section
       className="nw-article-editor"
@@ -1207,6 +1250,25 @@ export function ArticleEditor({
             onClick={tidyPunctuation}
           >
             {WHISPER_BAR_COPY.tidyPunctuation}
+          </button>
+          <button
+            type="button"
+            className="nw-whisper-btn"
+            aria-pressed={activeTrustDrawer === "outline"}
+            onClick={() =>
+              setActiveTrustDrawer((prev) => (prev === "outline" ? "none" : "outline"))
+            }
+          >
+            {WHISPER_BAR_COPY.outline}
+          </button>
+          <button
+            type="button"
+            className="nw-whisper-btn"
+            aria-pressed={proofMode}
+            onClick={() => setProofMode((prev) => !prev)}
+            title={isMac ? WHISPER_BAR_COPY.proofTitleMac : WHISPER_BAR_COPY.proofTitleWin}
+          >
+            {proofMode ? WHISPER_BAR_COPY.exitProofPreview : WHISPER_BAR_COPY.proofPreview}
           </button>
           <button
             type="button"
@@ -1304,23 +1366,52 @@ export function ArticleEditor({
         />
       ) : null}
 
-      <div className="nw-article-fields nw-article-title">
-        <label className="nw-field-wide">标题
-          <input value={title} onChange={(event) => { latest.current.title = event.target.value; setTitle(event.target.value); reportGuard(); }} required maxLength={200} placeholder="无题" />
-        </label>
-      </div>
-      <LexicalExtensionComposer extension={extension} contentEditable={null}>
-        <Toolbar onStatus={setStatus} onError={setError} ask={ask} toolbarRef={toolbarRef} />
-        <div
-          className="nw-lexical-shell"
-          data-form={workType === "poetry" ? "poem" : "prose"}
-          data-indent={workType !== "poetry" && proseIndent ? "true" : undefined}
-        >
-          <ContentEditable className="nw-lexical-input" aria-label="作品正文" aria-placeholder="从这里开始写作" placeholder={<p className="nw-lexical-placeholder">从这里开始写作……</p>} />
+      {activeTrustDrawer === "outline" ? (
+        <ManuscriptOutlineDrawer
+          outline={manuscriptOutline}
+          onJumpToHeading={jumpToHeading}
+          onClose={() => setActiveTrustDrawer("none")}
+        />
+      ) : null}
+
+      {proofMode ? (
+        <ManuscriptProofPreview
+          title={title}
+          summary={summary}
+          authorDisplayName={authorDisplayName}
+          workTypeLabel={currentWorkTypeLabel}
+          isPoetry={workType === "poetry"}
+          proseIndent={proseIndent}
+          locale={locale === "en" ? "en" : "zh-CN"}
+          status={activeArticleStatus}
+          words={liveMetrics.words}
+          readingMinutes={liveMetrics.readingMinutes}
+          blocks={proofBlocks}
+          rightsDraft={rightsDraft}
+          onClose={() => setProofMode(false)}
+        />
+      ) : null}
+
+      <div className="nw-editor-canvas-wrap" hidden={proofMode}>
+        <div className="nw-article-fields nw-article-title">
+          <label className="nw-field-wide">标题
+            <input value={title} onChange={(event) => { latest.current.title = event.target.value; setTitle(event.target.value); reportGuard(); }} required maxLength={200} placeholder="无题" />
+          </label>
         </div>
-        <EditorStatePlugin onChange={onEditorChange} />
-        <WritingTools draft={{ title, summary, locale, workType, editorState }} getDraft={getDraft} onChange={changeDraft} locked={hasPending || busy} recovery={{ controller: recoveryController, store: recoveryStore, actor: viewerId, source: recoverySource, register: registerRecoveryRuntime }} />
-      </LexicalExtensionComposer>
+        <LexicalExtensionComposer extension={extension} contentEditable={null}>
+          <Toolbar onStatus={setStatus} onError={setError} ask={ask} toolbarRef={toolbarRef} />
+          <div
+            ref={editorShellRef}
+            className="nw-lexical-shell"
+            data-form={workType === "poetry" ? "poem" : "prose"}
+            data-indent={workType !== "poetry" && proseIndent ? "true" : undefined}
+          >
+            <ContentEditable className="nw-lexical-input" aria-label="作品正文" aria-placeholder="从这里开始写作" placeholder={<p className="nw-lexical-placeholder">从这里开始写作……</p>} />
+          </div>
+          <EditorStatePlugin onChange={onEditorChange} />
+          <WritingTools draft={{ title, summary, locale, workType, editorState }} getDraft={getDraft} onChange={changeDraft} locked={hasPending || busy} recovery={{ controller: recoveryController, store: recoveryStore, actor: viewerId, source: recoverySource, register: registerRecoveryRuntime }} />
+        </LexicalExtensionComposer>
+      </div>
       <div className="nw-article-fields nw-article-metadata">
         <p className="nw-field-note">作品网址将根据标题自动生成，无需手动填写。</p>
         <label>作品语言
