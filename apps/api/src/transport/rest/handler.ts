@@ -14,27 +14,8 @@ import type { SocialObservability } from "../../infrastructure/social-observabil
 import type { NewsletterStudioService } from "../../application/newsletter-studio-service.ts";
 import type { SubmissionsRuntimeService } from "../../application/submissions-runtime-service.ts";
 import type { GovernanceRuntimeService } from "../../application/governance-service.ts";
-import {
-  createGovernanceRuntime,
-  getAttachedGovernanceRuntime,
-  type GovernanceRuntime,
-} from "../../infrastructure/governance-runtime.ts";
 import type { CreatorTrustService } from "../../application/creator-trust-service.ts";
-import {
-  createCreatorTrustRuntime,
-  getAttachedCreatorTrust,
-  type CreatorTrustRuntime,
-} from "../../infrastructure/creator-trust-runtime.ts";
-import {
-  createSubmissionsDeskRuntime,
-  getAttachedSubmissionsDesk,
-  type SubmissionsDeskRuntime,
-} from "../../infrastructure/submissions-desk-runtime.ts";
-import {
-  createNewsletterStudioRuntime,
-  getAttachedNewsletterStudio,
-  type NewsletterStudioRuntime,
-} from "../../infrastructure/newsletter-studio-runtime.ts";
+import { createDomainRuntimeResolver } from "./runtime-resolvers.ts";
 import type { RestRouteContext } from "./routes/context.ts";
 import { hasDuplicateQueryParameters, NO_ROUTE_PARAMS, sendBadInput, sendJson, type MediaAssetsPort, type RestServices } from "./http.ts";
 
@@ -148,75 +129,14 @@ export function createRestHandler({
   const rateLimiter = rateLimitStore
     ? createRateLimitService({ store: rateLimitStore, env, onBackgroundFailure })
     : null;
-  let lazyNewsletterRuntime: Promise<NewsletterStudioRuntime | null> | null = null;
-  const resolveNewsletterStudio = async (routeId: string | null): Promise<NewsletterStudioService | null> => {
-    if (newsletterStudio) return newsletterStudio;
-    const attached = getAttachedNewsletterStudio(env);
-    if (attached) return attached;
-    if (!services || !routeId || (!routeId.startsWith("newsletter.") && !routeId.startsWith("me.newsletter."))) {
-      return null;
-    }
-    if (!lazyNewsletterRuntime) {
-      lazyNewsletterRuntime = createNewsletterStudioRuntime({ env }).catch(() => null);
-    }
-    const runtime = await lazyNewsletterRuntime;
-    return runtime?.service ?? null;
-  };
-  let lazySubmissionsRuntime: Promise<SubmissionsDeskRuntime | null> | null = null;
-  const resolveSubmissionsDesk = async (routeId: string | null): Promise<SubmissionsRuntimeService | null> => {
-    if (submissionsDesk) return submissionsDesk;
-    const attached = getAttachedSubmissionsDesk(env);
-    if (attached) return attached;
-    if (!services || !routeId || !routeId.startsWith("me.submissions.")) {
-      return null;
-    }
-    if (!lazySubmissionsRuntime) {
-      lazySubmissionsRuntime = createSubmissionsDeskRuntime({ env }).catch(() => null);
-    }
-    const runtime = await lazySubmissionsRuntime;
-    return runtime?.service ?? null;
-  };
-  let lazyGovernanceRuntime: Promise<GovernanceRuntime | null> | null = null;
-  const resolveGovernance = async (routeId: string | null): Promise<GovernanceRuntimeService | null> => {
-    if (governance) return governance;
-    const attached = getAttachedGovernanceRuntime(env);
-    if (attached) return attached;
-    if (
-      !routeId ||
-      (routeId !== "me.moderation-decisions" &&
-        routeId !== "me.reports" &&
-        routeId !== "governance.transparency" &&
-        !routeId.startsWith("admin.governance."))
-    ) {
-      return null;
-    }
-    if (!lazyGovernanceRuntime) {
-      lazyGovernanceRuntime = createGovernanceRuntime({ env }).catch(() => null);
-    }
-    const runtime = await lazyGovernanceRuntime;
-    return runtime?.service ?? null;
-  };
-  let lazyCreatorTrustRuntime: Promise<CreatorTrustRuntime | null> | null = null;
-  const resolveCreatorTrust = async (routeId: string | null): Promise<CreatorTrustService | null> => {
-    if (creatorTrust) return creatorTrust;
-    const attached = getAttachedCreatorTrust(env);
-    if (attached) return attached;
-    if (
-      !routeId ||
-      (routeId !== "me.articles.revisions" &&
-        routeId !== "me.articles.revisions.item" &&
-        routeId !== "me.articles.rights" &&
-        routeId !== "me.articles.attestations" &&
-        routeId !== "articles.rights")
-    ) {
-      return null;
-    }
-    if (!lazyCreatorTrustRuntime) {
-      lazyCreatorTrustRuntime = createCreatorTrustRuntime({ env }).catch(() => null);
-    }
-    const runtime = await lazyCreatorTrustRuntime;
-    return runtime?.service ?? null;
-  };
+  const resolveDomainRuntimes = createDomainRuntimeResolver({
+    services,
+    env,
+    newsletterStudio,
+    submissionsDesk,
+    governance,
+    creatorTrust,
+  });
 
   const handleRest = async function handleRest(request: IncomingMessage, response: ServerResponse): Promise<boolean> {
     let url = new URL(request.url ?? "/", "http://localhost");
@@ -261,10 +181,12 @@ export function createRestHandler({
     }
 
     const matchedRouteId = route.kind === "matched" ? route.id : null;
-    const resolvedNewsletterStudio = await resolveNewsletterStudio(matchedRouteId);
-    const resolvedSubmissionsDesk = await resolveSubmissionsDesk(matchedRouteId);
-    const resolvedGovernance = await resolveGovernance(matchedRouteId);
-    const resolvedCreatorTrust = await resolveCreatorTrust(matchedRouteId);
+    const {
+      newsletterStudio: resolvedNewsletterStudio,
+      submissionsDesk: resolvedSubmissionsDesk,
+      governance: resolvedGovernance,
+      creatorTrust: resolvedCreatorTrust,
+    } = await resolveDomainRuntimes(matchedRouteId);
 
     const context: RestRouteContext = Object.freeze({
       request,

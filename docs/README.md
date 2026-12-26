@@ -118,36 +118,25 @@ Architecture decision records and their Accepted/Superseded status live in the [
 - [Round 3 剩余议题系统性加固与验收记录（2026-12）](audit/2026-12-round3-hardening-acceptance.md) — Status: active
 - [全面技术审计与 Node.js → Bun 迁移可行性评估（2026-12-04）](audit/full-audit-and-bun-migration-2026-12.md) — Status: active
 - [Roadmap evidence review](audit/2026-11-roadmap-evidence.md) — Status: archived
-- [UI polish decisions: reading, writing and error pages](audit/2026-11-ui-polish-decisions.md) — Status: archived
 - [#331 公钥-only 历史证据审阅：审阅与验收记录](audit/alert-evidence-review.md) — Status: archived
 - [#331 离线签名告警交接：审阅与验收记录](audit/alert-handoff-review.md) — Status: archived
-- [合法文章集合兼容性、读取所有权与测试发现审查](audit/article-collection-review.md) — Status: archived
 - [后端核查报告（2026-11-02）](audit/backend-review-2026-11.md) — Status: archived
 - [Feature Traceability — New Implementation](audit/feature-traceability.md) — Status: active
 - [未决产品行为登记：追溯表的配套决策清单](audit/unresolved-product-behavior.md) — Status: active
 - [no-wave 代码库全面 Review](audit/full-review-2026-11-02.md) — Status: archived
 - [#368：用不同匹配引擎修复依赖审计阻塞](audit/glob-engine-replacement.md) — Status: archived
-- [身份刷新可靠性：本轮独立验收与代码审计](audit/identity-refresh-acceptance.md) — Status: archived
-- [Legacy Backend Security and Reliability Findings](audit/legacy-backend-security-findings.md) — Status: archived
 - [Legacy Frontend Audit Findings](audit/legacy-frontend-findings.md) — Status: archived
 - [本地开发链历史记录](audit/local-development-history.md) — Status: archived
-- [#329 / #330：双语通知与顶栏弹层验收](audit/locale-dialog-acceptance.md) — Status: archived
-- [通知服务运维闭环：范围、行数与验收证据](audit/notification-operations-acceptance.md) — Status: archived
-- [#331 默认关闭的 durable Notion job：审阅与本轮验证记录](audit/notion-job-review.md) — Status: archived
 - [#331 有限只读告警切片：审阅与验收记录](audit/operational-monitor-review.md) — Status: archived
-- [本机阅读清单、显式续读与文内查找：本轮验收](audit/reading-shelf-acceptance.md) — Status: archived
 - [REST–GraphQL Contract Parity Audit](audit/rest-graphql-parity.md) — Status: archived
 - [REST write idempotency inventory](audit/rest-write-idempotency-inventory.md) — Status: archived
-- [Web/BFF 资源边界与共享模块收敛审查](audit/web-upstream-review.md) — Status: archived
 - [本轮审阅：本机写作停顿与配对节奏审阅](audit/writing-cadence-review.md) — Status: archived
-- [文稿集合备份与离线核对：独立功能行与边界审阅](audit/writing-collections-review.md) — Status: archived
 - [本机三方文稿合并：范围、回归与本轮独立有效行验收](audit/writing-merge-review.md) — Status: archived
 - [本轮审阅：本机文稿重复段落审阅](audit/writing-overlap-review.md) — Status: archived
 - [本轮审阅：本机双语与平行文稿对照审阅 (writing-parallel)](audit/writing-parallel-review.md) — Status: archived
 - [可选本机文稿恢复：本轮范围、回归与独立有效行验收](audit/writing-recovery-review.md) — Status: archived
 - [本轮审阅：本机术语一致性审阅](audit/writing-terms-review.md) — Status: archived
 - [本轮审阅：本机密码文件、Worker 和无损字节复核](audit/writing-vault-review.md) — Status: archived
-- [写作台文稿工具：范围、安全与独立行数验收](audit/writing-workbench-acceptance.md) — Status: archived
 
 ## docs/testing
 
