@@ -143,3 +143,25 @@ test("conditional updates preserve full bigint revisions and reject malformed ve
   }
   assert.equal(normalizeArticleWriteBody(body, false).input, null, "create cannot accept an update precondition");
 });
+
+test("direct contentBlocks updates from mobile/REST clients also preserve stable block identifiers", () => {
+  const previousBlocks = [
+    { id: "intro", type: "paragraph", text: "原来的第一段。" },
+    { id: "kept", type: "paragraph", text: "没有改动的第二段。" },
+  ];
+  const body = {
+    title: "移动端更新",
+    slug: "existing",
+    publish: false,
+    contentBlocksVersion: 1,
+    contentBlocks: [
+      { id: "mobile-fresh-1", type: "paragraph", text: "移动端改过的第一段。" },
+      { id: "mobile-fresh-2", type: "paragraph", text: "没有改动的第二段。" },
+    ],
+  };
+
+  const result = normalizeArticleWriteBody(body, true, { previousBlocks });
+  assert.equal(result.error, null);
+  const parsed = JSON.parse(result.input?.contentBlocks ?? "[]") as { id: string }[];
+  assert.deepEqual(parsed.map((block) => block.id), ["mobile-fresh-1", "kept"]);
+});

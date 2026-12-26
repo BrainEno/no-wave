@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nowave.press/schemas/content-contract.v1.schema.json",
+  "title": "No Wave Article Content Contract v1",
+  "description": "Canonical cross-platform document contract shared by the No Wave API, Web (Lexical adapter), and Flutter mobile client. Mirrors apps/api/src/domain/article.ts.",
+  "type": "object",
+  "required": ["contentBlocksVersion", "contentBlocks"],
+  "additionalProperties": false,
+  "properties": {
+    "contentBlocksVersion": {
+      "type": "integer",
+      "enum": [0, 1],
+      "description": "0 = plain-text blocks only (no inlines/itemInlines); 1 = structured inline runs and links."
+    },
+    "contentBlocks": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/articleBlock"
+      }
+    }
+  },
+  "$defs": {
+    "blockId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "Unique non-empty block identifier within the article."
+    },
+    "documentUrl": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048,
+      "pattern": "^(/[^/\\s\\\\]|https?://[^\\s\\\\@]+)",
+      "description": "Site-relative path (starting with single '/') or HTTP(S) URL without credentials, whitespace, control characters, or backslashes."
+    },
+    "inlineMark": {
+      "type": "string",
+      "enum": ["bold", "italic", "underline", "strikethrough", "code"]
+    },
+    "inlineRun": {
+      "type": "object",
+      "required": ["text"],
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "marks": {
+          "type": "array",
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/inlineMark"
+          }
+        },
+        "href": {
+          "$ref": "#/$defs/documentUrl"
+        }
+      }
+    },
+    "inlineRuns": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/inlineRun"
+      },
+      "description": "v1 only. Concatenated run.text values MUST exactly equal the parent block's plain-text fallback."
+    },
+    "paragraphBlock": {
+      "type": "object",
+      "required": ["id", "type", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/blockId" },
+        "type": { "const": "paragraph" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 20000 },
+        "inlines": { "$ref": "#/$defs/inlineRuns" }
+      }
+    },
+    "headingBlock": {
+      "type": "object",
+      "required": ["id", "type", "level", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/blockId" },
+        "type": { "const": "heading" },
+        "level": { "type": "integer", "minimum": 2, "maximum": 4 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 20000 },
+        "inlines": { "$ref": "#/$defs/inlineRuns" }
+      }
+    },
+    "quoteBlock": {
+      "type": "object",
+      "required": ["id", "type", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/blockId" },
+        "type": { "const": "quote" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 20000 },
+        "attribution": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "inlines": { "$ref": "#/$defs/inlineRuns" }
+      }
+    },
+    "listBlock": {
+      "type": "object",
+      "required": ["id", "type", "ordered", "items"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/blockId" },
+        "type": { "const": "list" },
+        "ordered": { "type": "boolean" },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": { "type": "string", "minLength": 1, "maxLength": 2000 }
+        },
+        "itemInlines": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/inlineRuns" },
+          "description": "v1 only. Length MUST equal items.length; each element's concatenated text MUST match items[i]."
+        }
+      }
+    },
+    "imageBlock": {
+      "type": "object",
+      "required": ["id", "type", "src", "alt"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/blockId" },
+        "type": { "const": "image" },
+        "src": { "$ref": "#/$defs/documentUrl" },
+        "alt": { "type": "string", "maxLength": 1000 },
+        "caption": { "type": "string", "maxLength": 1000 }
+      }
+    },
+    "codeBlock": {
+      "type": "object",
+      "required": ["id", "type", "code"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/blockId" },
+        "type": { "const": "code" },
+        "language": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 50000 }
+      }
+    },
+    "articleBlock": {
+      "oneOf": [
+        { "$ref": "#/$defs/paragraphBlock" },
+        { "$ref": "#/$defs/headingBlock" },
+        { "$ref": "#/$defs/quoteBlock" },
+        { "$ref": "#/$defs/listBlock" },
+        { "$ref": "#/$defs/imageBlock" },
+        { "$ref": "#/$defs/codeBlock" }
+      ]
+    }
+  }
+}

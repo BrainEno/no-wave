@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { USER_ROLES, type UserRole } from "../../domain/profile.ts";
-import { lexicalEditorStateToArticleDocument } from "../../domain/lexical-document-adapter.ts";
+import { lexicalEditorStateToArticleDocument, preserveStableBlockIds } from "../../domain/lexical-document-adapter.ts";
 import { validateArticleRevision } from "../../domain/article.ts";
 import { ARTICLE_SUMMARY_MAX_LENGTH, summarizeArticleBlocks } from "../../domain/article-summary.ts";
 import { ArticleInputError } from "../../domain/errors.ts";
@@ -122,7 +122,7 @@ export function normalizeArticleWriteBody(
     if (!Array.isArray(body.contentBlocks)) {
       return { input: null, error: "contentBlocks must be a JSON array." };
     }
-    contentBlocks = body.contentBlocks;
+    contentBlocks = preserveStableBlockIds(body.contentBlocks, previousBlocks);
   }
 
   const summaryValue = body.summary;
