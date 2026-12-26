@@ -386,6 +386,86 @@ function blockSignature(block: LexNode): string {
   delete content.id;
   return JSON.stringify(canonicalize(content));
 }
+/**
+ * Reconcile incoming `contentBlocks` IDs against stored `previousBlocks` so
+ * direct REST/mobile updates preserve stable block IDs without weakening
+ * downstream validation of malformed or duplicate new IDs.
+ *
+ * Pass 1 honors any incoming block ID that already exists in `previousBlocks`.
+ * Pass 2 reuses an unclaimed stored block ID when an incoming block has an
+ * identical content signature (even if the client generated a fresh UUID).
+ * Pass 3 keeps the incoming ID for new/edited blocks, only deduplicating if it
+ * collides with an ID claimed from `previousBlocks`.
+ */
+export function preserveStableBlockIds(blocks: unknown[], previousBlocks: unknown): unknown[] {
+  if (!Array.isArray(previousBlocks) || previousBlocks.length === 0) return blocks;
+
+  const previousIdSet = new Set<string>();
+  const previousBySignature = new Map<string, string[]>();
+  for (const previous of previousBlocks) {
+    if (!isRecord(previous)) continue;
+    const previousId = previous.id;
+    if (typeof previousId !== "string" || previousId.trim().length === 0 || previousId.length > 100) continue;
+    previousIdSet.add(previousId);
+    const signature = blockSignature(previous);
+    const matches = previousBySignature.get(signature) || [];
+    matches.push(previousId);
+    previousBySignature.set(signature, matches);
+  }
+  if (previousIdSet.size === 0) return blocks;
+
+  const claimedFromPrevious = new Set<string>();
+  const resolvedIds = new Map<number, string>();
+
+  // Pass 1: honor explicit client-preserved IDs that match stored blocks.
+  for (let index = 0; index < blocks.length; index += 1) {
+    const block = blocks[index];
+    if (!isRecord(block)) continue;
+    if (typeof block.id === "string" && previousIdSet.has(block.id) && !claimedFromPrevious.has(block.id)) {
+      claimedFromPrevious.add(block.id);
+      resolvedIds.set(index, block.id);
+    }
+  }
+
+  // Pass 2: match unchanged blocks by exact content signature.
+  for (let index = 0; index < blocks.length; index += 1) {
+    if (resolvedIds.has(index)) continue;
+    const block = blocks[index];
+    if (!isRecord(block)) continue;
+    const matches = previousBySignature.get(blockSignature(block));
+    if (!matches) continue;
+    while (matches.length > 0) {
+      const candidate = matches.shift();
+      if (candidate !== undefined && !claimedFromPrevious.has(candidate)) {
+        claimedFromPrevious.add(candidate);
+        resolvedIds.set(index, candidate);
+        break;
+      }
+    }
+  }
+
+  // Pass 3: materialize result while avoiding collisions with claimed stored IDs.
+  const allClaimed = new Set<string>(claimedFromPrevious);
+  return blocks.map((block, index) => {
+    if (!isRecord(block)) return block;
+    const preservedId = resolvedIds.get(index);
+    if (preservedId !== undefined) {
+      return block.id === preservedId ? block : { ...block, id: preservedId };
+    }
+    if (typeof block.id === "string" && claimedFromPrevious.has(block.id)) {
+      let suffix = 2;
+      const base = block.id;
+      let deduped = base.slice(0, 94) + "-" + suffix++;
+      while (allClaimed.has(deduped)) {
+        deduped = base.slice(0, 94) + "-" + suffix++;
+      }
+      allClaimed.add(deduped);
+      return { ...block, id: deduped };
+    }
+    return block;
+  });
+}
+
 function assignBlockIds(
   blocks: LexNode[],
   previousBlocks: unknown,

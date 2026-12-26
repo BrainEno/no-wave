@@ -1,0 +1,231 @@
+{
+  "contractVersion": 1,
+  "description": "Cross-platform golden fixtures for No Wave Content Contract v1 (API, Web Lexical adapter, Flutter mobile codec).",
+  "valid": [
+    {
+      "name": "v0-minimal-literary",
+      "contentBlocksVersion": 0,
+      "lexicalRoundTrip": true,
+      "mobileMarkdownEditable": true,
+      "contentBlocks": [
+        {
+          "id": "v0-h1",
+          "type": "heading",
+          "level": 2,
+          "text": "雨夜记事"
+        },
+        {
+          "id": "v0-p1",
+          "type": "paragraph",
+          "text": "窗外的雨停在凌晨三点，桌面只剩下一盏昏黄的台灯。"
+        },
+        {
+          "id": "v0-q1",
+          "type": "quote",
+          "text": "一切真正值得写下来的句子，都曾在沉默里反复推敲。"
+        }
+      ]
+    },
+    {
+      "name": "v1-rich-literary-full",
+      "contentBlocksVersion": 1,
+      "lexicalRoundTrip": true,
+      "mobileMarkdownEditable": false,
+      "contentBlocks": [
+        {
+          "id": "blk-heading-2",
+          "type": "heading",
+          "level": 2,
+          "text": "第一章：海边车站"
+        },
+        {
+          "id": "blk-paragraph-marks",
+          "type": "paragraph",
+          "text": "中文强调、斜体、下划线、删除线、代码与外部链接。",
+          "inlines": [
+            { "text": "中文" },
+            { "text": "强调", "marks": ["bold"] },
+            { "text": "、" },
+            { "text": "斜体", "marks": ["italic"] },
+            { "text": "、" },
+            { "text": "下划线", "marks": ["underline"] },
+            { "text": "、" },
+            { "text": "删除线", "marks": ["strikethrough"] },
+            { "text": "、" },
+            { "text": "代码", "marks": ["code"] },
+            { "text": "与" },
+            {
+              "text": "外部链接",
+              "marks": ["italic", "underline"],
+              "href": "https://example.test/essays/station"
+            },
+            { "text": "。" }
+          ]
+        },
+        {
+          "id": "blk-quote-rich",
+          "type": "quote",
+          "text": "火车驶过防波堤时，灯塔恰好熄灭。",
+          "inlines": [
+            { "text": "火车驶过防波堤时，", "marks": ["italic"] },
+            { "text": "灯塔恰好熄灭。" }
+          ]
+        },
+        {
+          "id": "blk-list-ordered",
+          "type": "list",
+          "ordered": true,
+          "items": ["保留原稿节奏", "核对注释链接"],
+          "itemInlines": [
+            [{ "text": "保留原稿节奏" }],
+            [
+              { "text": "核对" },
+              { "text": "注释链接", "marks": ["bold"], "href": "/articles/notes" }
+            ]
+          ]
+        },
+        {
+          "id": "blk-image-local",
+          "type": "image",
+          "src": "/api/media/11111111-1111-4111-8111-111111111111",
+          "alt": "旧车站手绘草图",
+          "caption": "拍摄于冬日清晨"
+        },
+        {
+          "id": "blk-code-sample",
+          "type": "code",
+          "language": "markdown",
+          "code": "# 备忘\n> 保留自然段落留白"
+        }
+      ]
+    },
+    {
+      "name": "v1-quote-with-attribution",
+      "contentBlocksVersion": 1,
+      "lexicalRoundTrip": false,
+      "mobileMarkdownEditable": false,
+      "contentBlocks": [
+        {
+          "id": "blk-attributed-quote",
+          "type": "quote",
+          "text": "写作是把时间放慢的唯一方法。",
+          "attribution": "无浪潮编者笔记"
+        }
+      ]
+    },
+    {
+      "name": "v1-cjk-multiline-paragraph",
+      "contentBlocksVersion": 1,
+      "lexicalRoundTrip": true,
+      "mobileMarkdownEditable": true,
+      "contentBlocks": [
+        {
+          "id": "blk-poem-1",
+          "type": "paragraph",
+          "text": "第一行落雪\n第二行无声\n第三行天亮"
+        }
+      ]
+    }
+  ],
+  "invalid": [
+    {
+      "name": "empty-blocks",
+      "contentBlocksVersion": 1,
+      "contentBlocks": []
+    },
+    {
+      "name": "duplicate-block-id",
+      "contentBlocksVersion": 1,
+      "contentBlocks": [
+        { "id": "dup-1", "type": "paragraph", "text": "第一段" },
+        { "id": "dup-1", "type": "paragraph", "text": "第二段" }
+      ]
+    },
+    {
+      "name": "unsupported-block-type",
+      "contentBlocksVersion": 1,
+      "contentBlocks": [
+        { "id": "tbl-1", "type": "table", "text": "not supported" }
+      ]
+    },
+    {
+      "name": "heading-level-out-of-range",
+      "contentBlocksVersion": 1,
+      "contentBlocks": [
+        { "id": "h-1", "type": "heading", "level": 1, "text": "H1 is reserved for article title" }
+      ]
+    },
+    {
+      "name": "v0-with-inlines",
+      "contentBlocksVersion": 0,
+      "contentBlocks": [
+        {
+          "id": "v0-bad",
+          "type": "paragraph",
+          "text": "bold",
+          "inlines": [{ "text": "bold", "marks": ["bold"] }]
+        }
+      ]
+    },
+    {
+      "name": "inlines-text-mismatch",
+      "contentBlocksVersion": 1,
+      "contentBlocks": [
+        {
+          "id": "mismatch-1",
+          "type": "paragraph",
+          "text": "actual text",
+          "inlines": [{ "text": "different text" }]
+        }
+      ]
+    },
+    {
+      "name": "duplicate-inline-marks",
+      "contentBlocksVersion": 1,
+      "contentBlocks": [
+        {
+          "id": "dup-mark",
+          "type": "paragraph",
+          "text": "bold",
+          "inlines": [{ "text": "bold", "marks": ["bold", "bold"] }]
+        }
+      ]
+    },
+    {
+      "name": "unsafe-javascript-href",
+      "contentBlocksVersion": 1,
+      "contentBlocks": [
+        {
+          "id": "xss-href",
+          "type": "paragraph",
+          "text": "click",
+          "inlines": [{ "text": "click", "href": "javascript:alert(1)" }]
+        }
+      ]
+    },
+    {
+      "name": "unsafe-credentials-image-src",
+      "contentBlocksVersion": 1,
+      "contentBlocks": [
+        {
+          "id": "cred-img",
+          "type": "image",
+          "src": "https://user:pass@example.test/pic.jpg",
+          "alt": "bad"
+        }
+      ]
+    },
+    {
+      "name": "unknown-block-field",
+      "contentBlocksVersion": 1,
+      "contentBlocks": [
+        {
+          "id": "extra-1",
+          "type": "paragraph",
+          "text": "hello",
+          "unexpectedField": true
+        }
+      ]
+    }
+  ]
+}
