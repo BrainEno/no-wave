@@ -232,7 +232,8 @@ test("the route table is the API's own, and the scan reaches it", () => {
   // (ADR 0072) added three more: who this account follows, who follows it,
   // and the comments it wrote. The account-mail capability (ADR 0073) added
   // one more: what this deployment can do about account mail.
-  assert.equal(REST_ROUTES.length, 90);
+  // Editorial submissions desk (Round 11) added ten authenticated routes.
+  assert.equal(REST_ROUTES.length, 100);
   const scan = scanUpstream(REPOSITORY_ROOT, UPSTREAM_SOURCE_ROOTS);
   const matched = new Set<string>();
   for (const call of scan.calls) {

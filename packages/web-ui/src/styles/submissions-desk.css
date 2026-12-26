@@ -158,6 +158,7 @@
 }
 
 .nw-submissions-field select,
+.nw-submissions-field input,
 .nw-submissions-field textarea {
   background: var(--field);
   border: 1px solid var(--line-2);
@@ -169,4 +170,112 @@
 .nw-submissions-warnings h3 {
   margin: 0 0 var(--space-2);
   font-size: 0.95rem;
+}
+
+.nw-submissions-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.nw-submissions-stat-card {
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+  display: grid;
+  gap: var(--space-1);
+}
+
+.nw-submissions-stat-card span {
+  font-size: 0.8rem;
+  color: var(--t2);
+}
+
+.nw-submissions-stat-card strong {
+  font-family: var(--f-mono);
+  font-size: 1.3rem;
+}
+
+.nw-submissions-stack {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.nw-submissions-scope-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.nw-submissions-queue-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.nw-submissions-queue-item {
+  width: 100%;
+  text-align: left;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+  display: grid;
+  gap: var(--space-1);
+  color: var(--ink);
+}
+
+.nw-submissions-queue-item-active {
+  border-color: var(--ink);
+  background: var(--wash);
+}
+
+.nw-submissions-meta {
+  font-family: var(--f-mono);
+  font-size: 0.78rem;
+  color: var(--t2);
+}
+
+.nw-submissions-form {
+  display: grid;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.nw-submissions-form h3 {
+  margin: 0;
+  font-size: 0.96rem;
+}
+
+.nw-submissions-score-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--space-2);
+}
+
+.nw-submissions-checkbox {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 0.9rem;
+  color: var(--t2);
+}
+
+.nw-submissions-banner-ok,
+.nw-submissions-banner-err {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-2);
+  background: var(--paper-2);
+  font-size: 0.9rem;
+}
+
+.nw-submissions-banner-err {
+  border-color: var(--accent-text);
+  color: var(--accent-text);
 }

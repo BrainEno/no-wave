@@ -12,6 +12,12 @@ import { REST_ROUTE_GROUPS } from "./routes/index.ts";
 import { createNotionJobService } from "../../application/notion-job-service.ts";
 import type { SocialObservability } from "../../infrastructure/social-observability.ts";
 import type { NewsletterStudioService } from "../../application/newsletter-studio-service.ts";
+import type { SubmissionsRuntimeService } from "../../application/submissions-runtime-service.ts";
+import {
+  createSubmissionsDeskRuntime,
+  getAttachedSubmissionsDesk,
+  type SubmissionsDeskRuntime,
+} from "../../infrastructure/submissions-desk-runtime.ts";
 import {
   createNewsletterStudioRuntime,
   getAttachedNewsletterStudio,
@@ -78,6 +84,7 @@ export function createRestHandler({
   onNotionJobEnqueued = null,
   socialObservability = null,
   newsletterStudio = null,
+  submissionsDesk = null,
 }: {
   services: RestServices | null;
   collectionAdmission?: HttpCollectionAdmission | null;
@@ -98,6 +105,7 @@ export function createRestHandler({
   onNotionJobEnqueued?: (() => void) | null;
   socialObservability?: SocialObservability | null;
   newsletterStudio?: NewsletterStudioService | null;
+  submissionsDesk?: SubmissionsRuntimeService | null;
 }) {
   // The facade is assembled dynamically from the validated persistence ports.
   // `ApplicationServices` already carries the identity store methods
@@ -136,6 +144,20 @@ export function createRestHandler({
       lazyNewsletterRuntime = createNewsletterStudioRuntime({ env }).catch(() => null);
     }
     const runtime = await lazyNewsletterRuntime;
+    return runtime?.service ?? null;
+  };
+  let lazySubmissionsRuntime: Promise<SubmissionsDeskRuntime | null> | null = null;
+  const resolveSubmissionsDesk = async (routeId: string | null): Promise<SubmissionsRuntimeService | null> => {
+    if (submissionsDesk) return submissionsDesk;
+    const attached = getAttachedSubmissionsDesk(env);
+    if (attached) return attached;
+    if (!services || !routeId || !routeId.startsWith("me.submissions.")) {
+      return null;
+    }
+    if (!lazySubmissionsRuntime) {
+      lazySubmissionsRuntime = createSubmissionsDeskRuntime({ env }).catch(() => null);
+    }
+    const runtime = await lazySubmissionsRuntime;
     return runtime?.service ?? null;
   };
 
@@ -183,6 +205,7 @@ export function createRestHandler({
 
     const matchedRouteId = route.kind === "matched" ? route.id : null;
     const resolvedNewsletterStudio = await resolveNewsletterStudio(matchedRouteId);
+    const resolvedSubmissionsDesk = await resolveSubmissionsDesk(matchedRouteId);
 
     const context: RestRouteContext = Object.freeze({
       request,
@@ -201,6 +224,7 @@ export function createRestHandler({
       rateLimiter,
       socialObservability,
       newsletterStudio: resolvedNewsletterStudio,
+      submissionsDesk: resolvedSubmissionsDesk,
     });
 
     const isCollectionRead = request.method === "GET" && route.kind === "matched" && COLLECTION_READS.has(route.id);

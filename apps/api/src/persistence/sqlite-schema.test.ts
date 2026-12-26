@@ -36,6 +36,8 @@ test("SQLite domain migration creates the complete set of domain tables", async 
       "api_schema_migrations", "article_comments", "article_likes", "article_media_refs", "article_taxonomies",
       "article_translations", "articles", "auth_access_tokens", "auth_accounts", "auth_identity_tokens",
       "auth_rate_limits", "auth_refresh_tokens", "auth_sessions", "conversation_participants", "conversations",
+      "editorial_serialization_plans", "editorial_submission_assignments", "editorial_submission_audit_logs",
+      "editorial_submission_ballots", "editorial_submissions",
       "external_content_links", "featured_articles", "import_plan_generation", "media_assets",
       "message_blocks", "message_deliveries", "message_receiving_preferences", "messages",
       "moderation_appeals", "moderation_audit", "moderation_cases", "moderation_decisions", "moderation_holds",

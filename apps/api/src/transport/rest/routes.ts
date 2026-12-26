@@ -257,6 +257,16 @@ export const REST_ROUTES: readonly RestRoute[] = Object.freeze([
   { id: "newsletter.confirm", methods: ["POST"], segments: [literal("newsletter"), literal("confirm")] },
   { id: "newsletter.unsubscribe", methods: ["POST"], segments: [literal("newsletter"), literal("unsubscribe")] },
   { id: "newsletter.webhooks", methods: ["POST"], segments: [literal("newsletter"), literal("webhooks"), param("provider", ["resend", "sendgrid", "brevo", "smtp"])] },
+  { id: "me.submissions.desk", methods: ["GET"], segments: [literal("me"), literal("submissions"), literal("desk")] },
+  { id: "me.submissions.serializations", methods: ["POST"], segments: [literal("me"), literal("submissions"), literal("serializations")] },
+  { id: "me.submissions.serializations.item", methods: ["DELETE"], segments: [literal("me"), literal("submissions"), literal("serializations"), param("id")] },
+  { id: "me.submissions.create", methods: ["POST"], segments: [literal("me"), literal("submissions")] },
+  { id: "me.submissions.item", methods: ["GET"], segments: [literal("me"), literal("submissions"), param("id")] },
+  { id: "me.submissions.assign", methods: ["POST"], segments: [literal("me"), literal("submissions"), param("id"), literal("assign")] },
+  { id: "me.submissions.ballots", methods: ["POST"], segments: [literal("me"), literal("submissions"), param("id"), literal("ballots")] },
+  { id: "me.submissions.decision", methods: ["POST"], segments: [literal("me"), literal("submissions"), param("id"), literal("decision")] },
+  { id: "me.submissions.revisions", methods: ["POST"], segments: [literal("me"), literal("submissions"), param("id"), literal("revisions")] },
+  { id: "me.submissions.withdraw", methods: ["POST"], segments: [literal("me"), literal("submissions"), param("id"), literal("withdraw")] },
 ]);
 
 /**

@@ -5,6 +5,7 @@ import type { createIdentityService } from "../../../application/identity.ts";
 import type { createRateLimitService } from "../../../application/rate-limit.ts";
 import type { SocialObservability } from "../../../infrastructure/social-observability.ts";
 import type { NewsletterStudioService } from "../../../application/newsletter-studio-service.ts";
+import type { SubmissionsRuntimeService } from "../../../application/submissions-runtime-service.ts";
 import type { MediaAssetsPort, RestServices } from "../http.ts";
 
 /**
@@ -47,6 +48,7 @@ export type RestRouteContext = {
   readonly rateLimiter: ReturnType<typeof createRateLimitService> | null;
   readonly socialObservability?: SocialObservability | null;
   readonly newsletterStudio?: NewsletterStudioService | null;
+  readonly submissionsDesk?: SubmissionsRuntimeService | null;
 };
 
 /**
