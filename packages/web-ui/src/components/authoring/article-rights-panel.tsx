@@ -353,7 +353,7 @@ export function ArticleRightsPanel({
                     {new Date(att.issuedAtIso).toLocaleString('zh-CN')} ·{' '}
                     {att.wordCount.toLocaleString()} {RIGHTS_PANEL_COPY.wordSuffix} ·{' '}
                     {RIGHTS_PANEL_COPY.contentHashLabel}{' '}
-                    <code>{att.contentSha256.slice(0, 16)}…</code>
+                    <code>{att.contentSha256.slice(0, 16)}……</code>
                   </div>
                 </div>
                 <button

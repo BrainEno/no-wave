@@ -114,7 +114,7 @@ export function ArticleRightsColophon({
         <p className="nw-m nw-rights-colophon-proof">
           {isEn ? COLOPHON_COPY.certificateEn : COLOPHON_COPY.certificateZh}
           <code>{attestation.certificateCode}</code> · SHA-256{' '}
-          <code>{attestation.contentSha256.slice(0, 12)}…</code> ·{' '}
+          <code>{attestation.contentSha256.slice(0, 12)}……</code> ·{' '}
           {new Date(attestation.issuedAtIso).toLocaleDateString(isEn ? 'en-US' : 'zh-CN')}
         </p>
       ) : null}

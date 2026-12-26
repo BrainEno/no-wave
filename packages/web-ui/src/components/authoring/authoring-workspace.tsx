@@ -609,14 +609,13 @@ export function AuthoringWorkspace({ mailEnabled }: { mailEnabled: boolean }) {
       />
       <ConfirmDialog
         open={leave !== null}
-        title={leave?.action.kind === "sign-out" ? "还有未保存的文字，确定退出吗？" : "还有未保存的文字，确定切换吗？"}
+        title="放弃未保存的修改？"
         description={
           leave?.action.kind === "sign-out"
-            ? "退出登录会清理本机临时缓存。建议先点「留在此页」按 Ctrl+S / ⌘S 将草稿存到云端，再安全退出。"
-            : "当前文稿还有尚未同步到云端的改动。你可以先留在此页按 Ctrl+S / ⌘S 保存，或者直接放弃本次改动并切换。"
+            ? "退出登录会清理本机临时缓存。建议先点「取消」按 Ctrl+S / ⌘S 将草稿存到云端，再安全退出。"
+            : "当前文稿还有尚未同步到云端的改动。你可以先点「取消」按 Ctrl+S / ⌘S 保存，或者直接放弃本次修改并切换。"
         }
-        confirmLabel={leave?.action.kind === "sign-out" ? "放弃改动并退出" : "放弃改动并切换"}
-        cancelLabel="留在此页保存"
+        confirmLabel={leave?.action.kind === "sign-out" ? "放弃修改并退出" : "放弃修改并切换"}
         tone="danger"
         onCancel={() => setLeave(null)}
         onConfirm={confirmDocumentAction}

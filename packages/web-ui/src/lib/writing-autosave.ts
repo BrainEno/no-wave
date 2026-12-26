@@ -165,7 +165,7 @@ export function formatSaveWhisper(input: SaveWhisperInput): {
   if (input.dirty) {
     return {
       tone: 'dirty',
-      text: `有未保存的改动 · 按 ${shortcut} 随时保存`,
+      text: `有未保存的修改 · 按 ${shortcut} 随时保存`,
     };
   }
   if (input.serverSavedAt) {

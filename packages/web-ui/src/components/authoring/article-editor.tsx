@@ -707,7 +707,7 @@ export function ArticleEditor({
         setError(recoveryProblem(caught));
       } else if (create) {
         create.mayHaveCommitted = true;
-        setError("刚才的保存还在等待确认。你可以点下方「确认上次保存」，或先核对作品列表。");
+        setError("暂时无法确认刚才的保存是否已到达服务器。你可以点下方「确认上次保存」，或先核对作品列表。");
       } else {
         setError(caught instanceof Error ? caught.message : "保存失败，请重试。");
       }
@@ -1158,7 +1158,17 @@ export function ArticleEditor({
       ) : null}
       <div className="nw-authoring-actions nw-authoring-bar" ref={dockRef}>
         {article ? <button className="nw-btn" type="button" disabled={busy} onClick={() => void destroy()}>删除作品</button> : null}
-        <button className="nw-btn" type="button" disabled={busy} onClick={() => void save(article?.status === "published" ? "publish" : "draft")} title={isMac ? "保存 (⌘S)" : "保存 (Ctrl+S)"}>{busy ? "保存中……" : article?.status === "published" ? `保存更新 (${isMac ? "⌘S" : "Ctrl+S"})` : `保存草稿 (${isMac ? "⌘S" : "Ctrl+S"})`}</button>
+        <button
+          className="nw-btn"
+          type="button"
+          disabled={busy}
+          aria-label={busy ? "保存中……" : article?.status === "published" ? "保存更新" : "保存草稿"}
+          onClick={() => void save(article?.status === "published" ? "publish" : "draft")}
+          title={isMac ? "保存 (⌘S)" : "保存 (Ctrl+S)"}
+        >
+          {busy ? "保存中……" : article?.status === "published" ? "保存更新" : "保存草稿"}
+          {!busy ? <span aria-hidden="true"> ({isMac ? "⌘S" : "Ctrl+S"})</span> : null}
+        </button>
         <button className="nw-btn nw-pri" type="button" disabled={busy} onClick={() => void save("publish")}>{busy ? "正在保存……" : article?.status === "published" ? "保存并发布" : "发布作品"}</button>
         {article && article.status === "published" ? (
           <>

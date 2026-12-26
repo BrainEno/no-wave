@@ -413,14 +413,14 @@ export function WritingRecovery({
       ) : null}
       {state.status === "off" ? (
         <>
-          <p role="status">当前未开启本机暂存（云端保存与自动保存仍正常运行）。</p>
+          <p role="status">本机防丢暂存已关闭（云端保存与自动保存仍正常运行）。</p>
           <label className="nw-writing-check">
             <input
               type="checkbox"
               checked={consent}
               onChange={(event) => setConsent(event.target.checked)}
             />
-            这是我的个人设备，开启本机防丢暂存
+            我了解缓存未加密、仅限个人设备使用，并同意在此设备开启本机防丢暂存
           </label>
           <button
             className="nw-btn"
@@ -428,14 +428,14 @@ export function WritingRecovery({
             disabled={!consent || !actor}
             onClick={() => void controller.enable()}
           >
-            开启本机防丢暂存
+            在此设备启用本机恢复
           </button>
         </>
       ) : null}
       {state.status === "ready" ? (
         <>
           <p role="status">
-            本机防丢暂存已开启 · 已存 {state.entries.length} / 20 份 ·{" "}
+            本机防丢暂存已启用 · 已存 {state.entries.length} / 20 份 ·{" "}
             {(bytes / 1024 / 1024).toFixed(2)} / 16 MiB。
             {state.saving
               ? "正在写入本机暂存……"

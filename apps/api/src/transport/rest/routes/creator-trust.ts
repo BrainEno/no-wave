@@ -37,34 +37,67 @@ function asString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
+async function requireReadActorAndCreatorTrust(
+  ctx: RestRouteContext,
+): Promise<{ actorId: string; creatorTrust: NonNullable<RestRouteContext['creatorTrust']> } | null> {
+  if (!ctx.services) {
+    sendUnavailable(ctx.response);
+    return null;
+  }
+  const actorId = await authenticatedActorId(ctx.request, ctx.services, ctx.env);
+  if (!actorId) {
+    sendUnauthenticated(ctx.response);
+    return null;
+  }
+  if (!ctx.creatorTrust) {
+    sendUnavailable(ctx.response);
+    return null;
+  }
+  return { actorId, creatorTrust: ctx.creatorTrust };
+}
+
+async function requireWriteActorAndCreatorTrust(
+  ctx: RestRouteContext,
+): Promise<{ actorId: string; creatorTrust: NonNullable<RestRouteContext['creatorTrust']> } | null> {
+  if (!ctx.services) {
+    sendUnavailable(ctx.response);
+    return null;
+  }
+  const actorId = await authenticatedWriteActor(ctx.request, ctx.response, ctx.services, ctx.env);
+  if (!actorId) {
+    return null;
+  }
+  if (!ctx.creatorTrust) {
+    sendUnavailable(ctx.response);
+    return null;
+  }
+  return { actorId, creatorTrust: ctx.creatorTrust };
+}
+
 const CREATOR_TRUST_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> = Object.freeze({
   'me.articles.revisions': async (ctx: RestRouteContext): Promise<void> => {
-    const { request, response, url, services, env, creatorTrust, routeParams } = ctx;
-    if (!services || !creatorTrust) {
-      sendUnavailable(response);
-      return;
-    }
-
-    const articleId = routeParams.id ?? '';
-    if (!articleId || articleId.length > 128) {
-      sendBadInput(response, 'Invalid article id.');
-      return;
-    }
-
+    const { request, response, url, routeParams } = ctx;
     if (request.method === 'GET') {
+      const resolved = await requireReadActorAndCreatorTrust(ctx);
+      if (!resolved) return;
+      const articleId = routeParams.id ?? '';
+      if (!articleId || articleId.length > 128) {
+        sendBadInput(response, 'Invalid article id.');
+        return;
+      }
       try {
-        const actorId = await authenticatedActorId(request, services, env);
-        if (!actorId) {
-          sendUnauthenticated(response);
-          return;
-        }
         const locale = url.searchParams.get('locale') ?? 'zh-CN';
         const limit = parseInteger(url.searchParams, 'limit', 30, 1, 100);
         if (limit === null) {
           sendBadInput(response, 'Invalid limit parameter.');
           return;
         }
-        const revisions = await creatorTrust.listRevisions(actorId, articleId, locale, limit);
+        const revisions = await resolved.creatorTrust.listRevisions(
+          resolved.actorId,
+          articleId,
+          locale,
+          limit,
+        );
         sendJson(response, 200, { data: { revisions } });
       } catch (error) {
         handleTrustError(ctx, error);
@@ -72,9 +105,12 @@ const CREATOR_TRUST_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> =
       return;
     }
 
-    // Auth-first before reading request body (ADR 0058).
-    const actorId = await authenticatedWriteActor(request, response, services, env);
-    if (!actorId) {
+    // Auth-first before reading request body or checking store availability (ADR 0058).
+    const resolved = await requireWriteActorAndCreatorTrust(ctx);
+    if (!resolved) return;
+    const articleId = routeParams.id ?? '';
+    if (!articleId || articleId.length > 128) {
+      sendBadInput(response, 'Invalid article id.');
       return;
     }
     const bodyResult = await readJsonObject(request);
@@ -84,7 +120,7 @@ const CREATOR_TRUST_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> =
     }
     const body = bodyResult.value;
     try {
-      const result = await creatorTrust.createRevision(actorId, {
+      const result = await resolved.creatorTrust.createRevision(resolved.actorId, {
         articleId,
         locale: asString(body.locale),
         title: asString(body.title),
@@ -102,20 +138,17 @@ const CREATOR_TRUST_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> =
   },
 
   'me.articles.revisions.item': async (ctx: RestRouteContext): Promise<void> => {
-    const { request, response, services, env, creatorTrust, routeParams } = ctx;
-    if (!services || !creatorTrust) {
-      sendUnavailable(response);
-      return;
-    }
+    const resolved = await requireReadActorAndCreatorTrust(ctx);
+    if (!resolved) return;
+    const { response, routeParams } = ctx;
     try {
-      const actorId = await authenticatedActorId(request, services, env);
-      if (!actorId) {
-        sendUnauthenticated(response);
-        return;
-      }
       const articleId = routeParams.id ?? '';
       const revisionId = routeParams.revisionId ?? '';
-      const revision = await creatorTrust.getRevision(actorId, articleId, revisionId);
+      const revision = await resolved.creatorTrust.getRevision(
+        resolved.actorId,
+        articleId,
+        revisionId,
+      );
       sendJson(response, 200, { data: { revision } });
     } catch (error) {
       handleTrustError(ctx, error);
@@ -123,25 +156,20 @@ const CREATOR_TRUST_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> =
   },
 
   'me.articles.rights': async (ctx: RestRouteContext): Promise<void> => {
-    const { request, response, services, env, creatorTrust, routeParams } = ctx;
-    if (!services || !creatorTrust) {
-      sendUnavailable(response);
-      return;
-    }
-    const articleId = routeParams.id ?? '';
-    if (!articleId || articleId.length > 128) {
-      sendBadInput(response, 'Invalid article id.');
-      return;
-    }
-
+    const { request, response, routeParams } = ctx;
     if (request.method === 'GET') {
+      const resolved = await requireReadActorAndCreatorTrust(ctx);
+      if (!resolved) return;
+      const articleId = routeParams.id ?? '';
+      if (!articleId || articleId.length > 128) {
+        sendBadInput(response, 'Invalid article id.');
+        return;
+      }
       try {
-        const actorId = await authenticatedActorId(request, services, env);
-        if (!actorId) {
-          sendUnauthenticated(response);
-          return;
-        }
-        const data = await creatorTrust.getRightsAndAttestations(actorId, articleId);
+        const data = await resolved.creatorTrust.getRightsAndAttestations(
+          resolved.actorId,
+          articleId,
+        );
         sendJson(response, 200, { data });
       } catch (error) {
         handleTrustError(ctx, error);
@@ -149,8 +177,11 @@ const CREATOR_TRUST_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> =
       return;
     }
 
-    const actorId = await authenticatedWriteActor(request, response, services, env);
-    if (!actorId) {
+    const resolved = await requireWriteActorAndCreatorTrust(ctx);
+    if (!resolved) return;
+    const articleId = routeParams.id ?? '';
+    if (!articleId || articleId.length > 128) {
+      sendBadInput(response, 'Invalid article id.');
       return;
     }
     const bodyResult = await readJsonObject(request);
@@ -160,7 +191,7 @@ const CREATOR_TRUST_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> =
     }
     const body = bodyResult.value;
     try {
-      const rights = await creatorTrust.saveRights(actorId, {
+      const rights = await resolved.creatorTrust.saveRights(resolved.actorId, {
         articleId,
         slug: asString(body.slug),
         originalityKind: asString(body.originalityKind) ?? 'original_first',
@@ -178,15 +209,9 @@ const CREATOR_TRUST_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> =
   },
 
   'me.articles.attestations': async (ctx: RestRouteContext): Promise<void> => {
-    const { request, response, services, env, creatorTrust, routeParams } = ctx;
-    if (!services || !creatorTrust) {
-      sendUnavailable(response);
-      return;
-    }
-    const actorId = await authenticatedWriteActor(request, response, services, env);
-    if (!actorId) {
-      return;
-    }
+    const resolved = await requireWriteActorAndCreatorTrust(ctx);
+    if (!resolved) return;
+    const { request, response, routeParams } = ctx;
     const bodyResult = await readJsonObject(request);
     if (bodyResult.ok === false) {
       sendJsonBodyError(response, request, bodyResult);
@@ -194,7 +219,7 @@ const CREATOR_TRUST_ROUTE_HANDLERS: Readonly<Record<string, RestRouteHandler>> =
     }
     const body = bodyResult.value;
     try {
-      const attestation = await creatorTrust.issueAttestation(actorId, {
+      const attestation = await resolved.creatorTrust.issueAttestation(resolved.actorId, {
         articleId: routeParams.id ?? '',
         authorDisplayName: asString(body.authorDisplayName),
         locale: asString(body.locale),

@@ -49,7 +49,7 @@ const CLIENT_COMPONENTS: readonly ClientComponent[] = [
   // The library is a page of its own behind the desk, and everything on it
   // arrives after hydration — an HTML check would see an empty shell and pass.
   { component: "MediaLibrary", sentinel: "还没有上传过图片", page: "write/media" },
-  { component: "ArticleEditor", sentinel: "作品地址（slug）由系统根据标题自动生成", page: "write" },
+  { component: "ArticleEditor", sentinel: "作品网址将根据标题自动生成，无需手动填写。", page: "write" },
   // The Notion import (ADR 0036, phase 4). The page is a file picker and nothing
   // else until a file is chosen, so an HTML check would see a heading and a
   // button and pass; the sentinel is the request only this panel makes.
