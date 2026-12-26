@@ -14,9 +14,9 @@ import { INTERACTION_RELATIONS } from "../../domain/interactions.ts";
  * so the `405` allow-list is derived instead of maintained, and an unknown path
  * cannot accidentally be treated as a known one.
  *
- * Scope of this slice (issue #58, step 1): classification and method gating. The
- * per-route handler bodies still live in `handler.ts`; extracting them into
- * `routes/*.ts` modules is the next slice.
+ * Route classification and method gating live here; per-route handler bodies
+ * live in domain modules under `routes/*.ts`, dispatched through
+ * `REST_ROUTE_GROUPS` by `handler.ts` (issue #58).
  */
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
