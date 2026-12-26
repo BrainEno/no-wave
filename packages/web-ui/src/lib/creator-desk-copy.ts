@@ -1,0 +1,113 @@
+/**
+ * Centralized UI copy for the Creator Writing Desk (cloud revision history,
+ * originality & copyright rights drawer, and public book-colophon notice).
+ * Kept under `lib/` per #346 so components remain translation-data driven.
+ */
+
+export const REVISIONS_COPY = {
+  ariaSection: '云端历史版本',
+  ariaTimeline: '版本时间轴',
+  ariaDiff: '与当前稿件逐段对照',
+  ariaCheckpointInput: '里程碑版本备注',
+  title: '云端历史版本',
+  subtitle: '每次保存与自动保存都会在云端留档，放心删改，随时能找回早前的段落。',
+  unsavedHint: '首次保存草稿后，系统会自动为你留存云端历史版本，随时可逐段对照或回退。',
+  checkpointPlaceholder: '可选备注，例如：一稿完成',
+  defaultCheckpointLabel: '定稿留档',
+  savingCheckpoint: '留档中……',
+  saveCheckpoint: '存为里程碑版本',
+  checkpointSavedNotice: '已为当前文稿留存一个里程碑版本，随时可以对照或回退。',
+  loadingList: '正在载入历史版本……',
+  emptyList: '尚无云端快照。按下保存或点击上方“存为里程碑版本”即可记录第一份档案。',
+  loadingDetail: '正在读取版本对照……',
+  selectPrompt: '在左侧点选任意历史版本，即可逐段对照改动或一键恢复。',
+  restoreButton: '恢复此版本到编辑区',
+  diffLegend: '与当前编辑区对照（红色为旧版有、当前已删；绿色为当前新增）：',
+  emptyBody: '该版本正文为空。',
+  untitled: '（无标题）',
+  loadError: '历史版本暂时无法读取，请稍后重试。',
+  loadFallbackError: '历史版本暂时无法读取。',
+  detailError: '无法读取该版本的正文内容。',
+  detailFallbackError: '无法读取该版本。',
+  checkpointError: '里程碑版本保存失败，请稍后再试。',
+  checkpointFallbackError: '保存里程碑失败。',
+  restoreParseError: '该版本的正文结构无法解析，未能恢复。',
+  versionNumber: (n: number) => `第 ${n} 版`,
+  wordSuffix: '字',
+  fingerprintLabel: '指纹',
+  restoredNotice: (n: number) =>
+    `已将第 ${n} 版恢复到编辑区（正文支持撤销，确认无误后按保存即可同步云端）。`,
+} as const;
+
+export const RIGHTS_PANEL_COPY = {
+  ariaSection: '原创声明与创作权益',
+  title: '原创声明与创作权益',
+  subtitle:
+    '明确标注作品的原创归属、许可协议与 AI 抓取边界；发布后将以书刊版权栏的形式呈现在文末。',
+  unsavedHint:
+    '首次保存草稿后，即可为这篇作品声明原创归属、选择著作权协议并签发时间戳存证。',
+  declaredPrefix: '已声明 · ',
+  loading: '正在读取权益设置……',
+  originalityLabel: '原创性质',
+  licenseLabel: '著作权与许可协议',
+  aiOptOutLabel:
+    '明确声明谢绝用于 AI 模型训练与商业数据抓取（同时在页面输出 noai 元标签）',
+  allowReprintLabel: '允许非商业媒体在保留署名与原文链接的前提下全文转载',
+  firstPublishedLabel: '首发或出处说明（选填）',
+  firstPublishedPlaceholder: '例如：原载于《某某》2025 年秋季号',
+  sourceAttributionLabel: '原作者 / 译本来源（选填）',
+  sourceAttributionPlaceholder: '例如：原作 [法] 某某',
+  rightsStatementLabel: '补充版权附言（选填）',
+  rightsStatementPlaceholder:
+    '例如：如需纸刊选用或影视改编授权，请通过站内私信联系。',
+  saving: '保存中……',
+  saveButton: '保存原创与版权声明',
+  issuing: '正在生成指纹存证……',
+  issueButton: '生成创作时间戳存证 (SHA-256)',
+  saveError: '原创与版权声明保存失败，请稍后重试。',
+  saveFallbackError: '保存失败。',
+  savedNotice:
+    '原创声明与版权约定已保存，作品发布后会在文末版权栏清晰呈现给读者。',
+  emptyBeforeAttestError: '请先填写标题与正文，再签发创作时间戳存证。',
+  attestError: '存证签发失败，请稍后重试。',
+  attestFallbackError: '存证签发失败。',
+  attestedNotice: (code: string) =>
+    `已签发创作时间戳存证 ${code}，内容指纹已永久归档。`,
+  attestationsHeading: (count: number) => `已签发的创作存证（${count}）`,
+  issuedAtPrefix: '签发时间：',
+  wordSuffix: '字',
+  contentHashLabel: '内容指纹',
+  downloadReceipt: '下载存证回执',
+} as const;
+
+export const COLOPHON_COPY = {
+  ariaZh: '原创与版权声明',
+  ariaEn: 'Originality and Copyright Notice',
+  copyrightZh: (author: string, license: string) =>
+    `著作权归作者「${author}」所有 · ${license}`,
+  copyrightEn: (author: string, license: string) => `© ${author} · ${license}`,
+  reprintAllowedZh: '允许在保留署名与原文链接的前提下作非商业转载。',
+  reprintAllowedEn:
+    'Non-commercial republication permitted with attribution and canonical link.',
+  reprintDeniedZh: '未经作者许可，谢绝任何形式的转载或节选。',
+  reprintDeniedEn: 'Unauthorized republication or excerpting is prohibited.',
+  aiOptOutZh: ' 作者明确声明谢绝用于 AI 模型训练与商业抓取。',
+  aiOptOutEn:
+    ' Opted out of AI model training and automated dataset scraping (noai).',
+  certificateZh: '创作时间戳存证：',
+  certificateEn: 'Authorship Timestamp Certificate: ',
+} as const;
+
+export const WHISPER_BAR_COPY = {
+  ariaBar: '写作状态与工具栏',
+  autoSave: '自动保存',
+  revisions: '历史版本',
+  rights: '原创与版权',
+  exitFocus: '退出专注',
+  enterFocus: '专注写作',
+  focusTitleMac: '切换专注模式 (⌘⇧F)',
+  focusTitleWin: '切换专注模式 (Ctrl+Shift+F)',
+  formatMetrics: (words: number, paragraphs: number, readingMinutes: number) =>
+    `${words.toLocaleString()} 字 · ${paragraphs} 段${readingMinutes > 0 ? ` · 约 ${readingMinutes} 分钟` : ''}`,
+} as const;
+

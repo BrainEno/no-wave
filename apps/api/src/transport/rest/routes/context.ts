@@ -7,6 +7,7 @@ import type { SocialObservability } from "../../../infrastructure/social-observa
 import type { NewsletterStudioService } from "../../../application/newsletter-studio-service.ts";
 import type { SubmissionsRuntimeService } from "../../../application/submissions-runtime-service.ts";
 import type { GovernanceRuntimeService } from "../../../application/governance-service.ts";
+import type { CreatorTrustService } from "../../../application/creator-trust-service.ts";
 import type { MediaAssetsPort, RestServices } from "../http.ts";
 
 /**
@@ -51,6 +52,7 @@ export type RestRouteContext = {
   readonly newsletterStudio?: NewsletterStudioService | null;
   readonly submissionsDesk?: SubmissionsRuntimeService | null;
   readonly governance?: GovernanceRuntimeService | null;
+  readonly creatorTrust?: CreatorTrustService | null;
 };
 
 /**

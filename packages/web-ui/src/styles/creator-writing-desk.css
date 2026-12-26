@@ -1,0 +1,418 @@
+/* -------------------------------------------------------------------------- */
+/* 无浪潮 No Wave · 创作者沉静写作台、专注模式、历史版本与版权栏样式          */
+/* -------------------------------------------------------------------------- */
+
+/* 极简状态微提示栏：常驻于稿纸顶端，安静显示保存状态、字数与专注开关 */
+.nw-writing-whisper-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--paper) 75%, var(--paper-2));
+  font: 400 12px/1.4 var(--f-ss);
+  color: var(--t2);
+  font-variant-numeric: tabular-nums;
+}
+
+.nw-whisper-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.nw-whisper-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+  flex: none;
+}
+
+.nw-whisper-status[data-tone="saving"] .nw-whisper-dot {
+  background: var(--or);
+  animation: nw-pulse 1.2s ease-in-out infinite;
+}
+
+.nw-whisper-status[data-tone="dirty"] .nw-whisper-dot {
+  background: var(--or);
+}
+
+.nw-whisper-status[data-tone="offline"] .nw-whisper-dot {
+  background: var(--red);
+}
+
+.nw-whisper-metrics {
+  color: var(--t2);
+  letter-spacing: 0.02em;
+}
+
+.nw-whisper-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.nw-whisper-autosave {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  cursor: pointer;
+  color: var(--t2);
+  user-select: none;
+}
+
+.nw-whisper-autosave input {
+  accent-color: var(--or);
+}
+
+.nw-whisper-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--line-2);
+  background: transparent;
+  color: var(--ink);
+  font: 500 12px/1 var(--f-ss);
+  letter-spacing: 0.03em;
+  transition: background-color 0.2s, border-color 0.2s, color 0.2s;
+}
+
+.nw-whisper-btn:hover {
+  border-color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.nw-whisper-btn[aria-pressed="true"] {
+  border-color: var(--or);
+  background: var(--wash);
+  color: var(--accent-text);
+}
+
+/* 专注写作模式（Focus / Zen Mode）：收起导航与侧栏，只留一张安静的稿纸 */
+.nw-desk[data-focus-mode="true"] .nw-desk-bar,
+.nw-desk[data-focus-mode="true"] .nw-authoring-sidebar,
+.nw-desk[data-focus-mode="true"] .nw-authoring-auxiliary {
+  display: none;
+}
+
+.nw-desk[data-focus-mode="true"] .nw-authoring-grid {
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 24px;
+}
+
+.nw-desk[data-focus-mode="true"] .nw-desk-paper {
+  width: min(760px, 100%);
+  margin: 0 auto;
+  padding: 16px 0 64px;
+}
+
+/* 稿纸正文排版：让写作时的纸感与公开阅读页的散文/诗歌排版一致 */
+.nw-lexical-shell[data-form="prose"] .nw-lexical-input {
+  font-family: var(--f-zh);
+  font-size: 18px;
+  line-height: 1.95;
+  letter-spacing: 0.015em;
+}
+
+.nw-lexical-shell[data-form="poem"] .nw-lexical-input {
+  font-family: var(--f-zh);
+  font-size: 18px;
+  line-height: 2.15;
+  letter-spacing: 0.04em;
+  max-width: 34em;
+  margin: 0 auto;
+}
+
+/* 历史版本与原创权益抽屉 */
+.nw-trust-panel {
+  margin: 0 0 24px;
+  padding: 20px 22px;
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--or);
+  background: color-mix(in srgb, var(--paper) 65%, var(--paper-2));
+  display: grid;
+  gap: 16px;
+}
+
+.nw-trust-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 20px;
+}
+
+.nw-trust-panel-head h3 {
+  margin: 0 0 4px;
+  font: 700 17px/1.3 var(--f-zh);
+}
+
+.nw-trust-panel-head p {
+  margin: 0;
+}
+
+.nw-trust-checkpoint-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.nw-trust-checkpoint-bar input {
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--line-2);
+  background: var(--field);
+  font-size: 13px;
+  min-width: 200px;
+}
+
+.nw-revisions-layout {
+  display: grid;
+  grid-template-columns: minmax(200px, 260px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 780px) {
+  .nw-revisions-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.nw-revisions-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 340px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.nw-revision-row {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  display: grid;
+  gap: 4px;
+  transition: background-color 0.2s;
+}
+
+.nw-revision-row:hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.nw-revision-row[aria-current="true"] {
+  background: var(--wash);
+  box-shadow: inset 3px 0 var(--or);
+}
+
+.nw-revision-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.nw-revision-badge {
+  padding: 2px 6px;
+  border: 1px solid var(--line-2);
+  font: 500 11px/1.3 var(--f-ss);
+  color: var(--t2);
+}
+
+.nw-revision-row small {
+  color: var(--t2);
+  font-size: 11px;
+}
+
+.nw-revision-preview {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  display: grid;
+  gap: 12px;
+}
+
+.nw-revision-preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.nw-revision-preview-head h4 {
+  margin: 0 0 4px;
+  font: 600 15px/1.4 var(--f-zh);
+}
+
+.nw-revision-diff-list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: 280px;
+  overflow-y: auto;
+  display: grid;
+  gap: 4px;
+  font: 400 13px/1.65 var(--f-body);
+}
+
+.nw-revision-diff-list li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 2px;
+}
+
+.nw-revision-diff-list li[data-diff="removed"] {
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+  color: var(--ink);
+  text-decoration: line-through;
+}
+
+.nw-revision-diff-list li[data-diff="added"] {
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ink);
+}
+
+.nw-revision-diff-list li[data-diff="same"] {
+  color: var(--t2);
+}
+
+.nw-diff-mark {
+  font-family: var(--f-mono);
+  font-weight: 700;
+  user-select: none;
+}
+
+/* 原创与版权声明面板 */
+.nw-rights-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1px solid var(--or);
+  background: var(--wash);
+  color: var(--accent-text);
+  font: 600 12px/1.2 var(--f-ss);
+}
+
+.nw-rights-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px 18px;
+}
+
+.nw-rights-grid label,
+.nw-rights-statement-field {
+  display: grid;
+  gap: 6px;
+  font: 600 12px/1.4 var(--f-ss);
+  color: var(--t2);
+}
+
+.nw-rights-grid select,
+.nw-rights-grid input,
+.nw-rights-statement-field input {
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-2);
+  background: var(--field);
+  color: var(--ink);
+  font: 400 14px/1.5 var(--f-body);
+}
+
+.nw-rights-checks {
+  display: grid;
+  gap: 8px;
+}
+
+.nw-attestations-block {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 10px;
+}
+
+.nw-attestations-block h4 {
+  margin: 0;
+  font: 600 14px/1.4 var(--f-zh);
+}
+
+.nw-attestations-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.nw-attestation-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  font-size: 13px;
+}
+
+/* 公开阅读页 · 书刊版权栏（Colophon） */
+.nw-rights-colophon {
+  margin: 28px auto 12px;
+  max-width: 720px;
+  padding: 18px 20px;
+  border-top: 1px solid var(--line-2);
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--paper) 72%, var(--paper-2));
+  display: grid;
+  gap: 6px;
+}
+
+.nw-rights-colophon-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.nw-rights-colophon-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  background: var(--or);
+  color: #140f0c;
+  font: 700 11px/1.5 var(--f-ss);
+  letter-spacing: 0.08em;
+}
+
+.nw-rights-colophon p {
+  margin: 0;
+}
+
+.nw-rights-colophon-proof {
+  padding-top: 4px;
+  font-family: var(--f-ss);
+}
+
+.nw-rights-colophon-proof code {
+  font-family: var(--f-mono);
+  font-size: 12px;
+}

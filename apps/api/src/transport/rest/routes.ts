@@ -280,6 +280,12 @@ export const REST_ROUTES: readonly RestRoute[] = Object.freeze([
   { id: "admin.governance.audit", methods: ["GET"], segments: [literal("admin"), literal("governance"), literal("audit")] },
   { id: "admin.governance.policy", methods: ["POST"], segments: [literal("admin"), literal("governance"), literal("policy")] },
   { id: "admin.governance.transparency.snapshots", methods: ["POST"], segments: [literal("admin"), literal("governance"), literal("transparency"), literal("snapshots")] },
+  // Round 14: Creator Writing Trust, Server-Side Revisions & Originality Rights
+  { id: "me.articles.revisions", methods: ["GET", "POST"], segments: [literal("me"), literal("articles"), param("id"), literal("revisions")] },
+  { id: "me.articles.revisions.item", methods: ["GET"], segments: [literal("me"), literal("articles"), param("id"), literal("revisions"), param("revisionId")] },
+  { id: "me.articles.rights", methods: ["GET", "PUT"], segments: [literal("me"), literal("articles"), param("id"), literal("rights")] },
+  { id: "me.articles.attestations", methods: ["POST"], segments: [literal("me"), literal("articles"), param("id"), literal("attestations")] },
+  { id: "articles.rights", methods: ["GET"], segments: [literal("articles"), param("slug"), literal("rights")] },
 ]);
 
 /**

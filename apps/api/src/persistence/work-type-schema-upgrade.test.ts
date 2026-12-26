@@ -42,8 +42,8 @@ for (const provider of integrityProviders) {
 
     // Later migrations run in the same pass; they do not touch work types.
     const pending = provider === "sqlite"
-      ? [version, "0027_edition_language", "0028_moderation", "0029_production_messaging_semantics", "0030_account_lifecycle_audit", "0031_notion_import_worker_runtime", "0032_newsletter_orchestration", "0033_newsletter_studio_and_opt_in", "0034_newsletter_publication_subscriber_identity", "0035_editorial_submissions_desk", "0036_platform_governance_closed_loop"]
-      : [version, "0040_edition_language", "0041_moderation", "0042_profile_display_name_trigram_index", "0043_production_messaging_semantics", "0044_account_lifecycle_audit", "0045_notion_import_worker_runtime", "0046_newsletter_orchestration", "0047_newsletter_studio_and_opt_in", "0048_newsletter_publication_subscriber_identity", "0049_editorial_submissions_desk", "0050_platform_governance_closed_loop"];
+      ? [version, "0027_edition_language", "0028_moderation", "0029_production_messaging_semantics", "0030_account_lifecycle_audit", "0031_notion_import_worker_runtime", "0032_newsletter_orchestration", "0033_newsletter_studio_and_opt_in", "0034_newsletter_publication_subscriber_identity", "0035_editorial_submissions_desk", "0036_platform_governance_closed_loop", "0037_creator_writing_trust_and_rights"]
+      : [version, "0040_edition_language", "0041_moderation", "0042_profile_display_name_trigram_index", "0043_production_messaging_semantics", "0044_account_lifecycle_audit", "0045_notion_import_worker_runtime", "0046_newsletter_orchestration", "0047_newsletter_studio_and_opt_in", "0048_newsletter_publication_subscriber_identity", "0049_editorial_submissions_desk", "0050_platform_governance_closed_loop", "0051_creator_writing_trust_and_rights"];
     if (f.db) assert.deepEqual(await runSqliteMigrations(f.db), pending);
     else assert.deepEqual((await runMigrations(f.sql!)).applied, pending);
 

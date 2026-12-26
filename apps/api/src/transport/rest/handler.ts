@@ -19,6 +19,12 @@ import {
   getAttachedGovernanceRuntime,
   type GovernanceRuntime,
 } from "../../infrastructure/governance-runtime.ts";
+import type { CreatorTrustService } from "../../application/creator-trust-service.ts";
+import {
+  createCreatorTrustRuntime,
+  getAttachedCreatorTrust,
+  type CreatorTrustRuntime,
+} from "../../infrastructure/creator-trust-runtime.ts";
 import {
   createSubmissionsDeskRuntime,
   getAttachedSubmissionsDesk,
@@ -92,6 +98,7 @@ export function createRestHandler({
   newsletterStudio = null,
   submissionsDesk = null,
   governance = null,
+  creatorTrust = null,
 }: {
   services: RestServices | null;
   collectionAdmission?: HttpCollectionAdmission | null;
@@ -114,6 +121,7 @@ export function createRestHandler({
   newsletterStudio?: NewsletterStudioService | null;
   submissionsDesk?: SubmissionsRuntimeService | null;
   governance?: GovernanceRuntimeService | null;
+  creatorTrust?: CreatorTrustService | null;
 }) {
   // The facade is assembled dynamically from the validated persistence ports.
   // `ApplicationServices` already carries the identity store methods
@@ -188,6 +196,27 @@ export function createRestHandler({
     const runtime = await lazyGovernanceRuntime;
     return runtime?.service ?? null;
   };
+  let lazyCreatorTrustRuntime: Promise<CreatorTrustRuntime | null> | null = null;
+  const resolveCreatorTrust = async (routeId: string | null): Promise<CreatorTrustService | null> => {
+    if (creatorTrust) return creatorTrust;
+    const attached = getAttachedCreatorTrust(env);
+    if (attached) return attached;
+    if (
+      !routeId ||
+      (routeId !== "me.articles.revisions" &&
+        routeId !== "me.articles.revisions.item" &&
+        routeId !== "me.articles.rights" &&
+        routeId !== "me.articles.attestations" &&
+        routeId !== "articles.rights")
+    ) {
+      return null;
+    }
+    if (!lazyCreatorTrustRuntime) {
+      lazyCreatorTrustRuntime = createCreatorTrustRuntime({ env }).catch(() => null);
+    }
+    const runtime = await lazyCreatorTrustRuntime;
+    return runtime?.service ?? null;
+  };
 
   const handleRest = async function handleRest(request: IncomingMessage, response: ServerResponse): Promise<boolean> {
     let url = new URL(request.url ?? "/", "http://localhost");
@@ -235,6 +264,7 @@ export function createRestHandler({
     const resolvedNewsletterStudio = await resolveNewsletterStudio(matchedRouteId);
     const resolvedSubmissionsDesk = await resolveSubmissionsDesk(matchedRouteId);
     const resolvedGovernance = await resolveGovernance(matchedRouteId);
+    const resolvedCreatorTrust = await resolveCreatorTrust(matchedRouteId);
 
     const context: RestRouteContext = Object.freeze({
       request,
@@ -255,6 +285,7 @@ export function createRestHandler({
       newsletterStudio: resolvedNewsletterStudio,
       submissionsDesk: resolvedSubmissionsDesk,
       governance: resolvedGovernance,
+      creatorTrust: resolvedCreatorTrust,
     });
 
     const isCollectionRead = request.method === "GET" && route.kind === "matched" && COLLECTION_READS.has(route.id);

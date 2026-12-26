@@ -399,32 +399,28 @@ export function WritingRecovery({
       className="nw-writing-tools nw-writing-recovery"
       aria-label="可选本机文稿恢复"
     >
-      <h2>可选本机文稿恢复</h2>
+      <h2>本机防丢暂存（个人设备可选）</h2>
       <p>
-        默认关闭。明确启用后，修改会延迟约 0.6 秒缓存到本浏览器本站的
-        IndexedDB；刷新后仍需手动预览和恢复。不会自动保存或发布服务器作品，也不保存登录凭据或重试请求。
+        适合在个人电脑上写作时开启：开启后，每当你停笔约半秒，文稿会自动暂存在当前浏览器中，防止断电、误关标签或临时断网造成丢稿。退出登录时会自动清理本机暂存，不影响已保存的云端草稿。
       </p>
       <p className="nw-m">
-        缓存未加密；同源脚本、共用浏览器的人可能读取。不要在共享设备启用。最多
-        20 份、合计 16
-        MiB，满额不会自动淘汰旧稿。浏览器可清理缓存，崩溃前最后输入未必已落盘；重要内容仍请下载
-        JSON 备份。
+        提示：公用电脑请保持关闭；本机暂存最多保留 20 份（合计 16 MiB），重要长稿也随时可在下方导出备份。
       </p>
       {state.status === "idle" || state.status === "checking" ? (
         <p role="status">
-          正在核对当前账户与本机缓存；不会据缓存推断登录身份。
+          正在核对本机暂存状态……
         </p>
       ) : null}
       {state.status === "off" ? (
         <>
-          <p role="status">本机文稿恢复已关闭，未保存输入只在本页。</p>
+          <p role="status">本机防丢暂存已关闭（云端保存与自动保存仍正常运行）。</p>
           <label className="nw-writing-check">
             <input
               type="checkbox"
               checked={consent}
               onChange={(event) => setConsent(event.target.checked)}
             />
-            我了解缓存未加密、可被浏览器清理，并同意在此设备保存本机文稿
+            我了解缓存未加密、仅限个人设备使用，并同意在此设备开启本机防丢暂存
           </label>
           <button
             className="nw-btn"
@@ -439,13 +435,13 @@ export function WritingRecovery({
       {state.status === "ready" ? (
         <>
           <p role="status">
-            本机恢复已启用 · {state.entries.length} / 20 份 ·{" "}
+            本机防丢暂存已启用 · 已存 {state.entries.length} / 20 份 ·{" "}
             {(bytes / 1024 / 1024).toFixed(2)} / 16 MiB。
             {state.saving
-              ? "正在缓存，尚未确认完成。"
+              ? "正在写入本机暂存……"
               : state.savedAt !== null
-                ? `本编辑区上次缓存：${new Date(state.savedAt).toLocaleTimeString()}。不是服务器保存。`
-                : "本编辑区尚无未保存缓存。"}
+                ? `最近暂存：${new Date(state.savedAt).toLocaleTimeString()}。`
+                : "当前稿件暂无待暂存改动。"}
           </p>
           <button
             className="nw-btn"

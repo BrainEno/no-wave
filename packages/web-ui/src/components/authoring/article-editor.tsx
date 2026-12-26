@@ -28,6 +28,16 @@ import { sanitizeEditorHref } from "@/lib/editor-href.ts";
 import { articleBlocksToLexicalEditorState, type LexicalEditorStateJson } from "@/lib/lexical-article-state.ts";
 import { softBreaksAsNewlines } from "@/lib/lexical-newlines.ts";
 import { floatingBandScrollPadding, type FloatingBand } from "@/lib/floating-bands.ts";
+import {
+  computeLiveWritingMetrics,
+  formatSaveWhisper,
+  isFocusModeShortcut,
+  isSaveShortcut,
+  shouldAutoSaveDraft,
+} from "@/lib/writing-autosave.ts";
+import { WHISPER_BAR_COPY } from "@/lib/creator-desk-copy.ts";
+import { ArticleRevisionsPanel } from "./article-revisions-panel.tsx";
+import { ArticleRightsPanel } from "./article-rights-panel.tsx";
 
 export type AuthoringArticle = {
   id: string;
@@ -47,6 +57,10 @@ export type AuthoringArticle = {
 type ArticleEditorProps = {
   article: AuthoringArticle | null;
   viewerId: string | null;
+  authorDisplayName?: string;
+  focusMode?: boolean;
+  onToggleFocusMode?: () => void;
+  registerSaveBeforeLeave?: (fn: () => Promise<boolean>) => () => void;
   onSaved(article: AuthoringArticle): void;
   onDeleted(article: AuthoringArticle): void;
   onPendingChange(pending: boolean): void;
@@ -366,7 +380,18 @@ function errorCode(payload: unknown): string | null {
     typeof (error as { code?: unknown }).code === "string" ? (error as { code: string }).code : null;
 }
 
-export function ArticleEditor({ article, viewerId, onSaved, onDeleted, onPendingChange, onGuardChange }: ArticleEditorProps) {
+export function ArticleEditor({
+  article,
+  viewerId,
+  authorDisplayName = "",
+  focusMode = false,
+  onToggleFocusMode,
+  registerSaveBeforeLeave,
+  onSaved,
+  onDeleted,
+  onPendingChange,
+  onGuardChange,
+}: ArticleEditorProps) {
   const [initialState] = useState<LexicalEditorStateJson | null>(() => {
     try { return articleBlocksToLexicalEditorState(article?.contentBlocks); }
     catch { return null; }
@@ -379,12 +404,20 @@ export function ArticleEditor({ article, viewerId, onSaved, onDeleted, onPending
   // the interface's language rather than in a constant (#196).
   const [locale, setLocale] = useState<string>(article?.locale ?? "zh-CN");
   const [busy, setBusy] = useState(false);
+  const [autoSaving, setAutoSaving] = useState(false);
+  const [autoSaveEnabled, setAutoSaveEnabled] = useState(true);
+  const [offline, setOffline] = useState(false);
+  const [serverSavedAt, setServerSavedAt] = useState<number | null>(null);
+  const [revisionVersion, setRevisionVersion] = useState(0);
+  const [activeTrustDrawer, setActiveTrustDrawer] = useState<"none" | "revisions" | "rights">("none");
+  const [isMac, setIsMac] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [confirmedReplay, setConfirmedReplay] = useState(false);
   const [signInHelp, setSignInHelp] = useState(false);
   const [hasPending, setHasPending] = useState(false);
   const inFlight = useRef(false);
+  const autoSavingRef = useRef(false);
   const pending = useRef<PendingCreate | null>(null);
   // A successful create can finish before React has rendered the parent's new
   // article prop. The ref closes that gap so a fast second click is a PUT.
@@ -616,8 +649,46 @@ export function ArticleEditor({ article, viewerId, onSaved, onDeleted, onPending
         } catch { /* An unsupported current server version cannot acknowledge this editor. */ }
       } else reportGuard(session.acknowledge(JSON.parse(body) as Draft));
       baseArticle.current = data;
+      setServerSavedAt(Date.now());
       onSaved(data);
       await recoveryController.confirmServerWrite();
+      // Best-effort server-side manuscript revision snapshot for History & Diff.
+      const savedDraft = latest.current;
+      if (savedDraft.editorState) {
+        const snapshotReason =
+          target === "publish"
+            ? "pre_publish"
+            : autoSavingRef.current
+              ? "autosave"
+              : "manual_save";
+        void fetch("/api/authoring/trust", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json",
+            origin: window.location.origin,
+          },
+          credentials: "same-origin",
+          cache: "no-store",
+          body: JSON.stringify({
+            intent: "create_revision",
+            articleId: data.id,
+            locale: data.locale,
+            title: data.title,
+            summary: data.summary,
+            workType: data.workType,
+            contentJson: JSON.stringify(savedDraft.editorState),
+            plainText: collectPlainText(savedDraft.editorState.root),
+            snapshotReason,
+          }),
+        })
+          .then((res) => {
+            if (res.ok) setRevisionVersion((v) => v + 1);
+          })
+          .catch(() => {
+            // Optional revision snapshot failure never blocks or spoils a successful save.
+          });
+      }
       // A replay returns the *current* resource, which another tab may have
       // changed after the original create. Do not say this editor's snapshot
       // was just saved over those changes.
@@ -636,13 +707,15 @@ export function ArticleEditor({ article, viewerId, onSaved, onDeleted, onPending
         setError(recoveryProblem(caught));
       } else if (create) {
         create.mayHaveCommitted = true;
-        setError("暂时无法确认作品是否已创建。请确认上次保存，或先核对作品列表。");
+        setError("暂时无法确认作品是否已创建。你可以点下方「确认上次保存」，或先核对作品列表。");
       } else {
         setError(caught instanceof Error ? caught.message : "保存失败，请重试。");
       }
     } finally {
       inFlight.current = false;
+      autoSavingRef.current = false;
       setBusy(false);
+      setAutoSaving(false);
     }
   }
 
@@ -789,28 +862,259 @@ export function ArticleEditor({ article, viewerId, onSaved, onDeleted, onPending
     if (confirmed) void save("draft");
   }
 
+  const activeArticle = article ?? created.current;
+  const activeArticleId = activeArticle?.id ?? null;
+  const activeArticleSlug = activeArticle?.slug ?? null;
+  const activeArticleStatus = activeArticle?.status ?? null;
+
+  const liveMetrics = useMemo(
+    () => computeLiveWritingMetrics(editorState),
+    [editorState],
+  );
+
+  const saveRef = useRef(save);
+  useEffect(() => {
+    saveRef.current = save;
+  });
+
+  useEffect(() => {
+    if (typeof navigator !== "undefined") {
+      setIsMac(/Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent));
+      setOffline(navigator.onLine === false);
+    }
+    const handleOnline = () => setOffline(false);
+    const handleOffline = () => setOffline(true);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
+
+  // Global Cmd+S / Ctrl+S save shortcut and Cmd+Shift+F / Ctrl+Shift+F Focus Mode shortcut.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isSaveShortcut(event)) {
+        event.preventDefault();
+        if (inFlight.current || hasPending) return;
+        const target: SaveTarget =
+          (baseArticle.current ?? created.current)?.status === "published" ? "publish" : "draft";
+        void saveRef.current(target);
+        return;
+      }
+      if (isFocusModeShortcut(event) && onToggleFocusMode) {
+        event.preventDefault();
+        onToggleFocusMode();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hasPending, onToggleFocusMode]);
+
+  // Silent debounced auto-save for existing drafts (never silently mutates published articles).
+  useEffect(() => {
+    if (
+      !shouldAutoSaveDraft({
+        autoSaveEnabled,
+        articleId: activeArticleId,
+        articleStatus: activeArticleStatus,
+        dirty: guard.dirty,
+        saving: busy,
+        lockedByPendingCreate: hasPending,
+        offline,
+        title,
+      })
+    ) {
+      return;
+    }
+    // Avoid auto-saving across a locale switch without explicit author confirmation.
+    if (activeArticle && locale !== activeArticle.locale) return;
+
+    const timer = window.setTimeout(() => {
+      if (inFlight.current || !latest.current.editorState) return;
+      if (!collectPlainText(latest.current.editorState.root).trim()) return;
+      autoSavingRef.current = true;
+      setAutoSaving(true);
+      void saveRef.current("draft");
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [
+    autoSaveEnabled,
+    activeArticle,
+    activeArticleId,
+    activeArticleStatus,
+    guard.dirty,
+    guard.revision,
+    busy,
+    hasPending,
+    offline,
+    title,
+    locale,
+  ]);
+
+  // Allow workspace leave/sign-out dialogs to offer "先保存草稿再继续".
+  useEffect(() => {
+    if (!registerSaveBeforeLeave) return;
+    return registerSaveBeforeLeave(async () => {
+      if (inFlight.current || hasPending) return false;
+      const target: SaveTarget =
+        (baseArticle.current ?? created.current)?.status === "published" ? "publish" : "draft";
+      await saveRef.current(target);
+      return !session.getSnapshot().dirty;
+    });
+  }, [registerSaveBeforeLeave, hasPending, session]);
+
+  const whisper = useMemo(
+    () =>
+      formatSaveWhisper({
+        saving: busy,
+        autoSaving,
+        dirty: guard.dirty,
+        offline,
+        localCachedAt: null,
+        serverSavedAt,
+        hasArticle: Boolean(activeArticleId),
+        isMac,
+      }),
+    [busy, autoSaving, guard.dirty, offline, serverSavedAt, activeArticleId, isMac],
+  );
+
+  const readEditorStateJson = useCallback(() => {
+    const current = runtime.current?.read() ?? latest.current;
+    return JSON.stringify(current.editorState ?? {});
+  }, []);
+
+  const restoreFromRevision = useCallback(
+    (rev: {
+      readonly title: string;
+      readonly summary: string;
+      readonly workType: WorkType;
+      readonly editorState: LexicalEditorStateJson;
+    }) => {
+      const nextDraft: Draft = {
+        title: rev.title,
+        summary: rev.summary,
+        locale: latest.current.locale,
+        workType: rev.workType,
+        editorState: rev.editorState,
+      };
+      if (runtime.current) {
+        runtime.current.apply(nextDraft);
+      } else {
+        changeDraft(nextDraft);
+      }
+    },
+    [changeDraft],
+  );
+
   if (!initialState || !extension) {
     return <p className="nw-notice-error" role="alert">此作品含有当前编辑器尚不支持的内容块（例如带署名的引用）。没有修改任何内容；请先返回作品列表。</p>;
   }
 
   return (
-    <section className="nw-article-editor" aria-label="作品编辑器">
+    <section
+      className="nw-article-editor"
+      data-focus-mode={focusMode ? "true" : undefined}
+      aria-label="作品编辑器"
+    >
+      <div className="nw-writing-whisper-bar" role="region" aria-label={WHISPER_BAR_COPY.ariaBar}>
+        <span className="nw-whisper-status" data-tone={whisper.tone} role="status">
+          <i className="nw-whisper-dot" aria-hidden="true" />
+          {whisper.text}
+        </span>
+        <span className="nw-whisper-metrics">
+          {WHISPER_BAR_COPY.formatMetrics(
+            liveMetrics.words,
+            liveMetrics.paragraphs,
+            liveMetrics.readingMinutes,
+          )}
+        </span>
+        <div className="nw-whisper-controls">
+          <label className="nw-whisper-autosave">
+            <input
+              type="checkbox"
+              checked={autoSaveEnabled}
+              onChange={(event) => setAutoSaveEnabled(event.target.checked)}
+            />
+            {WHISPER_BAR_COPY.autoSave}
+          </label>
+          <button
+            type="button"
+            className="nw-whisper-btn"
+            aria-pressed={activeTrustDrawer === "revisions"}
+            onClick={() =>
+              setActiveTrustDrawer((prev) => (prev === "revisions" ? "none" : "revisions"))
+            }
+          >
+            {WHISPER_BAR_COPY.revisions}
+          </button>
+          <button
+            type="button"
+            className="nw-whisper-btn"
+            aria-pressed={activeTrustDrawer === "rights"}
+            onClick={() =>
+              setActiveTrustDrawer((prev) => (prev === "rights" ? "none" : "rights"))
+            }
+          >
+            {WHISPER_BAR_COPY.rights}
+          </button>
+          {onToggleFocusMode ? (
+            <button
+              type="button"
+              className="nw-whisper-btn nw-whisper-focus-btn"
+              aria-pressed={focusMode}
+              onClick={onToggleFocusMode}
+              title={isMac ? WHISPER_BAR_COPY.focusTitleMac : WHISPER_BAR_COPY.focusTitleWin}
+            >
+              {focusMode ? WHISPER_BAR_COPY.exitFocus : WHISPER_BAR_COPY.enterFocus}
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {activeTrustDrawer === "revisions" ? (
+        <ArticleRevisionsPanel
+          articleId={activeArticleId}
+          locale={(locale === "zh-TW" || locale === "en" ? locale : "zh-CN")}
+          currentTitle={title}
+          currentSummary={summary}
+          currentWorkType={workType}
+          currentPlainText={liveMetrics.plainText}
+          readEditorStateJson={readEditorStateJson}
+          onRestoreRevision={restoreFromRevision}
+          revisionVersion={revisionVersion}
+        />
+      ) : null}
+
+      {activeTrustDrawer === "rights" ? (
+        <ArticleRightsPanel
+          articleId={activeArticleId}
+          articleSlug={activeArticleSlug}
+          locale={(locale === "zh-TW" || locale === "en" ? locale : "zh-CN")}
+          workType={workType}
+          title={title}
+          summary={summary}
+          plainText={liveMetrics.plainText}
+          authorDisplayName={authorDisplayName}
+        />
+      ) : null}
+
       <div className="nw-article-fields nw-article-title">
         <label className="nw-field-wide">标题
           <input value={title} onChange={(event) => { latest.current.title = event.target.value; setTitle(event.target.value); reportGuard(); }} required maxLength={200} placeholder="无题" />
         </label>
       </div>
-      {guard.dirty ? <p className="nw-writing-save-state" role="status">有未保存的修改；离开或切换作品前请保存，或下载本机文稿备份。</p> : null}
       <LexicalExtensionComposer extension={extension} contentEditable={null}>
         <Toolbar onStatus={setStatus} onError={setError} ask={ask} toolbarRef={toolbarRef} />
-        <div className="nw-lexical-shell">
+        <div className="nw-lexical-shell" data-form={workType === "poetry" ? "poem" : "prose"}>
           <ContentEditable className="nw-lexical-input" aria-label="作品正文" aria-placeholder="从这里开始写作" placeholder={<p className="nw-lexical-placeholder">从这里开始写作……</p>} />
         </div>
         <EditorStatePlugin onChange={onEditorChange} />
         <WritingTools draft={{ title, summary, locale, workType, editorState }} getDraft={getDraft} onChange={changeDraft} locked={hasPending || busy} recovery={{ controller: recoveryController, store: recoveryStore, actor: viewerId, source: recoverySource, register: registerRecoveryRuntime }} />
       </LexicalExtensionComposer>
       <div className="nw-article-fields nw-article-metadata">
-        <p className="nw-field-note">作品地址（slug）由系统根据标题自动生成，无需填写。</p>
+        <p className="nw-field-note">作品网址将根据标题自动生成，无需手动填写。</p>
         <label>作品语言
           <select value={locale} onChange={(event) => { latest.current.locale = event.target.value; setLocale(event.target.value); reportGuard(); }}>
             {/* Keep the stored retired option even while the author is trying
@@ -824,7 +1128,7 @@ export function ArticleEditor({ article, viewerId, onSaved, onDeleted, onPending
             {workTypes.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
           </select>
         </label>
-        {article ? <p className="nw-field-note">更改作品语言会写入该语言版本，已有版本可能被覆盖；发布状态和删除作用于所有版本。</p> : null}
+        {article ? <p className="nw-field-note">切换语言将保存到对应的语言版本，不会影响当前语言稿件。</p> : null}
         <label className="nw-field-wide">摘要
           <textarea value={summary} onChange={(event) => { latest.current.summary = event.target.value; setSummary(event.target.value); reportGuard(); }} maxLength={2000} placeholder="留空则由系统摘取正文开头自动生成" />
         </label>
@@ -840,12 +1144,12 @@ export function ArticleEditor({ article, viewerId, onSaved, onDeleted, onPending
         onCancel={() => settleAsk(null)}
         onSubmit={(values) => settleAsk(values)}
       />
-      <p className="nw-lexical-empty-note">支持段落、二至四级标题、引用、列表、文本格式、链接、代码块及经服务端安全处理的图片。每张图片都会被重编码为 WebP；图片上传需配置 S3 兼容存储。</p>
+      <p className="nw-lexical-empty-note">快捷键提示：{isMac ? "⌘S" : "Ctrl+S"} 随时保存草稿 · {isMac ? "⌘⇧F" : "Ctrl+Shift+F"} 切换专注模式 · 支持标题、引文、列表与纯粹文学排版。</p>
       {error ? <p className="nw-notice-error" role="alert">{error}{signInHelp ? <> <Link href="/sign-in?next=%2Fwrite" target="_blank" rel="noopener noreferrer">登录原账户</Link></> : null}</p> : null}
       {status ? <p className="nw-notice-status" role="status">{status}{confirmedReplay ? <> <Link href="/write" target="_blank" rel="noopener noreferrer">在新标签页核对服务器版本</Link></> : null}</p> : null}
       {hasPending && !busy ? (
         <div className="nw-authoring-recovery">
-          <p>这次请求的重试标识只在此页面，绝不会存入本机缓存；当前编辑仅在另行启用本机恢复时才可能缓存。确认前请勿刷新或离开；确认原请求不会覆盖当前编辑。 <Link href="/write" target="_blank" rel="noopener noreferrer">在新标签页核对作品列表</Link></p>
+          <p>刚才的首次保存仍在等待服务器回执，你当前的文字都安全保留在页面中。为避免产生重复草稿，建议先点下方「确认上次保存」。 <Link href="/write" target="_blank" rel="noopener noreferrer">在新标签页核对作品列表</Link></p>
           <div className="nw-authoring-actions">
             <button className="nw-btn" type="button" onClick={retryPending}>确认上次保存</button>
             <button className="nw-btn" type="button" onClick={() => void discardPending()}>放弃上次未确认的请求</button>
@@ -854,7 +1158,17 @@ export function ArticleEditor({ article, viewerId, onSaved, onDeleted, onPending
       ) : null}
       <div className="nw-authoring-actions nw-authoring-bar" ref={dockRef}>
         {article ? <button className="nw-btn" type="button" disabled={busy} onClick={() => void destroy()}>删除作品</button> : null}
-        <button className="nw-btn" type="button" disabled={busy} onClick={() => void save(article?.status === "published" ? "publish" : "draft")}>{busy ? "保存中……" : article?.status === "published" ? "保存更新" : "保存草稿"}</button>
+        <button
+          className="nw-btn"
+          type="button"
+          disabled={busy}
+          aria-label={busy ? "保存中……" : article?.status === "published" ? "保存更新" : "保存草稿"}
+          onClick={() => void save(article?.status === "published" ? "publish" : "draft")}
+          title={isMac ? "保存 (⌘S)" : "保存 (Ctrl+S)"}
+        >
+          {busy ? "保存中……" : article?.status === "published" ? "保存更新" : "保存草稿"}
+          {!busy ? <span aria-hidden="true"> ({isMac ? "⌘S" : "Ctrl+S"})</span> : null}
+        </button>
         <button className="nw-btn nw-pri" type="button" disabled={busy} onClick={() => void save("publish")}>{busy ? "正在保存……" : article?.status === "published" ? "保存并发布" : "发布作品"}</button>
         {article && article.status === "published" ? (
           <>

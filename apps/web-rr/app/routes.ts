@@ -206,6 +206,7 @@ export default [
   // 阅读数（ADR 0035）：页面挂载后发一次的信标。只有 action，没有 loader——
   // 一个 `GET` 不能让计数动，阅读是写。
   route("api/articles/:slug/views", "routes/api.articles.$slug.views.ts"),
+  route("api/articles/:slug/rights", "routes/api.articles.$slug.rights.ts"),
   route("api/authors/:userId", "routes/api.authors.$userId.ts"),
   route("api/users/:userId/follow", "routes/api.users.$userId.follow.ts"),
   // 关注流：关注关系的读侧。没有它，关注只是走到别人主页看一眼（#198）。
@@ -244,6 +245,7 @@ export default [
   ),
   route("api/authoring/feed", "routes/api.feed.ts", { id: "authoring-feed" }),
   route("api/authoring/submissions", "routes/api.authoring.submissions.ts", { id: "api-authoring-submissions" }),
+  route("api/authoring/trust", "routes/api.authoring.trust.ts", { id: "api-authoring-trust" }),
   route("api/authoring/newsletter", "routes/api.authoring.newsletter.ts", {
     id: "authoring-newsletter",
   }),
