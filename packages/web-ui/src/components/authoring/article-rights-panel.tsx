@@ -2,12 +2,16 @@ import { useCallback, useEffect, useState } from 'react';
 import { RIGHTS_PANEL_COPY } from '@/lib/creator-desk-copy.ts';
 import {
   buildAttestationReceiptJson,
+  creatorRightsDraftFromDeclaration,
+  DEFAULT_CREATOR_RIGHTS_DRAFT,
   LICENSE_OPTIONS,
   licenseLabel,
   ORIGINALITY_OPTIONS,
   originalityLabel,
+  writeAuthorRightsDefaults,
   type ArticleRightsDeclaration,
   type AuthorshipAttestation,
+  type CreatorRightsDraft,
   type LicenseCode,
   type OriginalityKind,
 } from '@/lib/creator-rights.ts';
@@ -15,42 +19,73 @@ import {
 export interface ArticleRightsPanelProps {
   readonly articleId: string | null;
   readonly articleSlug: string | null;
+  readonly viewerId?: string | null;
   readonly locale: 'zh-CN' | 'zh-TW' | 'en';
   readonly workType: 'novel' | 'poetry' | 'other';
   readonly title: string;
   readonly summary: string;
   readonly plainText: string;
   readonly authorDisplayName?: string;
+  readonly draft?: CreatorRightsDraft;
+  readonly onDraftChange?: (next: CreatorRightsDraft) => void;
+  readonly declaredOnServer?: boolean;
+  readonly onDeclaredOnServerChange?: (declared: boolean) => void;
 }
 
 export function ArticleRightsPanel({
   articleId,
   articleSlug,
+  viewerId = null,
   locale,
   workType,
   title,
   summary,
   plainText,
   authorDisplayName = '',
+  draft: controlledDraft,
+  onDraftChange,
+  declaredOnServer: controlledDeclared,
+  onDeclaredOnServerChange,
 }: ArticleRightsPanelProps) {
-  const [originalityKind, setOriginalityKind] = useState<OriginalityKind>('original_first');
-  const [licenseCode, setLicenseCode] = useState<LicenseCode>('ALL_RIGHTS_RESERVED');
-  const [allowReprint, setAllowReprint] = useState(false);
-  const [allowAiTraining, setAllowAiTraining] = useState(false);
-  const [firstPublishedNote, setFirstPublishedNote] = useState('');
-  const [sourceAttribution, setSourceAttribution] = useState('');
-  const [rightsStatement, setRightsStatement] = useState('');
+  const [uncontrolledDraft, setUncontrolledDraft] = useState<CreatorRightsDraft>(
+    DEFAULT_CREATOR_RIGHTS_DRAFT,
+  );
+  const [uncontrolledDeclared, setUncontrolledDeclared] = useState(false);
   const [attestations, setAttestations] = useState<readonly AuthorshipAttestation[]>([]);
-  const [declared, setDeclared] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [issuing, setIssuing] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
+  const current = controlledDraft ?? uncontrolledDraft;
+  const declared = controlledDeclared ?? uncontrolledDeclared;
+
+  const updateDraft = useCallback(
+    (patch: Partial<CreatorRightsDraft>) => {
+      const next: CreatorRightsDraft = { ...current, ...patch };
+      if (onDraftChange) {
+        onDraftChange(next);
+      } else {
+        setUncontrolledDraft(next);
+      }
+    },
+    [current, onDraftChange],
+  );
+
+  const setDeclaredState = useCallback(
+    (value: boolean) => {
+      if (onDeclaredOnServerChange) {
+        onDeclaredOnServerChange(value);
+      } else {
+        setUncontrolledDeclared(value);
+      }
+    },
+    [onDeclaredOnServerChange],
+  );
+
   const loadRights = useCallback(async () => {
     if (!articleId) {
-      setDeclared(false);
       setAttestations([]);
       return;
     }
@@ -70,16 +105,15 @@ export function ArticleRightsPanel({
       };
       const r = payload.data?.rights;
       if (r) {
-        setDeclared(true);
-        setOriginalityKind(r.originalityKind);
-        setLicenseCode(r.licenseCode);
-        setAllowReprint(r.allowReprint);
-        setAllowAiTraining(r.allowAiTraining);
-        setFirstPublishedNote(r.firstPublishedNote);
-        setSourceAttribution(r.sourceAttribution);
-        setRightsStatement(r.rightsStatement);
+        setDeclaredState(true);
+        const fromServer = creatorRightsDraftFromDeclaration(r);
+        if (onDraftChange) {
+          onDraftChange(fromServer);
+        } else {
+          setUncontrolledDraft(fromServer);
+        }
       } else {
-        setDeclared(false);
+        setDeclaredState(false);
       }
       setAttestations(payload.data?.attestations ?? []);
     } catch {
@@ -87,7 +121,7 @@ export function ArticleRightsPanel({
     } finally {
       setLoading(false);
     }
-  }, [articleId]);
+  }, [articleId, onDraftChange, setDeclaredState]);
 
   useEffect(() => {
     void loadRights();
@@ -112,25 +146,35 @@ export function ArticleRightsPanel({
           intent: 'save_rights',
           articleId,
           slug: articleSlug ?? '',
-          originalityKind,
-          licenseCode,
-          allowReprint,
-          allowAiTraining,
-          firstPublishedNote,
-          sourceAttribution,
-          rightsStatement,
+          originalityKind: current.originalityKind,
+          licenseCode: current.licenseCode,
+          allowReprint: current.allowReprint,
+          allowAiTraining: current.allowAiTraining,
+          firstPublishedNote: current.firstPublishedNote,
+          sourceAttribution: current.sourceAttribution,
+          rightsStatement: current.rightsStatement,
         }),
       });
       if (!response.ok) {
         throw new Error(RIGHTS_PANEL_COPY.saveError);
       }
-      setDeclared(true);
+      setDeclaredState(true);
       setNotice(RIGHTS_PANEL_COPY.savedNotice);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : RIGHTS_PANEL_COPY.saveFallbackError);
     } finally {
       setSaving(false);
     }
+  }
+
+  function saveAsAuthorDefaults() {
+    setError('');
+    const ok = writeAuthorRightsDefaults(
+      typeof window !== 'undefined' ? window.localStorage : null,
+      viewerId,
+      current,
+    );
+    setNotice(ok ? RIGHTS_PANEL_COPY.defaultsSavedNotice : RIGHTS_PANEL_COPY.defaultsSaveFailedNotice);
   }
 
   async function issueAttestation() {
@@ -161,9 +205,9 @@ export function ArticleRightsPanel({
           title,
           summary,
           plainText,
-          originalityKind,
-          licenseCode,
-          allowAiTraining,
+          originalityKind: current.originalityKind,
+          licenseCode: current.licenseCode,
+          allowAiTraining: current.allowAiTraining,
         }),
       });
       if (!response.ok) {
@@ -200,16 +244,10 @@ export function ArticleRightsPanel({
     }
   }
 
-  const selectedLicense = LICENSE_OPTIONS.find((item) => item.value === licenseCode);
-  const selectedOriginality = ORIGINALITY_OPTIONS.find((item) => item.value === originalityKind);
-
-  if (!articleId) {
-    return (
-      <section className="nw-trust-panel" aria-label={RIGHTS_PANEL_COPY.ariaSection}>
-        <p className="nw-m">{RIGHTS_PANEL_COPY.unsavedHint}</p>
-      </section>
-    );
-  }
+  const selectedLicense = LICENSE_OPTIONS.find((item) => item.value === current.licenseCode);
+  const selectedOriginality = ORIGINALITY_OPTIONS.find(
+    (item) => item.value === current.originalityKind,
+  );
 
   return (
     <section className="nw-trust-panel" aria-label={RIGHTS_PANEL_COPY.ariaSection}>
@@ -218,24 +256,33 @@ export function ArticleRightsPanel({
           <h3>{RIGHTS_PANEL_COPY.title}</h3>
           <p className="nw-m">{RIGHTS_PANEL_COPY.subtitle}</p>
         </div>
-        {declared ? (
-          <span className="nw-rights-pill">
-            {RIGHTS_PANEL_COPY.declaredPrefix}
-            {originalityLabel(originalityKind)}
-          </span>
-        ) : null}
+        <span className="nw-rights-pill">
+          {declared ? RIGHTS_PANEL_COPY.declaredPrefix : RIGHTS_PANEL_COPY.stagedPrefix}
+          {originalityLabel(current.originalityKind)}
+        </span>
       </div>
 
+      {!articleId ? <p className="nw-m">{RIGHTS_PANEL_COPY.unsavedHint}</p> : null}
       {loading ? <p className="nw-m">{RIGHTS_PANEL_COPY.loading}</p> : null}
-      {error ? <p className="nw-notice-error" role="alert">{error}</p> : null}
-      {notice ? <p className="nw-notice-status" role="status">{notice}</p> : null}
+      {error ? (
+        <p className="nw-notice-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {notice ? (
+        <p className="nw-notice-status" role="status">
+          {notice}
+        </p>
+      ) : null}
 
       <div className="nw-rights-grid">
         <label>
           {RIGHTS_PANEL_COPY.originalityLabel}
           <select
-            value={originalityKind}
-            onChange={(event) => setOriginalityKind(event.target.value as OriginalityKind)}
+            value={current.originalityKind}
+            onChange={(event) =>
+              updateDraft({ originalityKind: event.target.value as OriginalityKind })
+            }
           >
             {ORIGINALITY_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
@@ -249,8 +296,8 @@ export function ArticleRightsPanel({
         <label>
           {RIGHTS_PANEL_COPY.licenseLabel}
           <select
-            value={licenseCode}
-            onChange={(event) => setLicenseCode(event.target.value as LicenseCode)}
+            value={current.licenseCode}
+            onChange={(event) => updateDraft({ licenseCode: event.target.value as LicenseCode })}
           >
             {LICENSE_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
@@ -266,30 +313,30 @@ export function ArticleRightsPanel({
         <label className="nw-writing-check">
           <input
             type="checkbox"
-            checked={!allowAiTraining}
-            onChange={(event) => setAllowAiTraining(!event.target.checked)}
+            checked={!current.allowAiTraining}
+            onChange={(event) => updateDraft({ allowAiTraining: !event.target.checked })}
           />
           {RIGHTS_PANEL_COPY.aiOptOutLabel}
         </label>
         <label className="nw-writing-check">
           <input
             type="checkbox"
-            checked={allowReprint}
-            onChange={(event) => setAllowReprint(event.target.checked)}
+            checked={current.allowReprint}
+            onChange={(event) => updateDraft({ allowReprint: event.target.checked })}
           />
           {RIGHTS_PANEL_COPY.allowReprintLabel}
         </label>
       </div>
 
-      {originalityKind !== 'original_first' ? (
+      {current.originalityKind !== 'original_first' ? (
         <div className="nw-rights-grid">
           <label>
             {RIGHTS_PANEL_COPY.firstPublishedLabel}
             <input
               type="text"
               maxLength={500}
-              value={firstPublishedNote}
-              onChange={(event) => setFirstPublishedNote(event.target.value)}
+              value={current.firstPublishedNote}
+              onChange={(event) => updateDraft({ firstPublishedNote: event.target.value })}
               placeholder={RIGHTS_PANEL_COPY.firstPublishedPlaceholder}
             />
           </label>
@@ -298,8 +345,8 @@ export function ArticleRightsPanel({
             <input
               type="text"
               maxLength={500}
-              value={sourceAttribution}
-              onChange={(event) => setSourceAttribution(event.target.value)}
+              value={current.sourceAttribution}
+              onChange={(event) => updateDraft({ sourceAttribution: event.target.value })}
               placeholder={RIGHTS_PANEL_COPY.sourceAttributionPlaceholder}
             />
           </label>
@@ -311,29 +358,40 @@ export function ArticleRightsPanel({
         <input
           type="text"
           maxLength={500}
-          value={rightsStatement}
-          onChange={(event) => setRightsStatement(event.target.value)}
+          value={current.rightsStatement}
+          onChange={(event) => updateDraft({ rightsStatement: event.target.value })}
           placeholder={RIGHTS_PANEL_COPY.rightsStatementPlaceholder}
         />
       </label>
 
       <div className="nw-authoring-actions">
-        <button
-          className="nw-btn nw-pri"
-          type="button"
-          disabled={saving}
-          onClick={() => void saveRightsDeclaration()}
-        >
-          {saving ? RIGHTS_PANEL_COPY.saving : RIGHTS_PANEL_COPY.saveButton}
-        </button>
-        <button
-          className="nw-btn"
-          type="button"
-          disabled={issuing}
-          onClick={() => void issueAttestation()}
-        >
-          {issuing ? RIGHTS_PANEL_COPY.issuing : RIGHTS_PANEL_COPY.issueButton}
-        </button>
+        {articleId ? (
+          <>
+            <button
+              className="nw-btn nw-pri"
+              type="button"
+              disabled={saving}
+              onClick={() => void saveRightsDeclaration()}
+            >
+              {saving ? RIGHTS_PANEL_COPY.saving : RIGHTS_PANEL_COPY.saveButton}
+            </button>
+            <button
+              className="nw-btn"
+              type="button"
+              disabled={issuing}
+              onClick={() => void issueAttestation()}
+            >
+              {issuing ? RIGHTS_PANEL_COPY.issuing : RIGHTS_PANEL_COPY.issueButton}
+            </button>
+          </>
+        ) : (
+          <p className="nw-m">{RIGHTS_PANEL_COPY.issueUnsavedHint}</p>
+        )}
+        {viewerId ? (
+          <button className="nw-btn" type="button" onClick={saveAsAuthorDefaults}>
+            {RIGHTS_PANEL_COPY.saveAsDefaults}
+          </button>
+        ) : null}
       </div>
 
       {attestations.length > 0 ? (

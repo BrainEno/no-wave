@@ -45,8 +45,9 @@ export const RIGHTS_PANEL_COPY = {
   subtitle:
     '明确标注作品的原创归属、许可协议与 AI 抓取边界；发布后将以书刊版权栏的形式呈现在文末。',
   unsavedHint:
-    '首次保存草稿后，即可为这篇作品声明原创归属、选择著作权协议并签发时间戳存证。',
+    '新稿尚未首次保存云端：你可以现在就选好原创与版权约定，首次保存或发布时会自动一并写入；时间戳存证会在首次保存后开放签发。',
   declaredPrefix: '已声明 · ',
+  stagedPrefix: '待随文稿保存 · ',
   loading: '正在读取权益设置……',
   originalityLabel: '原创性质',
   licenseLabel: '著作权与许可协议',
@@ -62,8 +63,12 @@ export const RIGHTS_PANEL_COPY = {
     '例如：如需纸刊选用或影视改编授权，请通过站内私信联系。',
   saving: '保存中……',
   saveButton: '保存原创与版权声明',
+  saveAsDefaults: '设为我的默认偏好',
+  defaultsSavedNotice: '已记住你的默认原创与版权偏好，今后新建文稿会自动沿用。',
+  defaultsSaveFailedNotice: '当前浏览器环境限制本地存储，未能记住默认偏好。',
   issuing: '正在生成指纹存证……',
   issueButton: '生成创作时间戳存证 (SHA-256)',
+  issueUnsavedHint: '请先保存一次草稿，再签发不可篡改的时间戳存证。',
   saveError: '原创与版权声明保存失败，请稍后重试。',
   saveFallbackError: '保存失败。',
   savedNotice:
@@ -101,12 +106,25 @@ export const COLOPHON_COPY = {
 export const WHISPER_BAR_COPY = {
   ariaBar: '写作状态与工具栏',
   autoSave: '自动保存',
+  proseIndent: '首行缩进',
+  tidyPunctuation: '标点整理',
+  tidySuccess: (count: number) => `已整理 ${count} 处中文文学标点（支持撤销，记得保存）。`,
+  tidyNoChanges: '正文标点已经很整洁，无需调整。',
   revisions: '历史版本',
   rights: '原创与版权',
   exitFocus: '退出专注',
   enterFocus: '专注写作',
   focusTitleMac: '切换专注模式 (⌘⇧F)',
   focusTitleWin: '切换专注模式 (Ctrl+Shift+F)',
+  exportMarkdown: '导出 Markdown ↓',
+  exportedMarkdownNotice: '已将当前文稿导出为纯净 Markdown 文件（仅下载到本机，不影响云端状态）。',
+  newDraftCueText: (shortcut: string) =>
+    `新稿尚未首次存入云端：按 ${shortcut} 可立即保存草稿，或开启个人设备本机防丢暂存。`,
+  saveCloudDraftNow: '立即存为云端草稿',
+  openLocalRecovery: '前往开启本机暂存',
+  dismissCue: '知道了',
+  publishRightsPrefix: '发布权益：',
+  publishRightsAdjust: '调整声明',
   formatMetrics: (words: number, paragraphs: number, readingMinutes: number) =>
     `${words.toLocaleString()} 字 · ${paragraphs} 段${readingMinutes > 0 ? ` · 约 ${readingMinutes} 分钟` : ''}`,
 } as const;

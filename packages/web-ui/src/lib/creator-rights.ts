@@ -263,3 +263,145 @@ export function buildAttestationReceiptJson(attestation: AuthorshipAttestation):
     2,
   );
 }
+
+export interface CreatorRightsDraft {
+  readonly originalityKind: OriginalityKind;
+  readonly licenseCode: LicenseCode;
+  readonly allowReprint: boolean;
+  readonly allowAiTraining: boolean;
+  readonly firstPublishedNote: string;
+  readonly sourceAttribution: string;
+  readonly rightsStatement: string;
+}
+
+export const DEFAULT_CREATOR_RIGHTS_DRAFT: CreatorRightsDraft = Object.freeze({
+  originalityKind: 'original_first',
+  licenseCode: 'ALL_RIGHTS_RESERVED',
+  allowReprint: false,
+  allowAiTraining: false,
+  firstPublishedNote: '',
+  sourceAttribution: '',
+  rightsStatement: '',
+});
+
+const AUTHOR_RIGHTS_DEFAULTS_PREFIX = 'nw:author-rights-defaults:v1:';
+
+interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+function isOriginalityKind(value: unknown): value is OriginalityKind {
+  return ORIGINALITY_OPTIONS.some((option) => option.value === value);
+}
+
+function isLicenseCode(value: unknown): value is LicenseCode {
+  return LICENSE_OPTIONS.some((option) => option.value === value);
+}
+
+export function creatorRightsDraftFromDeclaration(
+  declaration: ArticleRightsDeclaration,
+): CreatorRightsDraft {
+  return {
+    originalityKind: declaration.originalityKind,
+    licenseCode: declaration.licenseCode,
+    allowReprint: declaration.allowReprint,
+    allowAiTraining: declaration.allowAiTraining,
+    firstPublishedNote: declaration.firstPublishedNote,
+    sourceAttribution: declaration.sourceAttribution,
+    rightsStatement: declaration.rightsStatement,
+  };
+}
+
+/**
+ * Reads the author's saved default originality & copyright preferences from
+ * browser storage, scoped by account id. Falls back cleanly on SSR, private
+ * browsing, or malformed data.
+ */
+export function readAuthorRightsDefaults(
+  storage: StorageLike | null | undefined,
+  viewerId: string | null | undefined,
+): CreatorRightsDraft {
+  if (!storage || !viewerId) return DEFAULT_CREATOR_RIGHTS_DRAFT;
+  try {
+    const raw = storage.getItem(`${AUTHOR_RIGHTS_DEFAULTS_PREFIX}${viewerId}`);
+    if (!raw) return DEFAULT_CREATOR_RIGHTS_DRAFT;
+    const parsed = JSON.parse(raw) as Partial<CreatorRightsDraft> | null;
+    if (!parsed || typeof parsed !== 'object') return DEFAULT_CREATOR_RIGHTS_DRAFT;
+    return {
+      originalityKind: isOriginalityKind(parsed.originalityKind)
+        ? parsed.originalityKind
+        : DEFAULT_CREATOR_RIGHTS_DRAFT.originalityKind,
+      licenseCode: isLicenseCode(parsed.licenseCode)
+        ? parsed.licenseCode
+        : DEFAULT_CREATOR_RIGHTS_DRAFT.licenseCode,
+      allowReprint:
+        typeof parsed.allowReprint === 'boolean'
+          ? parsed.allowReprint
+          : DEFAULT_CREATOR_RIGHTS_DRAFT.allowReprint,
+      allowAiTraining:
+        typeof parsed.allowAiTraining === 'boolean'
+          ? parsed.allowAiTraining
+          : DEFAULT_CREATOR_RIGHTS_DRAFT.allowAiTraining,
+      firstPublishedNote: '',
+      sourceAttribution: '',
+      rightsStatement:
+        typeof parsed.rightsStatement === 'string'
+          ? parsed.rightsStatement.slice(0, 500)
+          : '',
+    };
+  } catch {
+    return DEFAULT_CREATOR_RIGHTS_DRAFT;
+  }
+}
+
+/**
+ * Persists the author's default originality & copyright preferences for future
+ * new drafts on this device. Returns true when storage accepted the write.
+ */
+export function writeAuthorRightsDefaults(
+  storage: StorageLike | null | undefined,
+  viewerId: string | null | undefined,
+  draft: CreatorRightsDraft,
+): boolean {
+  if (!storage || !viewerId) return false;
+  try {
+    storage.setItem(
+      `${AUTHOR_RIGHTS_DEFAULTS_PREFIX}${viewerId}`,
+      JSON.stringify({
+        originalityKind: draft.originalityKind,
+        licenseCode: draft.licenseCode,
+        allowReprint: draft.allowReprint,
+        allowAiTraining: draft.allowAiTraining,
+        rightsStatement: draft.rightsStatement.slice(0, 500),
+      }),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Compact one-line summary of the active originality & copyright terms shown
+ * near the publish action so writers never publish without knowing their rights.
+ */
+export function formatRightsBadgeSummary(
+  draft: Pick<CreatorRightsDraft, 'originalityKind' | 'licenseCode' | 'allowAiTraining'>,
+): string {
+  const shortLicense: Record<LicenseCode, string> = {
+    ALL_RIGHTS_RESERVED: '保留所有权利',
+    CC_BY_NC_ND_4_0: 'CC BY-NC-ND 4.0',
+    CC_BY_NC_SA_4_0: 'CC BY-NC-SA 4.0',
+    CC_BY_4_0: 'CC BY 4.0',
+    CC0_1_0: 'CC0 1.0',
+  };
+  const parts = [
+    originalityLabel(draft.originalityKind, 'zh-CN'),
+    shortLicense[draft.licenseCode],
+  ];
+  if (!draft.allowAiTraining) {
+    parts.push('谢绝 AI 训练');
+  }
+  return parts.join(' · ');
+}

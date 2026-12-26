@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { ContentEditable } from "@lexical/react/LexicalContentEditable";
 import { LexicalExtensionComposer } from "@lexical/react/LexicalExtensionComposer";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
@@ -36,6 +36,14 @@ import {
   shouldAutoSaveDraft,
 } from "@/lib/writing-autosave.ts";
 import { WHISPER_BAR_COPY } from "@/lib/creator-desk-copy.ts";
+import {
+  DEFAULT_CREATOR_RIGHTS_DRAFT,
+  formatRightsBadgeSummary,
+  readAuthorRightsDefaults,
+  type CreatorRightsDraft,
+} from "@/lib/creator-rights.ts";
+import { tidyLexicalEditorState } from "@/lib/literary-craft.ts";
+import { exportWritingText, writingDownloadName } from "@/lib/writing-backup.ts";
 import { ArticleRevisionsPanel } from "./article-revisions-panel.tsx";
 import { ArticleRightsPanel } from "./article-rights-panel.tsx";
 
@@ -410,6 +418,13 @@ export function ArticleEditor({
   const [serverSavedAt, setServerSavedAt] = useState<number | null>(null);
   const [revisionVersion, setRevisionVersion] = useState(0);
   const [activeTrustDrawer, setActiveTrustDrawer] = useState<"none" | "revisions" | "rights">("none");
+  const [rightsDraft, setRightsDraft] = useState<CreatorRightsDraft>(DEFAULT_CREATOR_RIGHTS_DRAFT);
+  const [rightsDeclaredOnServer, setRightsDeclaredOnServer] = useState(false);
+  const [proseIndent, setProseIndent] = useState(false);
+  const [dismissedNewDraftCue, setDismissedNewDraftCue] = useState(false);
+  const rightsDraftRef = useRef<CreatorRightsDraft>(DEFAULT_CREATOR_RIGHTS_DRAFT);
+  const rightsDeclaredOnServerRef = useRef(false);
+  const rightsCustomizedRef = useRef(false);
   const [isMac, setIsMac] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -689,6 +704,43 @@ export function ArticleEditor({
             // Optional revision snapshot failure never blocks or spoils a successful save.
           });
       }
+      // Best-effort auto-persist of staged/default originality & copyright declaration
+      // when publishing or when the author explicitly pre-configured rights before first save.
+      if (!rightsDeclaredOnServerRef.current && (target === "publish" || rightsCustomizedRef.current)) {
+        const stagedRights = rightsDraftRef.current;
+        void fetch("/api/authoring/trust", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json",
+            origin: window.location.origin,
+          },
+          credentials: "same-origin",
+          cache: "no-store",
+          body: JSON.stringify({
+            intent: "save_rights",
+            articleId: data.id,
+            slug: data.slug,
+            originalityKind: stagedRights.originalityKind,
+            licenseCode: stagedRights.licenseCode,
+            allowReprint: stagedRights.allowReprint,
+            allowAiTraining: stagedRights.allowAiTraining,
+            firstPublishedNote: stagedRights.firstPublishedNote,
+            sourceAttribution: stagedRights.sourceAttribution,
+            rightsStatement: stagedRights.rightsStatement,
+          }),
+        })
+          .then((res) => {
+            if (res.ok) {
+              rightsDeclaredOnServerRef.current = true;
+              rightsCustomizedRef.current = false;
+              setRightsDeclaredOnServer(true);
+            }
+          })
+          .catch(() => {
+            // Optional rights persistence never blocks or spoils a successful save.
+          });
+      }
       // A replay returns the *current* resource, which another tab may have
       // changed after the original create. Do not say this editor's snapshot
       // was just saved over those changes.
@@ -965,6 +1017,94 @@ export function ArticleEditor({
     });
   }, [registerSaveBeforeLeave, hasPending, session]);
 
+  const recoverySnapshot = useSyncExternalStore(
+    recoveryController.subscribe,
+    recoveryController.getSnapshot,
+    recoveryController.getServerSnapshot,
+  );
+  const localCachedAt = recoverySnapshot.status === "ready" ? recoverySnapshot.savedAt : null;
+
+  // Hydrate per-author default rights preferences and prose indent preference on client mount.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!activeArticleId && !rightsCustomizedRef.current) {
+      const defaults = readAuthorRightsDefaults(window.localStorage, viewerId);
+      rightsDraftRef.current = defaults;
+      setRightsDraft(defaults);
+    }
+    try {
+      const savedIndent = window.localStorage.getItem("nw:desk-prose-indent");
+      if (savedIndent === "1") setProseIndent(true);
+    } catch {
+      // Ignore storage access errors in private mode.
+    }
+  }, [viewerId, activeArticleId]);
+
+  const handleRightsDraftChange = useCallback((next: CreatorRightsDraft) => {
+    rightsDraftRef.current = next;
+    rightsCustomizedRef.current = true;
+    setRightsDraft(next);
+  }, []);
+
+  const handleDeclaredOnServerChange = useCallback((declared: boolean) => {
+    rightsDeclaredOnServerRef.current = declared;
+    setRightsDeclaredOnServer(declared);
+  }, []);
+
+  const toggleProseIndent = useCallback(() => {
+    setProseIndent((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("nw:desk-prose-indent", next ? "1" : "0");
+      } catch {
+        // Ignore storage access errors.
+      }
+      return next;
+    });
+  }, []);
+
+  const tidyPunctuation = useCallback(() => {
+    if (busy || hasPending) return;
+    const current = runtime.current?.read() ?? latest.current;
+    const result = tidyLexicalEditorState(current.editorState);
+    if (result.changes === 0 || !result.nextState) {
+      setStatus(WHISPER_BAR_COPY.tidyNoChanges);
+      return;
+    }
+    const nextDraft: Draft = { ...current, editorState: result.nextState };
+    if (runtime.current) {
+      runtime.current.apply(nextDraft);
+    } else {
+      changeDraft(nextDraft);
+    }
+    setStatus(WHISPER_BAR_COPY.tidySuccess(result.changes));
+  }, [busy, hasPending, changeDraft]);
+
+  const exportMarkdown = useCallback(() => {
+    const current = runtime.current?.read() ?? latest.current;
+    const markdown = exportWritingText(current, "markdown");
+    const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = writingDownloadName(current.title, "md");
+    document.body.append(anchor);
+    try {
+      anchor.click();
+    } finally {
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    }
+    setStatus(WHISPER_BAR_COPY.exportedMarkdownNotice);
+  }, []);
+
+  const scrollToLocalRecovery = useCallback(() => {
+    const target = document.querySelector(".nw-writing-recovery");
+    if (target && typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, []);
+
   const whisper = useMemo(
     () =>
       formatSaveWhisper({
@@ -972,13 +1112,24 @@ export function ArticleEditor({
         autoSaving,
         dirty: guard.dirty,
         offline,
-        localCachedAt: null,
+        localCachedAt,
         serverSavedAt,
         hasArticle: Boolean(activeArticleId),
         isMac,
       }),
-    [busy, autoSaving, guard.dirty, offline, serverSavedAt, activeArticleId, isMac],
+    [busy, autoSaving, guard.dirty, offline, localCachedAt, serverSavedAt, activeArticleId, isMac],
   );
+
+  const rightsBadgeSummary = useMemo(
+    () => formatRightsBadgeSummary(rightsDraft),
+    [rightsDraft],
+  );
+
+  const showNewDraftCue =
+    !activeArticleId &&
+    guard.dirty &&
+    recoverySnapshot.status === "off" &&
+    !dismissedNewDraftCue;
 
   const readEditorStateJson = useCallback(() => {
     const current = runtime.current?.read() ?? latest.current;
@@ -1039,6 +1190,24 @@ export function ArticleEditor({
             />
             {WHISPER_BAR_COPY.autoSave}
           </label>
+          {workType !== "poetry" ? (
+            <button
+              type="button"
+              className="nw-whisper-btn"
+              aria-pressed={proseIndent}
+              onClick={toggleProseIndent}
+            >
+              {WHISPER_BAR_COPY.proseIndent}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="nw-whisper-btn"
+            disabled={busy || hasPending}
+            onClick={tidyPunctuation}
+          >
+            {WHISPER_BAR_COPY.tidyPunctuation}
+          </button>
           <button
             type="button"
             className="nw-whisper-btn"
@@ -1073,6 +1242,36 @@ export function ArticleEditor({
         </div>
       </div>
 
+      {showNewDraftCue ? (
+        <div className="nw-new-draft-cue">
+          <span>{WHISPER_BAR_COPY.newDraftCueText(isMac ? "⌘S" : "Ctrl+S")}</span>
+          <div className="nw-new-draft-cue-actions">
+            <button
+              type="button"
+              className="nw-whisper-btn"
+              disabled={busy}
+              onClick={() => void save("draft")}
+            >
+              {WHISPER_BAR_COPY.saveCloudDraftNow}
+            </button>
+            <button
+              type="button"
+              className="nw-whisper-btn"
+              onClick={scrollToLocalRecovery}
+            >
+              {WHISPER_BAR_COPY.openLocalRecovery}
+            </button>
+            <button
+              type="button"
+              className="nw-whisper-btn"
+              onClick={() => setDismissedNewDraftCue(true)}
+            >
+              {WHISPER_BAR_COPY.dismissCue}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {activeTrustDrawer === "revisions" ? (
         <ArticleRevisionsPanel
           articleId={activeArticleId}
@@ -1091,12 +1290,17 @@ export function ArticleEditor({
         <ArticleRightsPanel
           articleId={activeArticleId}
           articleSlug={activeArticleSlug}
+          viewerId={viewerId}
           locale={(locale === "zh-TW" || locale === "en" ? locale : "zh-CN")}
           workType={workType}
           title={title}
           summary={summary}
           plainText={liveMetrics.plainText}
           authorDisplayName={authorDisplayName}
+          draft={rightsDraft}
+          onDraftChange={handleRightsDraftChange}
+          declaredOnServer={rightsDeclaredOnServer}
+          onDeclaredOnServerChange={handleDeclaredOnServerChange}
         />
       ) : null}
 
@@ -1107,7 +1311,11 @@ export function ArticleEditor({
       </div>
       <LexicalExtensionComposer extension={extension} contentEditable={null}>
         <Toolbar onStatus={setStatus} onError={setError} ask={ask} toolbarRef={toolbarRef} />
-        <div className="nw-lexical-shell" data-form={workType === "poetry" ? "poem" : "prose"}>
+        <div
+          className="nw-lexical-shell"
+          data-form={workType === "poetry" ? "poem" : "prose"}
+          data-indent={workType !== "poetry" && proseIndent ? "true" : undefined}
+        >
           <ContentEditable className="nw-lexical-input" aria-label="作品正文" aria-placeholder="从这里开始写作" placeholder={<p className="nw-lexical-placeholder">从这里开始写作……</p>} />
         </div>
         <EditorStatePlugin onChange={onEditorChange} />
@@ -1156,6 +1364,19 @@ export function ArticleEditor({
           </div>
         </div>
       ) : null}
+      <div className="nw-publish-rights-strip">
+        <span>
+          {WHISPER_BAR_COPY.publishRightsPrefix}
+          <strong>{rightsBadgeSummary}</strong>
+        </span>
+        <button
+          type="button"
+          className="nw-whisper-btn"
+          onClick={() => setActiveTrustDrawer("rights")}
+        >
+          {WHISPER_BAR_COPY.publishRightsAdjust}
+        </button>
+      </div>
       <div className="nw-authoring-actions nw-authoring-bar" ref={dockRef}>
         {article ? <button className="nw-btn" type="button" disabled={busy} onClick={() => void destroy()}>删除作品</button> : null}
         <button
@@ -1178,6 +1399,9 @@ export function ArticleEditor({
             {articlePublicPath ? <a className="nw-btn" href={articlePublicPath} target="_blank" rel="noreferrer">查看已发布作品 ↗</a> : <span className="nw-m">该语言暂无公开网页地址。</span>}
           </>
         ) : null}
+        <button className="nw-btn" type="button" onClick={exportMarkdown}>
+          {WHISPER_BAR_COPY.exportMarkdown}
+        </button>
         {/* The other direction of the Notion exchange (ADR 0036): the work so far,
             as a bundle the author can push into their own database with their own
             token. A plain download, because the proxy answers with the file — and
