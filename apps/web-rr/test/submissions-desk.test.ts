@@ -7,8 +7,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import test from "node:test";
+import { type ActionFunctionArgs, RouterContextProvider } from "react-router";
 import { loadSubmissionsDeskState } from "../app/lib/submissions-desk-loader.ts";
 import { action as bffAction } from "../app/routes/api.authoring.submissions.ts";
+
+function makeBffActionArgs(request: Request): ActionFunctionArgs {
+  return {
+    request,
+    params: {},
+    context: new RouterContextProvider(),
+    url: new URL(request.url),
+    pattern: "/api/authoring/submissions",
+  };
+}
 
 test("write.submissions.tsx and submissions-desk-workbench.tsx contain zero hardcoded demo fixtures", () => {
   const routeSource = readFileSync(
@@ -154,67 +165,64 @@ test("loadSubmissionsDeskState and BFF proxy handle 200 / 403 / 404 / 503 and en
 
     // BFF rejects cross-origin POST with 403
     nextStatus = 200;
-    const crossOriginRes = await bffAction({
-      request: new Request("http://127.0.0.1:4173/api/authoring/submissions", {
-        method: "POST",
-        headers: {
-          origin: "https://evil.example",
-          cookie: authCookie,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ intent: "create_submission", title: "X" }),
-      }),
-      params: {},
-      context: {},
-      unstable_pattern: "",
-    });
+    const crossOriginRes = await bffAction(
+      makeBffActionArgs(
+        new Request("http://127.0.0.1:4173/api/authoring/submissions", {
+          method: "POST",
+          headers: {
+            origin: "https://evil.example",
+            cookie: authCookie,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ intent: "create_submission", title: "X" }),
+        }),
+      ),
+    );
     assert.equal(crossOriginRes.status, 403);
 
     // BFF proxies valid same-origin create_submission intent
     nextStatus = 201;
-    const createRes = await bffAction({
-      request: new Request("http://127.0.0.1:4173/api/authoring/submissions", {
-        method: "POST",
-        headers: {
-          origin: "http://127.0.0.1:4173",
-          cookie: authCookie,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          intent: "submit_manuscript",
-          authorName: "A",
-          title: "T",
-          bodyText: "Body",
+    const createRes = await bffAction(
+      makeBffActionArgs(
+        new Request("http://127.0.0.1:4173/api/authoring/submissions", {
+          method: "POST",
+          headers: {
+            origin: "http://127.0.0.1:4173",
+            cookie: authCookie,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            intent: "submit_manuscript",
+            authorName: "A",
+            title: "T",
+            bodyText: "Body",
+          }),
         }),
-      }),
-      params: {},
-      context: {},
-      unstable_pattern: "",
-    });
+      ),
+    );
     assert.equal(createRes.status, 201);
     assert.equal(lastMethod, "POST");
     assert.equal(lastPath, "/api/v1/me/submissions");
 
     // BFF proxies delete_serialization_plan as DELETE
     nextStatus = 200;
-    const delRes = await bffAction({
-      request: new Request("http://127.0.0.1:4173/api/authoring/submissions", {
-        method: "POST",
-        headers: {
-          origin: "http://127.0.0.1:4173",
-          cookie: authCookie,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          intent: "delete_serialization_plan",
-          planId: "plan-1",
-          publicationId: "pub-sub-1",
+    const delRes = await bffAction(
+      makeBffActionArgs(
+        new Request("http://127.0.0.1:4173/api/authoring/submissions", {
+          method: "POST",
+          headers: {
+            origin: "http://127.0.0.1:4173",
+            cookie: authCookie,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            intent: "delete_serialization_plan",
+            planId: "plan-1",
+            publicationId: "pub-sub-1",
+          }),
         }),
-      }),
-      params: {},
-      context: {},
-      unstable_pattern: "",
-    });
+      ),
+    );
     assert.equal(delRes.status, 200);
     assert.equal(lastMethod, "DELETE");
     assert.equal(lastPath, "/api/v1/me/submissions/serializations/plan-1?publicationId=pub-sub-1");
