@@ -79,8 +79,8 @@ for (const provider of integrityProviders) {
     // The relabel and everything after it apply in this pass; the later
     // migration does not touch the editions.
     const applied = provider === "sqlite"
-      ? [version, "0028_moderation", "0029_production_messaging_semantics", "0030_account_lifecycle_audit", "0031_notion_import_worker_runtime", "0032_newsletter_orchestration", "0033_newsletter_studio_and_opt_in", "0034_newsletter_publication_subscriber_identity", "0035_editorial_submissions_desk", "0036_creator_writing_trust_and_rights"]
-      : [version, "0041_moderation", "0042_profile_display_name_trigram_index", "0043_production_messaging_semantics", "0044_account_lifecycle_audit", "0045_notion_import_worker_runtime", "0046_newsletter_orchestration", "0047_newsletter_studio_and_opt_in", "0048_newsletter_publication_subscriber_identity", "0049_editorial_submissions_desk", "0050_creator_writing_trust_and_rights"];
+      ? [version, "0028_moderation", "0029_production_messaging_semantics", "0030_account_lifecycle_audit", "0031_notion_import_worker_runtime", "0032_newsletter_orchestration", "0033_newsletter_studio_and_opt_in", "0034_newsletter_publication_subscriber_identity", "0035_editorial_submissions_desk", "0036_platform_governance_closed_loop", "0037_creator_writing_trust_and_rights"]
+      : [version, "0041_moderation", "0042_profile_display_name_trigram_index", "0043_production_messaging_semantics", "0044_account_lifecycle_audit", "0045_notion_import_worker_runtime", "0046_newsletter_orchestration", "0047_newsletter_studio_and_opt_in", "0048_newsletter_publication_subscriber_identity", "0049_editorial_submissions_desk", "0050_platform_governance_closed_loop", "0051_creator_writing_trust_and_rights"];
     if (f.db) assert.deepEqual(await runSqliteMigrations(f.db), applied);
     else assert.deepEqual((await runMigrations(f.sql!)).applied, applied);
 

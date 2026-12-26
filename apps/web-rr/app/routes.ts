@@ -116,8 +116,11 @@ export default [
   ),
   route("account", "routes/account.tsx"),
   route("moderation/decisions", "routes/moderation.decisions.tsx"),
+  route("transparency", "routes/transparency.tsx"),
+  route("en/transparency", "routes/transparency.tsx", { id: "en-transparency" }),
   route("admin/featured", "routes/admin.featured.tsx"),
   route("admin/moderation", "routes/admin.moderation.tsx"),
+  route("admin/governance", "routes/admin.governance.tsx"),
   route("dev/components", "routes/dev.components.tsx"),
   route("sitemap.xml", "routes/sitemap.xml.ts"),
   route("robots.txt", "routes/robots.txt.ts"),
@@ -347,4 +350,7 @@ export default [
     "api/authoring/admin/moderation/appeals/:id/resolutions",
     "routes/api.admin.moderation.appeals.$id.resolutions.ts",
   ),
+  // Platform governance closed-loop self-service & admin hub (Round 12 / ADR 0026).
+  route("api/authoring/moderation/me", "routes/api.moderation.me.ts"),
+  route("api/authoring/admin/governance", "routes/api.admin.governance.ts"),
 ] satisfies RouteConfig;

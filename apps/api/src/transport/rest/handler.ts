@@ -13,6 +13,12 @@ import { createNotionJobService } from "../../application/notion-job-service.ts"
 import type { SocialObservability } from "../../infrastructure/social-observability.ts";
 import type { NewsletterStudioService } from "../../application/newsletter-studio-service.ts";
 import type { SubmissionsRuntimeService } from "../../application/submissions-runtime-service.ts";
+import type { GovernanceRuntimeService } from "../../application/governance-service.ts";
+import {
+  createGovernanceRuntime,
+  getAttachedGovernanceRuntime,
+  type GovernanceRuntime,
+} from "../../infrastructure/governance-runtime.ts";
 import type { CreatorTrustService } from "../../application/creator-trust-service.ts";
 import {
   createCreatorTrustRuntime,
@@ -91,6 +97,7 @@ export function createRestHandler({
   socialObservability = null,
   newsletterStudio = null,
   submissionsDesk = null,
+  governance = null,
   creatorTrust = null,
 }: {
   services: RestServices | null;
@@ -113,6 +120,7 @@ export function createRestHandler({
   socialObservability?: SocialObservability | null;
   newsletterStudio?: NewsletterStudioService | null;
   submissionsDesk?: SubmissionsRuntimeService | null;
+  governance?: GovernanceRuntimeService | null;
   creatorTrust?: CreatorTrustService | null;
 }) {
   // The facade is assembled dynamically from the validated persistence ports.
@@ -166,6 +174,26 @@ export function createRestHandler({
       lazySubmissionsRuntime = createSubmissionsDeskRuntime({ env }).catch(() => null);
     }
     const runtime = await lazySubmissionsRuntime;
+    return runtime?.service ?? null;
+  };
+  let lazyGovernanceRuntime: Promise<GovernanceRuntime | null> | null = null;
+  const resolveGovernance = async (routeId: string | null): Promise<GovernanceRuntimeService | null> => {
+    if (governance) return governance;
+    const attached = getAttachedGovernanceRuntime(env);
+    if (attached) return attached;
+    if (
+      !routeId ||
+      (routeId !== "me.moderation-decisions" &&
+        routeId !== "me.reports" &&
+        routeId !== "governance.transparency" &&
+        !routeId.startsWith("admin.governance."))
+    ) {
+      return null;
+    }
+    if (!lazyGovernanceRuntime) {
+      lazyGovernanceRuntime = createGovernanceRuntime({ env }).catch(() => null);
+    }
+    const runtime = await lazyGovernanceRuntime;
     return runtime?.service ?? null;
   };
   let lazyCreatorTrustRuntime: Promise<CreatorTrustRuntime | null> | null = null;
@@ -235,6 +263,7 @@ export function createRestHandler({
     const matchedRouteId = route.kind === "matched" ? route.id : null;
     const resolvedNewsletterStudio = await resolveNewsletterStudio(matchedRouteId);
     const resolvedSubmissionsDesk = await resolveSubmissionsDesk(matchedRouteId);
+    const resolvedGovernance = await resolveGovernance(matchedRouteId);
     const resolvedCreatorTrust = await resolveCreatorTrust(matchedRouteId);
 
     const context: RestRouteContext = Object.freeze({
@@ -255,6 +284,7 @@ export function createRestHandler({
       socialObservability,
       newsletterStudio: resolvedNewsletterStudio,
       submissionsDesk: resolvedSubmissionsDesk,
+      governance: resolvedGovernance,
       creatorTrust: resolvedCreatorTrust,
     });
 
