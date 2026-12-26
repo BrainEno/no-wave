@@ -22,6 +22,7 @@ import { ACCOUNT_LIFECYCLE_ROUTE_IDS } from "./routes/account-lifecycle.ts";
 import { INTERACTION_ROUTE_IDS } from "./routes/interactions.ts";
 import { NEWSLETTER_ROUTE_IDS } from "./routes/newsletter.ts";
 import { SUBMISSIONS_ROUTE_IDS } from "./routes/submissions.ts";
+import { CREATOR_TRUST_ROUTE_IDS } from "./routes/creator-trust.ts";
 
 /**
  * Dispatch coverage.
@@ -54,6 +55,7 @@ const GROUPS: readonly { name: string; ids: readonly string[] }[] = [
   { name: "interactions", ids: INTERACTION_ROUTE_IDS },
   { name: "newsletter", ids: NEWSLETTER_ROUTE_IDS },
   { name: "submissions", ids: SUBMISSIONS_ROUTE_IDS },
+  { name: "creator-trust", ids: CREATOR_TRUST_ROUTE_IDS },
 ];
 
 test("every declared route is claimed by exactly one group", () => {

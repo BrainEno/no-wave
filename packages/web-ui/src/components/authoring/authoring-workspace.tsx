@@ -142,7 +142,15 @@ export function AuthoringWorkspace({ mailEnabled }: { mailEnabled: boolean }) {
   const [leave, setLeave] = useState<DocumentLeave | null>(null);
   const routeLeave = useRef<(WritingLeaveToken & { pending: boolean }) | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
   const [recoveryWarning, setRecoveryWarning] = useState<string | null>(null);
+  const saveBeforeLeaveRef = useRef<(() => Promise<boolean>) | null>(null);
+  const registerSaveBeforeLeave = useCallback((fn: () => Promise<boolean>) => {
+    saveBeforeLeaveRef.current = fn;
+    return () => {
+      if (saveBeforeLeaveRef.current === fn) saveBeforeLeaveRef.current = null;
+    };
+  }, []);
   const signingOutRef = useRef(false);
   const shouldBlock = useCallback(() => pendingCreateRef.current || guardRef.current.dirty, []);
   const blocker = useNavigationBlocker(shouldBlock);
@@ -491,7 +499,7 @@ export function AuthoringWorkspace({ mailEnabled }: { mailEnabled: boolean }) {
   if (state === "error") return <section><p className="nw-notice-error" role="alert">{error}</p><button className="nw-btn" type="button" onClick={() => { setError(""); setState("loading"); window.location.reload(); }}>重新载入</button></section>;
 
   return (
-    <section className="nw-authoring nw-desk">
+    <section className="nw-authoring nw-desk" data-focus-mode={focusMode ? "true" : undefined}>
       {/* 写作台顶栏：一行身份、一行去处。存储说明折叠在「存储说明」里，不占首屏。 */}
       <header className="nw-authoring-header nw-desk-bar">
         <div className="nw-desk-id">
@@ -534,8 +542,8 @@ export function AuthoringWorkspace({ mailEnabled }: { mailEnabled: boolean }) {
             </div>
           </details>
           <details className="nw-authoring-help nw-desk-help">
-            <summary className="nw-desk-link">存储说明</summary>
-            <p>保存成功的草稿与发布状态由 API 持久化；未保存输入默认只在本页；只有明确启用下方本机恢复才会缓存。请保存服务器草稿或下载备份。</p>
+            <summary className="nw-desk-link">稿件保障</summary>
+            <p>草稿支持 ⌘S / Ctrl+S 随时保存，也会在编辑停顿后自动同步到云端并留存历史版本；如需在个人设备上应对断网或意外关闭，可在下方开启「本机防丢暂存」。</p>
           </details>
           <button className="nw-desk-link nw-desk-quiet" type="button" disabled={pendingCreate || signingOut} onClick={() => requestDocumentAction({ kind: "sign-out" })}>退出登录</button>
         </nav>
@@ -566,6 +574,10 @@ export function AuthoringWorkspace({ mailEnabled }: { mailEnabled: boolean }) {
             key={editorKey}
             article={selected}
             viewerId={viewerId}
+            authorDisplayName={profile?.displayName ?? ""}
+            focusMode={focusMode}
+            onToggleFocusMode={() => setFocusMode((prev) => !prev)}
+            registerSaveBeforeLeave={registerSaveBeforeLeave}
             onSaved={(article) => void afterSave(article, editorKey)}
             onDeleted={(article) => void afterDelete(article, editorKey)}
             onPendingChange={changePendingCreate}
@@ -597,9 +609,14 @@ export function AuthoringWorkspace({ mailEnabled }: { mailEnabled: boolean }) {
       />
       <ConfirmDialog
         open={leave !== null}
-        title="放弃未保存的修改？"
-        description="当前修改尚未保存，继续可能丢失最后输入；本机缓存不保证完整，退出还会清除缓存。您可以取消，先保存或下载本机文稿备份。"
-        confirmLabel={leave?.action.kind === "sign-out" ? "放弃修改并退出" : "放弃修改并切换"}
+        title={leave?.action.kind === "sign-out" ? "还有未保存的文字，确定退出吗？" : "还有未保存的文字，确定切换吗？"}
+        description={
+          leave?.action.kind === "sign-out"
+            ? "退出登录会清理本机临时缓存。建议先点「留在此页」按 Ctrl+S / ⌘S 将草稿存到云端，再安全退出。"
+            : "当前文稿还有尚未同步到云端的改动。你可以先留在此页按 Ctrl+S / ⌘S 保存，或者直接放弃本次改动并切换。"
+        }
+        confirmLabel={leave?.action.kind === "sign-out" ? "放弃改动并退出" : "放弃改动并切换"}
+        cancelLabel="留在此页保存"
         tone="danger"
         onCancel={() => setLeave(null)}
         onConfirm={confirmDocumentAction}

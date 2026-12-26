@@ -267,6 +267,11 @@ export const REST_ROUTES: readonly RestRoute[] = Object.freeze([
   { id: "me.submissions.decision", methods: ["POST"], segments: [literal("me"), literal("submissions"), param("id"), literal("decision")] },
   { id: "me.submissions.revisions", methods: ["POST"], segments: [literal("me"), literal("submissions"), param("id"), literal("revisions")] },
   { id: "me.submissions.withdraw", methods: ["POST"], segments: [literal("me"), literal("submissions"), param("id"), literal("withdraw")] },
+  { id: "me.articles.revisions", methods: ["GET", "POST"], segments: [literal("me"), literal("articles"), param("id"), literal("revisions")] },
+  { id: "me.articles.revisions.item", methods: ["GET"], segments: [literal("me"), literal("articles"), param("id"), literal("revisions"), param("revisionId")] },
+  { id: "me.articles.rights", methods: ["GET", "PUT"], segments: [literal("me"), literal("articles"), param("id"), literal("rights")] },
+  { id: "me.articles.attestations", methods: ["POST"], segments: [literal("me"), literal("articles"), param("id"), literal("attestations")] },
+  { id: "articles.rights", methods: ["GET"], segments: [literal("articles"), param("slug"), literal("rights")] },
 ]);
 
 /**

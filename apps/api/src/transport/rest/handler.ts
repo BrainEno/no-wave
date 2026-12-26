@@ -13,6 +13,12 @@ import { createNotionJobService } from "../../application/notion-job-service.ts"
 import type { SocialObservability } from "../../infrastructure/social-observability.ts";
 import type { NewsletterStudioService } from "../../application/newsletter-studio-service.ts";
 import type { SubmissionsRuntimeService } from "../../application/submissions-runtime-service.ts";
+import type { CreatorTrustService } from "../../application/creator-trust-service.ts";
+import {
+  createCreatorTrustRuntime,
+  getAttachedCreatorTrust,
+  type CreatorTrustRuntime,
+} from "../../infrastructure/creator-trust-runtime.ts";
 import {
   createSubmissionsDeskRuntime,
   getAttachedSubmissionsDesk,
@@ -85,6 +91,7 @@ export function createRestHandler({
   socialObservability = null,
   newsletterStudio = null,
   submissionsDesk = null,
+  creatorTrust = null,
 }: {
   services: RestServices | null;
   collectionAdmission?: HttpCollectionAdmission | null;
@@ -106,6 +113,7 @@ export function createRestHandler({
   socialObservability?: SocialObservability | null;
   newsletterStudio?: NewsletterStudioService | null;
   submissionsDesk?: SubmissionsRuntimeService | null;
+  creatorTrust?: CreatorTrustService | null;
 }) {
   // The facade is assembled dynamically from the validated persistence ports.
   // `ApplicationServices` already carries the identity store methods
@@ -160,6 +168,27 @@ export function createRestHandler({
     const runtime = await lazySubmissionsRuntime;
     return runtime?.service ?? null;
   };
+  let lazyCreatorTrustRuntime: Promise<CreatorTrustRuntime | null> | null = null;
+  const resolveCreatorTrust = async (routeId: string | null): Promise<CreatorTrustService | null> => {
+    if (creatorTrust) return creatorTrust;
+    const attached = getAttachedCreatorTrust(env);
+    if (attached) return attached;
+    if (
+      !routeId ||
+      (routeId !== "me.articles.revisions" &&
+        routeId !== "me.articles.revisions.item" &&
+        routeId !== "me.articles.rights" &&
+        routeId !== "me.articles.attestations" &&
+        routeId !== "articles.rights")
+    ) {
+      return null;
+    }
+    if (!lazyCreatorTrustRuntime) {
+      lazyCreatorTrustRuntime = createCreatorTrustRuntime({ env }).catch(() => null);
+    }
+    const runtime = await lazyCreatorTrustRuntime;
+    return runtime?.service ?? null;
+  };
 
   const handleRest = async function handleRest(request: IncomingMessage, response: ServerResponse): Promise<boolean> {
     let url = new URL(request.url ?? "/", "http://localhost");
@@ -206,6 +235,7 @@ export function createRestHandler({
     const matchedRouteId = route.kind === "matched" ? route.id : null;
     const resolvedNewsletterStudio = await resolveNewsletterStudio(matchedRouteId);
     const resolvedSubmissionsDesk = await resolveSubmissionsDesk(matchedRouteId);
+    const resolvedCreatorTrust = await resolveCreatorTrust(matchedRouteId);
 
     const context: RestRouteContext = Object.freeze({
       request,
@@ -225,6 +255,7 @@ export function createRestHandler({
       socialObservability,
       newsletterStudio: resolvedNewsletterStudio,
       submissionsDesk: resolvedSubmissionsDesk,
+      creatorTrust: resolvedCreatorTrust,
     });
 
     const isCollectionRead = request.method === "GET" && route.kind === "matched" && COLLECTION_READS.has(route.id);

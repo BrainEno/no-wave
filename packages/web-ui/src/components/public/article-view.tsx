@@ -18,6 +18,7 @@ import { ArticleReadingList } from "@/components/reader/article-reading-list.tsx
 import { ReaderFind } from "@/components/reader/reader-find.tsx";
 import { ReaderTypographyStudio } from "@/components/reader/reader-typography-studio.tsx";
 import { ArticleCitationPanel } from "@/components/reader/article-citation-panel.tsx";
+import { ArticleRightsColophon } from "@/components/public/article-rights-colophon.tsx";
 import { SectionHeading, TypeChip, WorkRow } from "@/components/ui/parts.tsx";
 import { InlineRuns } from "@/components/ui/inline-runs.tsx";
 import { blockInlineRuns, blockItemInlines, type InlineRun } from "@/lib/content-inline.ts";
@@ -159,6 +160,13 @@ export function ArticlePageView({
 
       {/* 收藏紧接正文之后。资源 key 隔离页面切换时尚未返回的写入。 */}
       <ArticleLike key={`${locale}:${article.slug}`} slug={article.slug} locale={locale} />
+
+      <ArticleRightsColophon
+        key={`rights:${locale}:${article.slug}`}
+        slug={article.slug}
+        authorName={article.author.displayName}
+        locale={locale}
+      />
 
       <ArticleCitationPanel key={`cite:${locale}:${article.slug}`} article={article} />
 
