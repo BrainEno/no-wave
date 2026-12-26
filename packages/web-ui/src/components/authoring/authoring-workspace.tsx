@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { writingRecoveryBoundary } from "@/lib/writing-recovery-boundary.ts";
 import { Link } from "@/lib/framework/link.tsx";
 import { DEEP_WRITING_TOOLS } from "@/lib/writing-tool-pages.ts";
@@ -12,6 +12,8 @@ import { NotificationInbox } from "./notification-inbox.tsx";
 import { useNotificationActions } from "@/components/chrome/notification-provider.tsx";
 import { CatalogueDocumentReader } from "@/lib/authoring-catalogue-open.ts";
 import { parseCatalogueOpenIntent, type CatalogueOpenIntent } from "@/lib/authoring-catalogue.ts";
+import { DESK_SIDEBAR_COPY } from "@/lib/creator-desk-copy.ts";
+import { formatDeskSalutation } from "@/lib/writing-rhythm.ts";
 import { AUTHORING_LOCALES, isAuthoringLocale } from "@no-wave/web-http";
 
 type WorkspaceState = "loading" | "unauthenticated" | "ready" | "error";
@@ -143,8 +145,15 @@ export function AuthoringWorkspace({ mailEnabled }: { mailEnabled: boolean }) {
   const routeLeave = useRef<(WritingLeaveToken & { pending: boolean }) | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
+  const [savingBeforeLeave, setSavingBeforeLeave] = useState(false);
+  const [sidebarStatusFilter, setSidebarStatusFilter] = useState<"all" | "draft" | "published">("all");
+  const [sidebarQuery, setSidebarQuery] = useState("");
+  const [salutationHour, setSalutationHour] = useState<number | null>(null);
   const [recoveryWarning, setRecoveryWarning] = useState<string | null>(null);
   const saveBeforeLeaveRef = useRef<(() => Promise<boolean>) | null>(null);
+  useEffect(() => {
+    setSalutationHour(new Date().getHours());
+  }, []);
   const registerSaveBeforeLeave = useCallback((fn: () => Promise<boolean>) => {
     saveBeforeLeaveRef.current = fn;
     return () => {
@@ -374,6 +383,39 @@ export function AuthoringWorkspace({ mailEnabled }: { mailEnabled: boolean }) {
     performDocumentAction(leave.action, leave.token);
   }
 
+  async function saveAndConfirmDocumentAction() {
+    if (!leave || savingBeforeLeave || !saveBeforeLeaveRef.current) return;
+    const pendingAction = leave.action;
+    setSavingBeforeLeave(true);
+    try {
+      const saved = await saveBeforeLeaveRef.current();
+      setLeave(null);
+      if (!saved) return;
+      performDocumentAction(pendingAction, leaveToken());
+    } finally {
+      setSavingBeforeLeave(false);
+    }
+  }
+
+  const deskCounts = useMemo(() => {
+    let drafts = 0;
+    let published = 0;
+    for (const item of articles) {
+      if (item.status === "published") published += 1;
+      else drafts += 1;
+    }
+    return { drafts, published };
+  }, [articles]);
+
+  const filteredArticles = useMemo(() => {
+    const q = sidebarQuery.trim().toLowerCase();
+    return articles.filter((item) => {
+      if (sidebarStatusFilter !== "all" && item.status !== sidebarStatusFilter) return false;
+      if (q && !item.title.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [articles, sidebarStatusFilter, sidebarQuery]);
+
   function openNewDocument() { requestDocumentAction({ kind: "new" }); }
   function openDocument(article: AuthoringArticle) { requestDocumentAction({ kind: "open", article }); }
 
@@ -504,6 +546,12 @@ export function AuthoringWorkspace({ mailEnabled }: { mailEnabled: boolean }) {
       <header className="nw-authoring-header nw-desk-bar">
         <div className="nw-desk-id">
           <h1><span className="nw-zh">写作台</span> <i>Authoring</i></h1>
+          {salutationHour !== null ? (
+            <p className="nw-desk-salutation">
+              <strong>{formatDeskSalutation(profile?.displayName ?? "", salutationHour)}</strong>
+              <span className="nw-m"> · {DESK_SIDEBAR_COPY.deskCounts(deskCounts.drafts, deskCounts.published)}</span>
+            </p>
+          ) : null}
           {account ? (
             <p className="nw-notice-status nw-desk-account" role="status">
               <span>已登录：{account.email}</span><span className={account.emailVerifiedAt ? "nw-desk-ok" : "nw-desk-warn"}>邮箱{account.emailVerifiedAt ? "已验证" : "未验证"}</span>
@@ -559,13 +607,72 @@ export function AuthoringWorkspace({ mailEnabled }: { mailEnabled: boolean }) {
             <Link className="nw-desk-more" href="/write/library">作品管理 →</Link>
           </div>
           <button className="nw-btn nw-pri nw-desk-new" type="button" disabled={pendingCreate} onClick={openNewDocument}>新建作品 +</button>
+          {articles.length > 0 ? (
+            <div className="nw-desk-sidebar-filter">
+              <input
+                type="search"
+                className="nw-desk-search"
+                value={sidebarQuery}
+                onChange={(event) => setSidebarQuery(event.target.value)}
+                placeholder={DESK_SIDEBAR_COPY.searchPlaceholder}
+                aria-label={DESK_SIDEBAR_COPY.searchAriaLabel}
+              />
+              <div className="nw-desk-filter-pills" role="group" aria-label="按状态筛选">
+                <button
+                  type="button"
+                  className="nw-desk-filter-pill"
+                  aria-pressed={sidebarStatusFilter === "all"}
+                  onClick={() => setSidebarStatusFilter("all")}
+                >
+                  {DESK_SIDEBAR_COPY.filterAll}
+                </button>
+                <button
+                  type="button"
+                  className="nw-desk-filter-pill"
+                  aria-pressed={sidebarStatusFilter === "draft"}
+                  onClick={() => setSidebarStatusFilter("draft")}
+                >
+                  {DESK_SIDEBAR_COPY.filterDrafts} ({deskCounts.drafts})
+                </button>
+                <button
+                  type="button"
+                  className="nw-desk-filter-pill"
+                  aria-pressed={sidebarStatusFilter === "published"}
+                  onClick={() => setSidebarStatusFilter("published")}
+                >
+                  {DESK_SIDEBAR_COPY.filterPublished} ({deskCounts.published})
+                </button>
+              </div>
+            </div>
+          ) : null}
           <div className="nw-desk-works">
-            {articles.length === 0 ? <div className="nw-desk-empty"><p className="nw-m">还没有草稿或已发布作品。</p><Link className="nw-desk-empty-cta" href="/write/notion">还没有作品？从 Notion 导入第一批 →</Link></div> : articles.map((article) => (
-              <button className="nw-authoring-article" key={editionKey(article)} type="button" disabled={pendingCreate} aria-current={selected && editionKey(selected) === editionKey(article) ? "true" : undefined} onClick={() => openDocument(article)}>
-                <span>{article.title}</span>
-                <small><b data-status={article.status}>{article.status === "published" ? "已发布" : "草稿"}</b> · {localeLabel(article.locale)} · {article.updatedAt ? new Date(article.updatedAt).toLocaleDateString("zh-CN") : article.slug}</small>
-              </button>
-            ))}
+            {articles.length === 0 ? (
+              <div className="nw-desk-empty">
+                <p className="nw-m">还没有草稿或已发布作品。</p>
+                <Link className="nw-desk-empty-cta" href="/write/notion">还没有作品？从 Notion 导入第一批 →</Link>
+              </div>
+            ) : filteredArticles.length === 0 ? (
+              <div className="nw-desk-empty">
+                <p className="nw-m">{DESK_SIDEBAR_COPY.noMatch}</p>
+                <button
+                  type="button"
+                  className="nw-whisper-btn"
+                  onClick={() => {
+                    setSidebarStatusFilter("all");
+                    setSidebarQuery("");
+                  }}
+                >
+                  {DESK_SIDEBAR_COPY.clearFilter}
+                </button>
+              </div>
+            ) : (
+              filteredArticles.map((article) => (
+                <button className="nw-authoring-article" key={editionKey(article)} type="button" disabled={pendingCreate} aria-current={selected && editionKey(selected) === editionKey(article) ? "true" : undefined} onClick={() => openDocument(article)}>
+                  <span>{article.title}</span>
+                  <small><b data-status={article.status}>{article.status === "published" ? "已发布" : "草稿"}</b> · {localeLabel(article.locale)} · {article.updatedAt ? new Date(article.updatedAt).toLocaleDateString("zh-CN") : article.slug}</small>
+                </button>
+              ))
+            )}
           </div>
           <p className="nw-m nw-desk-side-note">显示各语言最近 100 个版本；更早作品或批量导入请到<Link href="/write/library">作品管理</Link>。</p>
         </aside>
@@ -612,12 +719,21 @@ export function AuthoringWorkspace({ mailEnabled }: { mailEnabled: boolean }) {
         title="放弃未保存的修改？"
         description={
           leave?.action.kind === "sign-out"
-            ? "退出登录会清理本机临时缓存。建议先点「取消」按 Ctrl+S / ⌘S 将草稿存到云端，再安全退出。"
-            : "当前文稿还有尚未同步到云端的改动。你可以先点「取消」按 Ctrl+S / ⌘S 保存，或者直接放弃本次修改并切换。"
+            ? "退出登录会清理本机临时缓存。你可以一键先将草稿存入云端再安全退出，或者直接放弃本次修改。"
+            : "当前文稿还有尚未同步到云端的改动。你可以一键先保存草稿再切换，或者直接放弃本次修改。"
         }
+        secondaryLabel={
+          savingBeforeLeave
+            ? DESK_SIDEBAR_COPY.savingBeforeLeave
+            : leave?.action.kind === "sign-out"
+              ? DESK_SIDEBAR_COPY.saveAndSignOut
+              : DESK_SIDEBAR_COPY.saveAndSwitch
+        }
+        secondaryBusy={savingBeforeLeave}
         confirmLabel={leave?.action.kind === "sign-out" ? "放弃修改并退出" : "放弃修改并切换"}
         tone="danger"
-        onCancel={() => setLeave(null)}
+        onCancel={() => { if (!savingBeforeLeave) setLeave(null); }}
+        onSecondary={() => void saveAndConfirmDocumentAction()}
         onConfirm={confirmDocumentAction}
       />
       {/* Keep supporting tools mounted and reachable, in a visual auxiliary area without displacing the writing flow. */}

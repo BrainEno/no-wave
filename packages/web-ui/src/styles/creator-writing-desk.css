@@ -463,3 +463,523 @@
   font-family: var(--f-mono);
   font-size: 12px;
 }
+
+/* -------------------------------------------------------------------------- */
+/* Round 16 · 书桌归属感、纸面氛围、今日笔耕、提纲导航与成稿清样预览           */
+/* -------------------------------------------------------------------------- */
+
+.nw-desk-salutation {
+  margin: 4px 0 6px;
+  font: 400 14px/1.5 var(--f-zh);
+  color: var(--ink);
+}
+
+.nw-desk-salutation strong {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.nw-desk-sidebar-filter {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.nw-desk-search {
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 10px;
+  border: 1px solid var(--line-2);
+  background: var(--field);
+  color: var(--ink);
+  font: 400 13px/1.4 var(--f-ss);
+}
+
+.nw-desk-search::placeholder {
+  color: var(--t2);
+}
+
+.nw-desk-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nw-desk-filter-pill {
+  min-height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--t2);
+  font: 500 11px/1 var(--f-ss);
+  cursor: pointer;
+  transition: background-color 0.18s, border-color 0.18s, color 0.18s;
+}
+
+.nw-desk-filter-pill:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.nw-desk-filter-pill[aria-pressed="true"] {
+  border-color: var(--or);
+  background: var(--wash);
+  color: var(--accent-text);
+}
+
+/* 轻语栏：今日笔耕字数与发丝级进度线 */
+.nw-writing-whisper-bar {
+  position: relative;
+}
+
+.nw-whisper-rhythm {
+  color: var(--accent-text);
+  font-weight: 500;
+}
+
+.nw-whisper-rhythm-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: color-mix(in srgb, var(--line) 60%, transparent);
+  overflow: hidden;
+}
+
+.nw-whisper-rhythm-track span {
+  display: block;
+  height: 100%;
+  background: var(--or);
+  transition: width 0.35s ease;
+}
+
+/* 纸面氛围（宣纸 / 素白 / 暖灯 / 夜读）、字体、字号与栏宽 */
+.nw-article-editor {
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+.nw-article-editor[data-paper-tone="clean"] {
+  --paper: #ffffff;
+  --paper-2: #f6f6f4;
+  --field: #ffffff;
+  --ink: #141413;
+  --t2: #575652;
+  --line: #e4e3de;
+  --line-2: #cfcec8;
+  background: var(--paper);
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+}
+
+.nw-article-editor[data-paper-tone="warm"] {
+  --paper: #f7f0e2;
+  --paper-2: #efe4cf;
+  --field: #faf5ea;
+  --ink: #2b241c;
+  --t2: #6b5e4f;
+  --line: #dfd2bc;
+  --line-2: #cbbba0;
+  background: var(--paper);
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+}
+
+.nw-article-editor[data-paper-tone="night"] {
+  --paper: #171614;
+  --paper-2: #201e1b;
+  --field: #1c1a17;
+  --ink: #e8e2d7;
+  --t2: #a89f91;
+  --line: #322f29;
+  --line-2: #464139;
+  --or: #d98a54;
+  --wash: rgba(217, 138, 84, 0.14);
+  --accent-text: #f0b183;
+  background: var(--paper);
+  color: var(--ink);
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+}
+
+.nw-article-editor[data-paper-tone="night"] input,
+.nw-article-editor[data-paper-tone="night"] textarea,
+.nw-article-editor[data-paper-tone="night"] select {
+  background: var(--field);
+  color: var(--ink);
+  border-color: var(--line-2);
+}
+
+.nw-article-editor[data-paper-tone="night"] .nw-lexical-shell {
+  background: #1b1916;
+  border-color: var(--line);
+}
+
+.nw-article-editor[data-paper-tone="night"] .nw-lexical-input {
+  color: var(--ink);
+  caret-color: var(--or);
+}
+
+.nw-article-editor[data-paper-tone="night"] .nw-btn {
+  color: var(--ink);
+  border-color: var(--line-2);
+  background: var(--paper-2);
+}
+
+.nw-article-editor[data-paper-tone="night"] .nw-btn.nw-pri {
+  background: var(--or);
+  border-color: var(--or);
+  color: #161310;
+}
+
+.nw-article-editor[data-font-voice="sans"] .nw-lexical-shell .nw-lexical-input,
+.nw-article-editor[data-font-voice="sans"] .nw-proof-article {
+  font-family: var(--f-ss);
+}
+
+.nw-article-editor[data-type-scale="compact"] .nw-lexical-shell .nw-lexical-input,
+.nw-article-editor[data-type-scale="compact"] .nw-proof-body {
+  font-size: 16px;
+  line-height: 1.85;
+}
+
+.nw-article-editor[data-type-scale="spacious"] .nw-lexical-shell .nw-lexical-input,
+.nw-article-editor[data-type-scale="spacious"] .nw-proof-body {
+  font-size: 20px;
+  line-height: 2.05;
+}
+
+.nw-article-editor[data-measure="wide"] .nw-editor-canvas-wrap,
+.nw-article-editor[data-measure="wide"] .nw-proof-article {
+  max-width: 860px;
+}
+
+.nw-article-editor[data-measure="standard"] .nw-proof-article {
+  max-width: 680px;
+}
+
+/* 书桌纸面与提纲抽屉 */
+.nw-sanctuary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 24px;
+}
+
+@media (max-width: 780px) {
+  .nw-sanctuary-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.nw-sanctuary-col {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+
+.nw-sanctuary-group {
+  display: grid;
+  gap: 7px;
+}
+
+.nw-sanctuary-label {
+  font: 600 12px/1.3 var(--f-ss);
+  color: var(--t2);
+  letter-spacing: 0.04em;
+}
+
+.nw-sanctuary-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.nw-sanctuary-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--line-2);
+  background: var(--paper);
+  color: var(--ink);
+  font: 500 12px/1 var(--f-ss);
+  cursor: pointer;
+  transition: border-color 0.18s, background-color 0.18s, color 0.18s;
+}
+
+.nw-sanctuary-pill:hover {
+  border-color: var(--ink);
+}
+
+.nw-sanctuary-pill[aria-pressed="true"] {
+  border-color: var(--or);
+  background: var(--wash);
+  color: var(--accent-text);
+}
+
+.nw-tone-swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1px solid var(--line-2);
+  flex: none;
+}
+
+.nw-sanctuary-pill[data-tone-preview="paper"] .nw-tone-swatch {
+  background: #f4f1ea;
+}
+
+.nw-sanctuary-pill[data-tone-preview="clean"] .nw-tone-swatch {
+  background: #ffffff;
+}
+
+.nw-sanctuary-pill[data-tone-preview="warm"] .nw-tone-swatch {
+  background: #f3e6ce;
+}
+
+.nw-sanctuary-pill[data-tone-preview="night"] .nw-tone-swatch {
+  background: #1b1916;
+}
+
+.nw-sanctuary-card {
+  padding: 13px 15px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  display: grid;
+  gap: 9px;
+}
+
+.nw-sanctuary-card h4 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 700 14px/1.3 var(--f-zh);
+}
+
+.nw-sanctuary-rhythm-stat {
+  margin: 0;
+  font: 600 13px/1.4 var(--f-ss);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.nw-rhythm-bar {
+  height: 5px;
+  background: color-mix(in srgb, var(--line) 75%, transparent);
+  overflow: hidden;
+}
+
+.nw-rhythm-bar span {
+  display: block;
+  height: 100%;
+  background: var(--or);
+  transition: width 0.3s ease;
+}
+
+.nw-outline-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 220px;
+  overflow-y: auto;
+  display: grid;
+  gap: 4px;
+}
+
+.nw-outline-list li[data-level="3"] .nw-outline-btn {
+  padding-left: 20px;
+}
+
+.nw-outline-list li[data-level="4"] .nw-outline-btn {
+  padding-left: 32px;
+}
+
+.nw-outline-btn {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  font: 400 13px/1.4 var(--f-zh);
+  cursor: pointer;
+  transition: background-color 0.16s;
+}
+
+.nw-outline-btn:hover {
+  background: var(--wash);
+}
+
+.nw-outline-btn small {
+  color: var(--t2);
+  font: 400 11px/1.3 var(--f-ss);
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 成稿清样预览（Book-style Reading Proof） */
+.nw-proof-sheet {
+  margin: 8px 0 24px;
+  border: 1px solid var(--line-2);
+  background: var(--paper);
+}
+
+.nw-proof-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--paper) 70%, var(--paper-2));
+}
+
+.nw-proof-kicker {
+  display: block;
+  font: 700 11px/1.4 var(--f-ss);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+  margin-bottom: 2px;
+}
+
+.nw-proof-banner p {
+  margin: 0;
+}
+
+.nw-proof-article {
+  margin: 0 auto;
+  padding: 40px 28px 44px;
+  font-family: var(--f-zh);
+  color: var(--ink);
+}
+
+.nw-proof-header {
+  margin-bottom: 30px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.nw-proof-meta-line {
+  margin: 0 0 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font: 500 12px/1.4 var(--f-ss);
+  color: var(--t2);
+  letter-spacing: 0.04em;
+}
+
+.nw-proof-title {
+  margin: 0 0 10px;
+  font: 700 clamp(24px, 3.2vw, 34px)/1.3 var(--f-zh);
+  letter-spacing: 0.01em;
+}
+
+.nw-proof-byline {
+  margin: 0;
+  font: 500 14px/1.5 var(--f-ss);
+  color: var(--t2);
+}
+
+.nw-proof-standfirst {
+  margin: 16px 0 0;
+  padding-left: 14px;
+  border-left: 2px solid var(--or);
+  font: 400 15px/1.8 var(--f-zh);
+  color: var(--t2);
+}
+
+.nw-proof-body {
+  font-size: 18px;
+  line-height: 1.95;
+  letter-spacing: 0.015em;
+}
+
+.nw-proof-article[data-form="poem"] .nw-proof-header,
+.nw-proof-article[data-form="poem"] .nw-proof-body {
+  max-width: 34em;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.nw-proof-article[data-form="poem"] .nw-proof-body {
+  line-height: 2.15;
+  letter-spacing: 0.04em;
+}
+
+.nw-proof-article[data-indent="true"] .nw-proof-paragraph {
+  text-indent: 2em;
+}
+
+.nw-proof-body h2 {
+  margin: 1.8em 0 0.7em;
+  font: 700 22px/1.4 var(--f-zh);
+}
+
+.nw-proof-body h3 {
+  margin: 1.5em 0 0.6em;
+  font: 700 19px/1.4 var(--f-zh);
+}
+
+.nw-proof-body h4 {
+  margin: 1.3em 0 0.5em;
+  font: 700 17px/1.4 var(--f-zh);
+}
+
+.nw-proof-body p {
+  margin: 0 0 1.15em;
+}
+
+.nw-proof-body blockquote {
+  margin: 1.4em 0;
+  padding: 6px 0 6px 16px;
+  border-left: 2px solid var(--line-2);
+  color: var(--t2);
+}
+
+.nw-proof-body pre {
+  margin: 1.3em 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  background: var(--paper-2);
+  overflow-x: auto;
+  font: 400 13px/1.6 var(--f-mono);
+}
+
+.nw-proof-figure {
+  margin: 1.6em 0;
+}
+
+.nw-proof-figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.nw-proof-figure figcaption {
+  margin-top: 8px;
+  font: 400 13px/1.5 var(--f-ss);
+  color: var(--t2);
+}
+
+.nw-proof-empty {
+  padding: 24px 0;
+  text-align: center;
+}
+
+.nw-proof-colophon {
+  margin-top: 36px;
+}
+
+.nw-proof-colophon-hint {
+  font-size: 11px;
+  opacity: 0.85;
+}
