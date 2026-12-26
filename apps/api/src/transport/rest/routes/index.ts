@@ -19,6 +19,7 @@ import { handleModerationRoutes } from "./moderation.ts";
 import { handleAccountLifecycleRoutes } from "./account-lifecycle.ts";
 import { handleNewsletterRoutes } from "./newsletter.ts";
 import { handleSubmissionsRoutes } from "./submissions.ts";
+import { handleGovernanceRoutes } from "./governance.ts";
 import { enforceWriteRateLimit } from "./write-rate-limit.ts";
 import { enforceReadRateLimit } from "./read-rate-limit.ts";
 
@@ -55,4 +56,5 @@ export const REST_ROUTE_GROUPS: readonly RestRouteGroup[] = Object.freeze([
   handleAccountLifecycleRoutes,
   handleNewsletterRoutes,
   handleSubmissionsRoutes,
+  handleGovernanceRoutes,
 ]);

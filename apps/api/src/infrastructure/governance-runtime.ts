@@ -1,0 +1,84 @@
+/**
+ * Dedicated runtime initializer for the Platform Governance Closed-Loop module.
+ *
+ * Mirrors `submissions-desk-runtime.ts` so the core runtime migration baseline
+ * stays untouched while the HTTP server lazily acquires and cleanly closes the
+ * Governance SQLite/PostgreSQL store alongside core persistence.
+ */
+
+import { existsSync } from "node:fs";
+import { GovernanceRuntimeService } from "../application/governance-service.ts";
+import {
+  createPostgresGovernanceStore,
+  createSqliteGovernanceStore,
+} from "../persistence/governance-store.ts";
+import { closeSqliteDatabase } from "../persistence/sqlite-lifecycle.ts";
+import { resolveDatabaseProvider, resolveSqliteDatabasePath } from "./database-config.ts";
+import { describeRuntimeIdentity } from "./runtime-identity.ts";
+import { sqlitePlatform } from "./runtime-sqlite.ts";
+
+export interface GovernanceRuntime {
+  readonly service: GovernanceRuntimeService;
+  readonly close: () => Promise<void> | void;
+}
+
+const attachedServices = new WeakMap<NodeJS.ProcessEnv, GovernanceRuntimeService>();
+
+export function attachGovernanceRuntime(
+  env: NodeJS.ProcessEnv,
+  service: GovernanceRuntimeService,
+): void {
+  attachedServices.set(env, service);
+}
+
+export function getAttachedGovernanceRuntime(
+  env: NodeJS.ProcessEnv,
+): GovernanceRuntimeService | null {
+  return attachedServices.get(env) ?? null;
+}
+
+export async function createGovernanceRuntime({
+  env = process.env,
+  provider,
+}: {
+  env?: NodeJS.ProcessEnv;
+  provider?: string;
+} = {}): Promise<GovernanceRuntime | null> {
+  const resolvedProvider = provider ?? resolveDatabaseProvider({ env });
+
+  if (resolvedProvider === "sqlite") {
+    const filename = resolveSqliteDatabasePath({ env });
+    if (filename === ":memory:" || !existsSync(filename)) {
+      return null;
+    }
+    const { createSqliteClient } = await import("../persistence/sqlite.ts");
+    const db = createSqliteClient({ filename });
+    const runtime = describeRuntimeIdentity().runtime;
+    const platform = sqlitePlatform();
+    return Object.freeze({
+      service: new GovernanceRuntimeService({
+        store: createSqliteGovernanceStore(db),
+      }),
+      close: () => closeSqliteDatabase({ database: db, runtime, platform }),
+    });
+  }
+
+  if (resolvedProvider === "postgres") {
+    const connectionString = env.DATABASE_URL;
+    if (typeof connectionString !== "string" || connectionString.length === 0) {
+      return null;
+    }
+    const { createPostgresClient } = await import("../persistence/postgres.ts");
+    const client = await createPostgresClient({ connectionString });
+    return Object.freeze({
+      service: new GovernanceRuntimeService({
+        store: createPostgresGovernanceStore(client),
+      }),
+      close: async () => {
+        await client.end({ timeout: 5 });
+      },
+    });
+  }
+
+  return null;
+}

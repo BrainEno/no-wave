@@ -122,6 +122,11 @@ const POLICIES: Readonly<Record<string, WriteRateLimitPolicy>> = Object.freeze({
   "POST me.moderation-decisions.item.appeals": { endpoint: "moderation.appeal", windowSeconds: 3600, ipLimit: 60, userLimit: 20 },
   "POST admin.moderation.cases.item.decisions": { endpoint: "moderation.decide", windowSeconds: 60, ipLimit: 120, userLimit: 60 },
   "POST admin.moderation.appeals.item.resolutions": { endpoint: "moderation.resolve", windowSeconds: 60, ipLimit: 120, userLimit: 60 },
+  "POST admin.governance.holds.reassess": { endpoint: "governance.hold.reassess", windowSeconds: 60, ipLimit: 120, userLimit: 60 },
+  "POST admin.governance.escalations.sweep": { endpoint: "governance.escalation.sweep", windowSeconds: 60, ipLimit: 30, userLimit: 15 },
+  "POST admin.governance.escalations.status": { endpoint: "governance.escalation.status", windowSeconds: 60, ipLimit: 120, userLimit: 60 },
+  "POST admin.governance.policy": { endpoint: "governance.policy.publish", windowSeconds: 600, ipLimit: 30, userLimit: 15 },
+  "POST admin.governance.transparency.snapshots": { endpoint: "governance.transparency.snapshot", windowSeconds: 600, ipLimit: 30, userLimit: 15 },
   "PUT me.notifications.read": { endpoint: "notification.read", windowSeconds: 60, ipLimit: 120, userLimit: 60 },
   "POST me.notifications.read-all": { endpoint: "notification.read-all", windowSeconds: 60, ipLimit: 120, userLimit: 60 },
 });
