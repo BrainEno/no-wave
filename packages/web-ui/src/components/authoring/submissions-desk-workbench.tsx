@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { apiErrorMessage } from '../../lib/api-error.ts';
+import { getUi } from '../../lib/ui-copy.ts';
 import {
   composeEditorialDecisionLetter,
   type DecisionLetterTemplate,
@@ -172,7 +174,9 @@ export interface SubmissionsDeskWorkbenchProps {
 async function postDeskAction<T>(
   endpoint: string,
   body: Record<string, unknown>,
+  locale: SubmissionsLocale,
 ): Promise<{ ok: true; data: T } | { ok: false; message: string }> {
+  const uiLocale = locale === 'zh' ? 'zh-CN' : 'en';
   try {
     const res = await fetch(endpoint, {
       method: 'POST',
@@ -186,12 +190,15 @@ async function postDeskAction<T>(
     if (!res.ok || json.data === undefined) {
       return {
         ok: false,
-        message: json.error?.message ?? json.error?.code ?? `HTTP ${res.status}`,
+        message: apiErrorMessage(json, uiLocale, getUi(uiLocale).errors.internal),
       };
     }
     return { ok: true, data: json.data };
   } catch {
-    return { ok: false, message: 'Network error while reaching submissions API.' };
+    return {
+      ok: false,
+      message: getUi(uiLocale).errors.network,
+    };
   }
 }
 
@@ -360,7 +367,7 @@ export function SubmissionsDeskWorkbench({
       requiredReaders: intakeRequiredReaders,
       simultaneousSubmission: intakeSimultaneous,
       bodyText: intakeBody,
-    });
+    }, locale);
     setBusy(false);
     if (!result.ok) {
       setBanner({ kind: 'err', text: result.message });
@@ -390,7 +397,7 @@ export function SubmissionsDeskWorkbench({
           readerAffiliation,
         },
       ],
-    });
+    }, locale);
     setBusy(false);
     if (!result.ok) {
       setBanner({ kind: 'err', text: result.message });
@@ -418,7 +425,7 @@ export function SubmissionsDeskWorkbench({
       vote,
       confidentialNote,
       authorFeedback,
-    });
+    }, locale);
     setBusy(false);
     if (!result.ok) {
       setBanner({ kind: 'err', text: result.message });
@@ -440,7 +447,7 @@ export function SubmissionsDeskWorkbench({
       submissionId: selectedSubmission.id,
       decision: decisionChoice,
       decisionNote,
-    });
+    }, locale);
     setBusy(false);
     if (!result.ok) {
       setBanner({ kind: 'err', text: result.message });
@@ -459,7 +466,7 @@ export function SubmissionsDeskWorkbench({
       intent: 'submit_revision',
       submissionId: selectedSubmission.id,
       bodyText: revisionBody,
-    });
+    }, locale);
     setBusy(false);
     if (!result.ok) {
       setBanner({ kind: 'err', text: result.message });
@@ -477,7 +484,7 @@ export function SubmissionsDeskWorkbench({
     const result = await postDeskAction<SubmissionItemView>(apiEndpoint, {
       intent: 'withdraw_submission',
       submissionId: selectedSubmission.id,
-    });
+    }, locale);
     setBusy(false);
     if (!result.ok) {
       setBanner({ kind: 'err', text: result.message });
@@ -500,7 +507,7 @@ export function SubmissionsDeskWorkbench({
       cadence: serialCadence,
       launchDateIso: serialLaunchDate,
       chapters: serialChapters,
-    });
+    }, locale);
     setBusy(false);
     if (!result.ok) {
       setBanner({ kind: 'err', text: result.message });
@@ -517,7 +524,7 @@ export function SubmissionsDeskWorkbench({
       intent: 'delete_serialization_plan',
       publicationId: snapshot.publication.id,
       planId,
-    });
+    }, locale);
     setBusy(false);
     if (!result.ok) {
       setBanner({ kind: 'err', text: result.message });

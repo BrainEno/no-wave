@@ -167,7 +167,7 @@ function BackupPanel({ draft, read, apply, locked }: ActionProps) {
     cancelRead();
     setMessage("");
     if (!file) return;
-    if (file.size < 1 || file.size > MAX_WRITING_BACKUP_BYTES) { setMessage("请选择大于 0 且不超过 2 MiB 的 JSON 文稿备份。"); return; }
+    if (file.size < 1 || file.size > MAX_WRITING_BACKUP_BYTES) { setMessage("请选择大于 0 且不超过 2 MB 的 JSON 文稿备份。"); return; }
     const ticket = epoch.current.value;
     const source = read();
     const witness = writingSnapshotKey(source);

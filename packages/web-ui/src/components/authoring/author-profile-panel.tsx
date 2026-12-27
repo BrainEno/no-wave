@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { friendlyErrorMessage } from "@/lib/api-error.ts";
 import { normalizeDisplayName, type AuthorProfile } from "@/lib/author-profile.ts";
 
 /**
@@ -39,7 +40,7 @@ export function AuthorProfilePanel({ profile, onSave }: AuthorProfilePanelProps)
       await onSave(name);
       setStatus("笔名已保存。");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "保存笔名失败，请稍后重试。");
+      setError(friendlyErrorMessage(caught, "zh-CN", "保存笔名失败，请稍后重试。"));
     } finally {
       setBusy(false);
     }

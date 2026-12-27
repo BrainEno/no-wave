@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import { apiErrorMessage, friendlyErrorMessage } from "@/lib/api-error.ts";
 import { Link } from "@/lib/framework/link.tsx";
 import {
   type ParsedImportItem,
@@ -225,13 +226,13 @@ export function WorkBatchImportPanel({ onImportComplete }: { onImportComplete?: 
           successfulIds.push(item.id);
         } else {
           const body = await response.json().catch(() => ({}));
-          const msg = (body as { error?: { message?: string } })?.error?.message || `HTTP ${response.status}`;
+          const msg = apiErrorMessage(body, "zh-CN", "导入未能完成，请稍后重试。");
           failedCount++;
-          errors.push(`《${item.title}》: ${msg}`);
+          errors.push(`《${item.title}》：${msg}`);
         }
       } catch (err) {
         failedCount++;
-        errors.push(`《${item.title}》: ${err instanceof Error ? err.message : "网络错误"}`);
+        errors.push(`《${item.title}》：${friendlyErrorMessage(err, "zh-CN", "网络连接暂时中断，请重试。")}`);
       }
     }
 

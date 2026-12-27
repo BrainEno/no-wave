@@ -404,7 +404,7 @@ export function WritingRecovery({
         适合在个人电脑上写作时开启：开启后，每当你停笔约半秒，文稿会自动暂存在当前浏览器中，防止断电、误关标签或临时断网造成丢稿。退出登录时会自动清理本机暂存，不影响已保存的云端草稿。
       </p>
       <p className="nw-m">
-        提示：公用电脑请保持关闭；本机暂存最多保留 20 份（合计 16 MiB），重要长稿也随时可在下方导出备份。
+        提示：公用电脑请保持关闭；本机暂存最多保留 20 份（合计 16 MB），重要长稿也随时可在下方导出备份。
       </p>
       {state.status === "idle" || state.status === "checking" ? (
         <p role="status">
@@ -436,7 +436,7 @@ export function WritingRecovery({
         <>
           <p role="status">
             本机防丢暂存已启用 · 已存 {state.entries.length} / 20 份 ·{" "}
-            {(bytes / 1024 / 1024).toFixed(2)} / 16 MiB。
+            {(bytes / 1024 / 1024).toFixed(2)} / 16 MB。
             {state.saving
               ? "正在写入本机暂存……"
               : state.savedAt !== null
