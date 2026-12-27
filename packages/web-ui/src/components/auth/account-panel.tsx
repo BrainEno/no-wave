@@ -214,7 +214,7 @@ export function AccountPanel({
       }
     })();
     return () => { active = false; };
-  }, [router, notifications, errSession, errSessionMalformed, errServer]);
+  }, [router, notifications, errSession, errSessionMalformed, errServer, locale]);
 
   /** The session is over: the honest answer is a sign-in page, not an error. */
   const goToSignIn = useCallback(() => {

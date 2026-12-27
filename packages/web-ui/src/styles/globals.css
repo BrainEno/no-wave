@@ -1753,7 +1753,7 @@ section > .nw-kicker + .nw-chips { margin-top: 18px; }
   background-position: calc(100% - 20px) 52%, calc(100% - 15px) 52%; background-size: 5px 5px; background-repeat: no-repeat;
 }
 :where(.nw-private-page, .nw-authoring) input:where([type="text"], [type="search"], [type="date"], [type="number"], [type="email"], [type="url"], [type="password"]) { border: 1px solid var(--edge); border-radius: 0; background-color: var(--field); }
-input[type="file"]:not(.nw-sr) {
+input[type="file"]:not(.nw-sr):not([hidden]) {
   display: block;
   width: 100%;
   max-width: 100%;
@@ -1765,12 +1765,12 @@ input[type="file"]:not(.nw-sr) {
   color: var(--t2);
   transition: border-color .25s;
 }
-input[type="file"]:not(.nw-sr):hover { border-color: var(--ink); }
-input[type="file"]:not(.nw-sr)::file-selector-button {
+input[type="file"]:not(.nw-sr):not([hidden]):hover { border-color: var(--ink); }
+input[type="file"]:not(.nw-sr):not([hidden])::file-selector-button {
   min-height: 36px; margin-right: 14px; padding: 0 var(--space-4); border: 1px solid var(--edge); border-radius: 0; background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink);
   font: 600 12px/1 var(--f-ss); letter-spacing: .04em; cursor: pointer; transition: background-color .25s, color .25s, border-color .25s;
 }
-input[type="file"]:not(.nw-sr)::file-selector-button:hover { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+input[type="file"]:not(.nw-sr):not([hidden])::file-selector-button:hover { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .nw-writing-file { gap: 10px; font: 500 13px/1.4 var(--f-ss); color: var(--t2); }
 .nw-private-page fieldset { border-color: var(--line-2); }
 .nw-private-page legend { padding-inline: 10px; font: 600 15px/1.4 var(--f-zh); }

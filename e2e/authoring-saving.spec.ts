@@ -418,7 +418,7 @@ test("a locally rejected initial request permits a corrected first save", async 
   await page.keyboard.type("修正前的正文。");
   await page.getByRole("button", { name: "保存草稿" }).click();
   await expect(page.getByRole("alert")).toContainText(
-    "Please correct the input.",
+    "输入内容格式有误，请检查填写的信息后再试。",
   );
   await page
     .getByRole("textbox", { name: "标题", exact: true })

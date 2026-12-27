@@ -53,7 +53,7 @@ export function VerifyEmailPanel({ token, locale = "zh-CN" }: VerifyEmailPanelPr
       }
     })();
     return () => { active = false; };
-  }, [token, invalid, errServer]);
+  }, [token, invalid, errServer, locale]);
 
   if (!token) {
     return (
