@@ -1,5 +1,6 @@
 import { Link } from "@/lib/framework/link.tsx";
 import { useEffect, useState, type FormEvent } from "react";
+import { apiErrorMessage } from "@/lib/api-error.ts";
 
 /**
  * The featured shelf, arranged.
@@ -36,9 +37,7 @@ function dataOf(payload: unknown): unknown {
 }
 
 function messageOf(payload: unknown, fallback: string): string {
-  if (typeof payload !== "object" || payload === null || !("error" in payload)) return fallback;
-  const error = (payload as ApiErrorPayload).error;
-  return error && typeof error.message === "string" ? error.message : fallback;
+  return apiErrorMessage(payload, "zh-CN", fallback);
 }
 
 /**

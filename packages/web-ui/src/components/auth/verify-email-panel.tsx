@@ -1,17 +1,11 @@
 import { Link } from "@/lib/framework/link.tsx";
+import { apiErrorMessage } from "@/lib/api-error.ts";
 import { getUi } from "@/lib/ui-copy.ts";
 import type { Locale } from "@/lib/content.ts";
 import { useEffect, useRef, useState } from "react";
 
 type VerifyEmailPanelProps = { token: string; locale?: Locale };
-type ApiErrorPayload = { error?: { message?: unknown } };
 type Outcome = "verifying" | "verified" | "failed";
-
-function errorMessage(payload: unknown, fallback: string): string {
-  if (typeof payload !== "object" || payload === null || !("error" in payload)) return fallback;
-  const error = (payload as ApiErrorPayload).error;
-  return error && typeof error.message === "string" ? error.message : fallback;
-}
 
 export function VerifyEmailPanel({ token, locale = "zh-CN" }: VerifyEmailPanelProps) {
   const ui = getUi(locale);
@@ -46,7 +40,7 @@ export function VerifyEmailPanel({ token, locale = "zh-CN" }: VerifyEmailPanelPr
         const payload: unknown = await response.json().catch(() => null);
         if (!active) return;
         if (!response.ok) {
-          setError(errorMessage(payload, invalid));
+          setError(apiErrorMessage(payload, locale, invalid));
           setOutcome("failed");
           return;
         }
@@ -59,7 +53,7 @@ export function VerifyEmailPanel({ token, locale = "zh-CN" }: VerifyEmailPanelPr
       }
     })();
     return () => { active = false; };
-  }, [token, invalid, errServer]);
+  }, [token, invalid, errServer, locale]);
 
   if (!token) {
     return (

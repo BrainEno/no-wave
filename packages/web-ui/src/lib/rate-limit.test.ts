@@ -41,18 +41,19 @@ test("a wait is readable, not a raw second count", () => {
   assert.equal(retryWaitLabel(3600, "en"), "about 60 minutes");
 });
 
-test("unknown address and wrong password stay indistinguishable", () => {
+test("unknown address and wrong password stay indistinguishable and localized", () => {
   for (const header of [null, "30"]) {
     assert.equal(
       signInFailureMessage(UNKNOWN_EMAIL, "zh-CN", header),
       signInFailureMessage(WRONG_PASSWORD, "zh-CN", header),
     );
   }
-  assert.equal(signInFailureMessage(UNKNOWN_EMAIL, "zh-CN", null), "The credentials are invalid.");
+  assert.equal(signInFailureMessage(UNKNOWN_EMAIL, "zh-CN", null), "邮箱或密码不正确，请检查输入后重试。");
+  assert.equal(signInFailureMessage(UNKNOWN_EMAIL, "en", null), "Incorrect email or password. Please check your details and try again.");
 });
 
 test("an unrecognised code keeps the server's own words", () => {
-  const payload = { error: { code: "CONFLICT", message: "The request conflicts with the current resource state." } };
-  assert.equal(signInFailureMessage(payload, "zh-CN", "30"), "The request conflicts with the current resource state.");
+  const payload = { error: { code: "CUSTOM_UNMAPPED_REASON", message: "Custom server detail." } };
+  assert.equal(signInFailureMessage(payload, "zh-CN", "30"), "Custom server detail.");
   assert.equal(signInFailureMessage(null, "en", null), "The request failed. Try again in a moment.");
 });

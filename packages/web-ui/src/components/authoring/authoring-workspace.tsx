@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { apiErrorMessage } from "@/lib/api-error.ts";
 import { writingRecoveryBoundary } from "@/lib/writing-recovery-boundary.ts";
 import { Link } from "@/lib/framework/link.tsx";
 import { DEEP_WRITING_TOOLS } from "@/lib/writing-tool-pages.ts";
@@ -90,11 +91,7 @@ function confirmsAllLocales(payload: unknown): boolean {
 }
 
 function messageOf(payload: unknown): string {
-  if (typeof payload === "object" && payload !== null && "error" in payload) {
-    const error = (payload as { error?: { message?: unknown } }).error;
-    if (error && typeof error.message === "string") return error.message;
-  }
-  return "暂时无法载入写作台，请稍后重试。";
+  return apiErrorMessage(payload, "zh-CN", "暂时无法载入写作台，请稍后重试。");
 }
 
 export function AuthoringWorkspace({ mailEnabled }: { mailEnabled: boolean }) {

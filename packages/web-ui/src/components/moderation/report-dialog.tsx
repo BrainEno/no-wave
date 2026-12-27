@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { apiErrorMessage } from "../../lib/api-error.ts";
 import {
   type ModerationReasonCode,
   type ModerationTargetType,
@@ -140,14 +141,7 @@ export function ReportDialog({
         return;
       }
       if (!response.ok) {
-        const message =
-          typeof payload === "object" &&
-          payload !== null &&
-          "error" in payload &&
-          typeof (payload as { error?: { message?: unknown } }).error?.message === "string"
-            ? (payload as { error: { message: string } }).error.message
-            : copy.disabledNotice;
-        setError(message);
+        setError(apiErrorMessage(payload, locale, copy.disabledNotice));
         return;
       }
       const parsed = parseModerationReportReceipt(payload);

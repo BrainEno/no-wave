@@ -1,5 +1,6 @@
 import { Link } from "@/lib/framework/link.tsx";
 import { useCallback, useEffect, useState } from "react";
+import { apiErrorMessage } from "@/lib/api-error.ts";
 import { useConfirm } from "@/components/ui/confirm-dialog.tsx";
 
 /**
@@ -117,9 +118,7 @@ function pageOf(payload: unknown): MediaPage {
 }
 
 function errorMessage(payload: unknown, fallback: string): string {
-  if (typeof payload !== "object" || payload === null) return fallback;
-  const error = (payload as { error?: { message?: unknown } }).error;
-  return error && typeof error.message === "string" ? error.message : fallback;
+  return apiErrorMessage(payload, "zh-CN", fallback);
 }
 
 /** A size a reader can compare at a glance; the exact byte count is in the title. */

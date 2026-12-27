@@ -22,7 +22,7 @@ const en = {
   entries: "Saved works", select: "Select edition", selectPage: "Select this page", clearSelection: "Clear selection", selected: (count: number) => `${count} editions selected, including other pages. Changing filters clears selection.`,
   bulkState: "State for selected editions", bulkApply: "Change selected states", bulkRemove: "Remove selected editions", bulkTitle: "Remove the selected editions?", bulkHint: (count: number) => `Remove ${count} selected language editions and their positions from this browser. Passage notes are unchanged.`, bulkDone: (count: number) => `${count} selected changes confirmed.`,
   previous: "Previous page", next: "Next page", pagination: "Reading-list pages", page: (current: number, total: number) => `Page ${current} of ${total}`, keyboard: "On a work link, use Up/Down or Home/End to move within this page.",
-  transfer: "Backup and restore", export: "Download JSON backup", exported: "A local JSON backup was prepared. It contains public work labels and your saved positions, not passage notes or consent to track.", import: "Choose JSON backup", importHint: "At most 1 MiB and 200 editions. The file stays in this browser. Import never enables position memory.",
+  transfer: "Backup and restore", export: "Download JSON backup", exported: "A local JSON backup was prepared. It contains public work labels and your saved positions, not passage notes or consent to track.", import: "Choose JSON backup", importHint: "Up to 1 MB and 200 editions. The file is read only in this browser, and importing never turns on position memory.",
   importMode: "Existing editions", keep: "Keep my current entries", replace: "Replace matching entries from backup", preview: "Import preview", apply: "Apply this preview", discard: "Discard preview", stalePreview: "Your list changed after this preview. Review a fresh preview before importing.",
   previewCounts: (added: number, replaced: number, kept: number) => `${added} new · ${replaced} replaced · ${kept} kept`,
   imported: (count: number) => `${count} editions confirmed in local storage.`, partial: (count: number) => `${count} changes were confirmed before the operation stopped. Review the current list before retrying. Browser storage does not support a transaction across entries.`,
@@ -48,10 +48,10 @@ const zh: typeof en = {
   entries: "已保存的作品", select: "选择语言版本", selectPage: "选择当前页", clearSelection: "取消选择", selected: count => `已选择 ${count} 个版本，可能包含其他页。更改筛选会取消选择。`,
   bulkState: "选中版本的目标状态", bulkApply: "批量更改状态", bulkRemove: "移除选中版本", bulkTitle: "移除选中的语言版本？", bulkHint: count => `将从当前浏览器移除 ${count} 个选中版本及其阅读位置，不影响划线笔记。`, bulkDone: count => `已确认 ${count} 项批量更改。`,
   previous: "上一页", next: "下一页", pagination: "阅读清单分页", page: (current, total) => `第 ${current} / ${total} 页`, keyboard: "聚焦作品链接后，可用上下方向键或 Home / End 在当前页移动。",
-  transfer: "备份与恢复", export: "下载 JSON 备份", exported: "已准备本地 JSON 备份，包含公开作品信息与阅读位置，不含划线笔记，也不会携带记忆位置的许可。", import: "选择 JSON 备份", importHint: "文件不超过 1 MiB、200 个语言版本，仅在当前浏览器读取。导入不会开启位置记忆。",
+  transfer: "备份与恢复", export: "下载 JSON 备份", exported: "已准备本地 JSON 备份，包含公开作品信息与阅读位置，不含划线笔记，也不会携带记忆位置的许可。", import: "选择 JSON 备份", importHint: "支持 1 MB 以内、最多 200 个语言版本的备份文件，仅在当前浏览器本地读取，导入不会自动开启阅读位置记忆。",
   importMode: "遇到已有版本", keep: "保留本机现有记录", replace: "用备份替换同一版本", preview: "导入预览", apply: "应用此预览", discard: "取消预览", stalePreview: "预览之后清单已有变化，请重新检查预览再导入。",
   previewCounts: (added, replaced, kept) => `新增 ${added} 部 · 替换 ${replaced} 部 · 保留 ${kept} 部`,
-  imported: count => `已在本机存储中确认 ${count} 部作品。`, partial: count => `操作停止前已确认 ${count} 项更改，请检查当前清单后再重试。浏览器存储不支持跨条目的事务。`,
+  imported: count => `已在本机存储中确认 ${count} 部作品。`, partial: count => `操作中止前已保存 ${count} 项更改，请检查当前清单后再重试。`,
   exportFailed: "浏览器未能准备下载，清单未改动。", importReadFailed: "未能读取文件，清单未改动。",
 };
 
@@ -66,7 +66,7 @@ export function shelfProblemText(code: ShelfProblem | ShelfBackupProblem, locale
     case "corrupt": return english ? "An unreadable record occupies this edition. It was not overwritten. Export readable entries before explicitly clearing the list." : "这个版本已有无法读取的记录，未覆盖它。请先备份可读条目，再决定是否清空清单。";
     case "missing": return english ? "This edition was removed from the list. No position or state was written." : "这个版本已从清单移除，没有再写入位置或状态。";
     case "limit": return english ? "The list holds at most 200 editions. Existing or unreadable entries will not be discarded to make room." : "清单最多保留 200 个语言版本，不会自动丢弃已有或无法读取的条目来腾出位置。";
-    case "size": return english ? "The backup exceeds 1 MiB. No entries were imported." : "备份超过 1 MiB，没有导入任何条目。";
+    case "size": return english ? "The backup exceeds 1 MB. No entries were imported." : "备份文件超过 1 MB，没有导入任何条目。";
     case "syntax": return english ? "This is not a readable JSON backup. Your list is unchanged." : "这不是可读取的 JSON 备份，清单未改动。";
     case "version": return english ? "This backup format or version is not supported. Your list is unchanged." : "不支持这个备份格式或版本，清单未改动。";
     case "duplicate": return english ? "The backup repeats a language edition. Resolve the duplicate before importing." : "备份中重复出现了同一语言版本，请解决重复后再导入。";

@@ -10,25 +10,61 @@ import { getUi, type UiCopy } from "./ui-copy.ts";
  */
 export type ApiErrorPayload = { error?: { code?: unknown; message?: unknown } };
 
+export type ApiErrorOptions = {
+  /**
+   * `"auth"` maps `UNAUTHENTICATED` to a credential-check hint (login/restore);
+   * `"general"` (default) maps it to a session-expired hint for signed-in pages.
+   */
+  context?: "auth" | "general";
+};
+
 /**
- * The codes a form can say something useful about.
+ * Known backend error codes mapped to clear, reader-friendly copy in the
+ * page's own language.
  *
  * The API answers with a stable code and a deliberately generic English
  * sentence: it cannot know what the page around it is doing, and it must not
- * leak internals. A code is the seam where the two meet — the page reads the
- * code and speaks to the reader in the page's own language. Codes that are not
- * listed here keep whatever the server said.
+ * leak internals. Every domain error code defined by `DOMAIN_ERROR_RESPONSES`
+ * is translated here so readers never see raw English backend jargon.
  */
-const CODE_MESSAGES: Readonly<Record<string, (ui: UiCopy) => string>> = Object.freeze({
-  // Registering an address that already has an account, or moving an account
-  // onto an address somebody else holds. Both are 409; the difference from a
-  // generic conflict is that the reader has a next step.
+const CODE_MESSAGES: Readonly<Record<string, (ui: UiCopy, options?: ApiErrorOptions) => string>> = Object.freeze({
+  UNAUTHENTICATED: (ui, options) =>
+    options?.context === "auth" ? ui.auth.invalidCredentials : ui.errors.sessionExpired,
+  BAD_USER_INPUT: (ui) => ui.errors.badInput,
   EMAIL_TAKEN: (ui) => ui.auth.emailTaken,
-  // A 429 must never echo the API's generic English sentence. The form adds a
-  // wait time when the proxy relays a valid Retry-After; every other surface
-  // gets this language-appropriate answer.
   RATE_LIMITED: (ui) => ui.auth.rateLimited,
+  FORBIDDEN: (ui) => ui.errors.forbidden,
+  NOT_FOUND: (ui) => ui.errors.notFound,
+  CONFLICT: (ui) => ui.errors.conflict,
+  ARTICLE_VERSION_CONFLICT: (ui) => ui.errors.articleVersionConflict,
+  IMPORT_PLAN_INVALID: (ui) => ui.errors.importPlanInvalid,
+  IDEMPOTENCY_CONFLICT: (ui) => ui.errors.idempotencyConflict,
+  ACCOUNT_DEACTIVATED: (ui) => ui.errors.accountDeactivated,
+  SERVICE_UNAVAILABLE: (ui) => ui.errors.serviceUnavailable,
+  UNAVAILABLE: (ui) => ui.errors.serviceUnavailable,
+  MAIL_DISABLED: (ui) => ui.errors.mailDisabled,
+  MAIL_PROVIDER_NOT_READY: (ui) => ui.errors.mailProviderNotReady,
+  MEDIA_DELETE_DISABLED: (ui) => ui.errors.mediaDeleteDisabled,
+  MODERATION_UNAVAILABLE: (ui) => ui.errors.moderationUnavailable,
+  COMMENT_DEPTH_EXCEEDED: (ui) => ui.errors.commentDepthExceeded,
+  MESSAGE_BLOCKED: (ui) => ui.errors.messageBlocked,
+  MESSAGE_REVOKE_WINDOW_CLOSED: (ui) => ui.errors.messageRevokeWindowClosed,
+  MESSAGE_REVOKED: (ui) => ui.errors.messageRevoked,
+  MESSAGE_REFERENCE_NOT_FOUND: (ui) => ui.errors.messageReferenceNotFound,
+  PAYLOAD_TOO_LARGE: (ui) => ui.errors.payloadTooLarge,
+  UNSUPPORTED_MEDIA_TYPE: (ui) => ui.errors.unsupportedMediaType,
+  INTERNAL: (ui) => ui.errors.internal,
+  INTERNAL_SERVER_ERROR: (ui) => ui.errors.internal,
 });
+
+const NETWORK_ERROR_PATTERNS = [
+  /^failed to fetch$/i,
+  /^load failed$/i,
+  /^fetch failed$/i,
+  /^networkerror\b/i,
+  /^network request failed$/i,
+  /the internet connection appears to be offline/i,
+];
 
 /** The code the API answered with, or `""` when the body has none. */
 export function apiErrorCode(payload: unknown): string {
@@ -42,17 +78,39 @@ export function apiErrorCode(payload: unknown): string {
  * Words to show a reader for a refused request.
  *
  * A known code is answered from the interface copy, so the sentence matches the
- * page around it. Anything else keeps the server's message — an unknown code
- * with a generic fallback would hide the one clue that is left — and a body
- * with nothing usable in it falls back to `fallback`.
+ * page around it. Unrecognised custom codes still pass through their message so
+ * novel clues are not silently swallowed, and an unusable body falls back to
+ * `fallback`.
  */
-export function apiErrorMessage(payload: unknown, locale: Locale, fallback?: string): string {
+export function apiErrorMessage(
+  payload: unknown,
+  locale: Locale,
+  fallback?: string,
+  options?: ApiErrorOptions,
+): string {
   const ui = getUi(locale);
   const resolved = fallback ?? ui.auth.failed;
   if (typeof payload !== "object" || payload === null || !("error" in payload)) return resolved;
   const error = (payload as ApiErrorPayload).error;
   if (typeof error !== "object" || error === null) return resolved;
   const known = CODE_MESSAGES[apiErrorCode(payload)];
-  if (known) return known(ui);
+  if (known) return known(ui, options);
   return typeof error.message === "string" && error.message ? error.message : resolved;
+}
+
+/**
+ * Turns a caught client-side exception (such as a browser `TypeError: Failed to
+ * fetch` or `AbortError`) into a clear localized sentence instead of leaking
+ * raw English engine text into the UI.
+ */
+export function friendlyErrorMessage(caught: unknown, locale: Locale, fallback?: string): string {
+  const ui = getUi(locale);
+  const resolved = fallback ?? ui.auth.failed;
+  if (!(caught instanceof Error) || !caught.message) return resolved;
+  const trimmed = caught.message.trim();
+  if (!trimmed) return resolved;
+  if (caught.name === "AbortError" || NETWORK_ERROR_PATTERNS.some((pattern) => pattern.test(trimmed))) {
+    return ui.errors.network;
+  }
+  return trimmed;
 }

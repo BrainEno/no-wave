@@ -3,7 +3,7 @@ import { useNotificationActions } from "@/components/chrome/notification-provide
 import { useState, type FormEvent } from "react";
 import { useRouter } from "@/lib/framework/navigation.ts";
 import { writingRecoveryBoundary } from "@/lib/writing-recovery-boundary.ts";
-import { apiErrorCode } from "@/lib/api-error.ts";
+import { apiErrorCode, friendlyErrorMessage } from "@/lib/api-error.ts";
 import { signInFailureMessage } from "@/lib/rate-limit.ts";
 import { signInSuccessMessage } from "@/lib/auth-navigation.ts";
 import { getUi } from "@/lib/ui-copy.ts";
@@ -87,7 +87,7 @@ export function SignInForm({ nextPath, mailEnabled, locale = "zh-CN" }: SignInFo
       router.replace(nextPath);
       router.refresh();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : ui.auth.failed);
+      setError(friendlyErrorMessage(caught, locale, ui.auth.failed));
     } finally {
       finishSessionChange();
       setBusy(false);
