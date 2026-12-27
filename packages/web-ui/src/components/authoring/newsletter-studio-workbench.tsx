@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { apiErrorMessage } from '../../lib/api-error.ts';
+import { getUi } from '../../lib/ui-copy.ts';
 import {
   detectEditorialCalendarConflicts,
   exportEditorialCalendarToIcs,
@@ -322,8 +324,9 @@ function ReadyNewsletterStudioWorkbench({
         error?: { code?: string; message?: string };
       };
       if (!res.ok) {
+        const uiLocale = locale === 'zh' ? 'zh-CN' : 'en';
         setErrorMessage(
-          `${copy.actionFailedPrefix}${json.error?.code ?? res.status} ${json.error?.message ?? ''}`.trim(),
+          `${copy.actionFailedPrefix}${apiErrorMessage(json, uiLocale, getUi(uiLocale).errors.internal)}`,
         );
         return;
       }
@@ -331,7 +334,10 @@ function ReadyNewsletterStudioWorkbench({
       setStatusMessage(successMsg);
       await refreshSnapshot();
     } catch {
-      setErrorMessage(`${copy.actionFailedPrefix}NETWORK_ERROR`);
+      const uiLocale = locale === 'zh' ? 'zh-CN' : 'en';
+      setErrorMessage(
+        `${copy.actionFailedPrefix}${getUi(uiLocale).errors.network}`,
+      );
     } finally {
       setSubmitting(false);
     }

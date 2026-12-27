@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { apiErrorMessage } from "@/lib/api-error.ts";
+import { apiErrorMessage, friendlyErrorMessage } from "@/lib/api-error.ts";
 import { ContentEditable } from "@lexical/react/LexicalContentEditable";
 import { LexicalExtensionComposer } from "@lexical/react/LexicalExtensionComposer";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
@@ -180,7 +180,7 @@ function Toolbar({
       return;
     }
     if (file.size < 1 || file.size > 8 * 1024 * 1024) {
-      onError("单张图片大小必须大于 0 且不超过 8 MiB。");
+      onError("单张图片大小必须大于 0 且不超过 8 MB。");
       return;
     }
     // Alt text and caption are asked for together, in one dialog, instead of in
@@ -211,9 +211,7 @@ function Toolbar({
       });
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) {
-        const message = typeof payload === "object" && payload !== null && "error" in payload
-          ? (payload as { error?: { message?: unknown } }).error?.message : undefined;
-        throw new Error(typeof message === "string" ? message : "图片上传失败，请稍后重试。");
+        throw new Error(apiErrorMessage(payload, "zh-CN", "图片上传失败，请稍后重试。"));
       }
       const data = typeof payload === "object" && payload !== null && "data" in payload
         ? (payload as { data?: unknown }).data : null;
@@ -229,7 +227,7 @@ function Toolbar({
       onStatus("图片已上传并插入正文。");
     } catch (caught) {
       onStatus("");
-      onError(caught instanceof Error ? caught.message : "图片上传失败，请稍后重试。");
+      onError(friendlyErrorMessage(caught, "zh-CN", "图片上传失败，请稍后重试。"));
     } finally {
       setUploading(false);
       if (fileInput.current) fileInput.current.value = "";
@@ -767,7 +765,7 @@ export function ArticleEditor({
         create.mayHaveCommitted = true;
         setError("暂时无法确认作品是否已创建。你可以点下方「确认上次保存」，或先核对作品列表。");
       } else {
-        setError(caught instanceof Error ? caught.message : "保存失败，请重试。");
+        setError(friendlyErrorMessage(caught, "zh-CN", "保存失败，请重试。"));
       }
     } finally {
       inFlight.current = false;
@@ -857,7 +855,7 @@ export function ArticleEditor({
       if (!response.ok) throw new Error(apiError(payload, "删除失败，请检查网络后重试。"));
       onDeleted(article);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "删除失败，请重试。");
+      setError(friendlyErrorMessage(caught, "zh-CN", "删除失败，请重试。"));
     } finally {
       setBusy(false);
     }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { apiErrorMessage } from "../../lib/api-error.ts";
 import { getGovernanceCopy } from "../../lib/governance/governance-copy.ts";
 import {
   createGovernanceIdempotencyKey,
@@ -17,16 +18,8 @@ export interface AdminGovernanceConsoleProps {
 
 type ConsoleTab = "escalations" | "holds" | "audit" | "policy" | "snapshots";
 
-function extractErrorMessage(payload: unknown, fallback: string): string {
-  if (
-    typeof payload === "object" &&
-    payload !== null &&
-    "error" in payload &&
-    typeof (payload as { error?: { message?: unknown } }).error?.message === "string"
-  ) {
-    return (payload as { error: { message: string } }).error.message;
-  }
-  return fallback;
+function extractErrorMessage(payload: unknown, locale: GovernanceLocale, fallback: string): string {
+  return apiErrorMessage(payload, locale, fallback);
 }
 
 export function AdminGovernanceConsole({
@@ -96,7 +89,7 @@ export function AdminGovernanceConsole({
       }
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok || typeof payload !== "object" || payload === null || !("data" in payload)) {
-        setError(extractErrorMessage(payload, copy.adminLoadError));
+        setError(extractErrorMessage(payload, locale, copy.adminLoadError));
         return;
       }
       const data = (payload as { data: GovernanceOverviewSnapshot }).data;
@@ -114,7 +107,7 @@ export function AdminGovernanceConsole({
     } finally {
       setLoading(false);
     }
-  }, [copy.adminForbiddenNotice, copy.adminLoadError, copy.adminUnauthenticatedNotice, endpoint]);
+  }, [copy.adminForbiddenNotice, copy.adminLoadError, copy.adminUnauthenticatedNotice, endpoint, locale]);
 
   useEffect(() => {
     void loadOverview();
@@ -133,7 +126,7 @@ export function AdminGovernanceConsole({
       });
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) {
-        setError(extractErrorMessage(payload, copy.adminLoadError));
+        setError(extractErrorMessage(payload, locale, copy.adminLoadError));
         return;
       }
       const result = (payload as { data?: { createdCount?: number; totalOpen?: number } }).data;
@@ -167,7 +160,7 @@ export function AdminGovernanceConsole({
       });
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) {
-        setError(extractErrorMessage(payload, copy.adminLoadError));
+        setError(extractErrorMessage(payload, locale, copy.adminLoadError));
         return;
       }
       await loadOverview();
@@ -202,7 +195,7 @@ export function AdminGovernanceConsole({
       });
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) {
-        setError(extractErrorMessage(payload, copy.adminLoadError));
+        setError(extractErrorMessage(payload, locale, copy.adminLoadError));
         return;
       }
       setBanner(
@@ -234,7 +227,7 @@ export function AdminGovernanceConsole({
       });
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok || typeof payload !== "object" || payload === null || !("data" in payload)) {
-        setError(extractErrorMessage(payload, copy.adminLoadError));
+        setError(extractErrorMessage(payload, locale, copy.adminLoadError));
         return;
       }
       const rows = (payload as { data: GlobalModerationAuditRecord[] }).data;
@@ -271,7 +264,7 @@ export function AdminGovernanceConsole({
       });
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) {
-        setError(extractErrorMessage(payload, copy.adminLoadError));
+        setError(extractErrorMessage(payload, locale, copy.adminLoadError));
         return;
       }
       const version = (payload as { data?: { version?: number } }).data?.version ?? overview.policy.version + 1;
@@ -303,7 +296,7 @@ export function AdminGovernanceConsole({
       });
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) {
-        setError(extractErrorMessage(payload, copy.adminLoadError));
+        setError(extractErrorMessage(payload, locale, copy.adminLoadError));
         return;
       }
       setBanner(copy.snapshotPublishedNotice);
