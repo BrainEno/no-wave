@@ -1,23 +1,9 @@
 import { Link } from "@/lib/framework/link.tsx";
 import { useState, type FormEvent } from "react";
+import { apiErrorCode, apiErrorMessage, friendlyErrorMessage } from "@/lib/api-error.ts";
 import { mailFormError } from "@/lib/mail-capability-copy.ts";
 import { getUi } from "@/lib/ui-copy.ts";
 import type { Locale } from "@/lib/content.ts";
-
-type ApiErrorPayload = { error?: { message?: unknown } };
-
-function errorMessage(payload: unknown, fallback: string): string {
-  if (typeof payload !== "object" || payload === null || !("error" in payload)) return fallback;
-  const error = (payload as ApiErrorPayload).error;
-  return error && typeof error.message === "string" ? error.message : fallback;
-}
-
-/** The API's own code, when it sent one. */
-function errorCodeOf(payload: unknown): string | null {
-  if (typeof payload !== "object" || payload === null || !("error" in payload)) return null;
-  const code = (payload as { error?: { code?: unknown } }).error?.code;
-  return typeof code === "string" ? code : null;
-}
 
 export function ForgotPasswordForm({ locale = "zh-CN" }: { locale?: Locale }) {
   const a = getUi(locale).account.forgotPassword;
@@ -44,14 +30,14 @@ export function ForgotPasswordForm({ locale = "zh-CN" }: { locale?: Locale }) {
         // delivery service configured. Two different facts, two different
         // sentences: answer in the visitor's language rather than echoing the
         // API's English message.
-        throw new Error(mailFormError(errorCodeOf(payload), locale));
+        throw new Error(mailFormError(apiErrorCode(payload) || null, locale));
       }
-      if (!response.ok) throw new Error(errorMessage(payload, a.failed));
+      if (!response.ok) throw new Error(apiErrorMessage(payload, locale, a.failed));
       // `202` is the only answer the API gives, and it means the same thing in
       // both cases: nothing here may suggest whether the address is known.
       setSent(true);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : a.failed);
+      setError(friendlyErrorMessage(caught, locale, a.failed));
     } finally {
       setBusy(false);
     }

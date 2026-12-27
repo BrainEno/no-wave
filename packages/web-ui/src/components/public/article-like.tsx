@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "@/lib/framework/link.tsx";
+import { apiErrorMessage } from "@/lib/api-error.ts";
 import { articlePath, type Locale } from "@/lib/content.ts";
 import { getUi } from "@/lib/ui-copy.ts";
 
@@ -168,9 +169,5 @@ function readState(payload: unknown): LikeState | null {
 }
 
 function readError(payload: unknown, fallback = "收藏状态没能保存，请稍后重试。"): string {
-  if (typeof payload === "object" && payload !== null && "error" in payload) {
-    const error = (payload as { error?: { message?: unknown } }).error;
-    if (error && typeof error.message === "string") return error.message;
-  }
-  return fallback;
+  return apiErrorMessage(payload, "zh-CN", fallback);
 }

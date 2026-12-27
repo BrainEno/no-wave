@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useState } from "react";
+import { apiErrorMessage } from "../../lib/api-error.ts";
 import { MODERATION_MAX_NOTE_LENGTH } from "@no-wave/web-http";
 import { getGovernanceCopy } from "../../lib/governance/governance-copy.ts";
 import type {
@@ -161,14 +162,7 @@ export function ModerationDecisionsPanel({
       );
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) {
-        const message =
-          typeof payload === "object" &&
-          payload !== null &&
-          "error" in payload &&
-          typeof (payload as { error?: { message?: unknown } }).error?.message === "string"
-            ? (payload as { error: { message: string } }).error.message
-            : copy.disabledNotice;
-        setAppealError(message);
+        setAppealError(apiErrorMessage(payload, locale, copy.disabledNotice));
         return;
       }
       const id =

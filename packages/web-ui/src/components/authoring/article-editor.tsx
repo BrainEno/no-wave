@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { apiErrorMessage } from "@/lib/api-error.ts";
 import { ContentEditable } from "@lexical/react/LexicalContentEditable";
 import { LexicalExtensionComposer } from "@lexical/react/LexicalExtensionComposer";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
@@ -267,11 +268,7 @@ function Toolbar({
 
 /** @param fallback — the message shown when the API did not say why it failed. */
 function apiError(payload: unknown, fallback = "保存失败，请检查网络后重试。"): string {
-  if (typeof payload === "object" && payload !== null && "error" in payload) {
-    const error = (payload as { error?: { message?: unknown } }).error;
-    if (error && typeof error.message === "string") return error.message;
-  }
-  return fallback;
+  return apiErrorMessage(payload, "zh-CN", fallback);
 }
 
 function isSavedArticle(value: unknown): value is AuthoringArticle {

@@ -64,9 +64,10 @@ type CommentView = {
   replies?: CommentView[];
 };
 
+import { apiErrorMessage } from "@/lib/api-error.ts";
+
 function readError(value: unknown): string {
-  if (isRecord(value) && isRecord(value.error) && typeof value.error.message === "string") return value.error.message;
-  return "评论暂时无法提交，请稍后重试。";
+  return apiErrorMessage(value, "zh-CN", "评论暂时无法提交，请稍后重试。");
 }
 
 function isComment(value: unknown): value is CommentView {

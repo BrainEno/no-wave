@@ -1,5 +1,6 @@
 import { Link } from "@/lib/framework/link.tsx";
 import { useNotificationActions } from "@/components/chrome/notification-provider.tsx";
+import { apiErrorMessage } from "@/lib/api-error.ts";
 import { writingRecoveryBoundary } from "@/lib/writing-recovery-boundary.ts";
 import { useRouter } from "@/lib/framework/navigation.ts";
 import { getUi } from "@/lib/ui-copy.ts";
@@ -43,10 +44,8 @@ function dataOf(payload: unknown): unknown {
     : null;
 }
 
-function errorMessage(payload: unknown, fallback: string): string {
-  if (typeof payload !== "object" || payload === null || !("error" in payload)) return fallback;
-  const error = (payload as ApiErrorPayload).error;
-  return error && typeof error.message === "string" ? error.message : fallback;
+function errorMessage(payload: unknown, fallback: string, locale: Locale = "zh-CN"): string {
+  return apiErrorMessage(payload, locale, fallback);
 }
 
 /** The API's own code, when it sent one. */
@@ -195,7 +194,7 @@ export function AccountPanel({
           return;
         }
         if (!response.ok) {
-          setError(errorMessage(payload, errSession));
+          setError(errorMessage(payload, errSession, locale));
           setState("error");
           return;
         }
@@ -286,7 +285,7 @@ export function AccountPanel({
         return;
       }
       if (!response.ok) {
-        setError(errorMessage(payload, a.errors.mailSendFailed));
+        setError(errorMessage(payload, a.errors.mailSendFailed, locale));
         return;
       }
       // A 202 says the request was accepted, not that the mail arrived: the
@@ -336,7 +335,7 @@ export function AccountPanel({
         return;
       }
       if (!response.ok) {
-        setError(errorMessage(payload, a.errors.emailChangeFailed));
+        setError(errorMessage(payload, a.errors.emailChangeFailed, locale));
         return;
       }
       const changed = changedAddress(payload);
@@ -384,7 +383,7 @@ export function AccountPanel({
         return;
       }
       if (!response.ok) {
-        setError(errorMessage(payload, a.errors.passwordChangeFailed));
+        setError(errorMessage(payload, a.errors.passwordChangeFailed, locale));
         return;
       }
       setCurrentPassword("");
@@ -435,7 +434,7 @@ export function AccountPanel({
         return;
       }
       if (!response.ok) {
-        setError(errorMessage(await response.json().catch(() => null), a.errors.endDeviceFailed));
+        setError(errorMessage(await response.json().catch(() => null), a.errors.endDeviceFailed, locale));
         return;
       }
       await refreshDevices();
@@ -470,7 +469,7 @@ export function AccountPanel({
         return;
       }
       if (!response.ok) {
-        setError(errorMessage(payload, a.errors.endOthersFailed));
+        setError(errorMessage(payload, a.errors.endOthersFailed, locale));
         return;
       }
       const revoked = revokedCount(payload);

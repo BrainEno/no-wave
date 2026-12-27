@@ -1,17 +1,11 @@
 import { writingRecoveryBoundary } from "@/lib/writing-recovery-boundary.ts";
 import { Link } from "@/lib/framework/link.tsx";
+import { apiErrorMessage, friendlyErrorMessage } from "@/lib/api-error.ts";
 import { getUi } from "@/lib/ui-copy.ts";
 import type { Locale } from "@/lib/content.ts";
 import { useState, type FormEvent } from "react";
 
 type ResetPasswordFormProps = { token: string; locale?: Locale };
-type ApiErrorPayload = { error?: { message?: unknown } };
-
-function errorMessage(payload: unknown, fallback: string): string {
-  if (typeof payload !== "object" || payload === null || !("error" in payload)) return fallback;
-  const error = (payload as ApiErrorPayload).error;
-  return error && typeof error.message === "string" ? error.message : fallback;
-}
 
 export function ResetPasswordForm({ token, locale = "zh-CN" }: ResetPasswordFormProps) {
   const a = getUi(locale).account.resetPassword;
@@ -42,10 +36,10 @@ export function ResetPasswordForm({ token, locale = "zh-CN" }: ResetPasswordForm
         body: JSON.stringify({ token, password }),
       }), setRecoveryWarning);
       const payload: unknown = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(errorMessage(payload, a.failed));
+      if (!response.ok) throw new Error(apiErrorMessage(payload, locale, a.failed));
       setDone(true);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : a.failed);
+      setError(friendlyErrorMessage(caught, locale, a.failed));
     } finally {
       setBusy(false);
     }

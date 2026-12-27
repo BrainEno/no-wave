@@ -32,5 +32,5 @@ export function signInFailureMessage(
     const seconds = parseRetryAfterSeconds(retryAfterHeader);
     return seconds === null ? ui.auth.rateLimited : ui.auth.rateLimitedWait(retryWaitLabel(seconds, locale));
   }
-  return apiErrorMessage(payload, locale, fallback ?? ui.auth.failed);
+  return apiErrorMessage(payload, locale, fallback ?? ui.auth.failed, { context: "auth" });
 }

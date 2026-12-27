@@ -9,6 +9,7 @@ export function ReadingShelfTransfer({ locale }: { locale: Locale }) {
   const { store, actions, snapshot, canWrite, busy: writing } = useReadingShelf();
   const copy = readingShelfCopy(locale);
   const [incoming, setIncoming] = useState<ShelfRecord[] | null>(null);
+  const [selectedFileName, setSelectedFileName] = useState("");
   const [mode, setMode] = useState<ShelfImportMode>("keep");
   const [previewStamp, setPreviewStamp] = useState("");
   const [busy, setBusy] = useState(false);
@@ -33,6 +34,7 @@ export function ReadingShelfTransfer({ locale }: { locale: Locale }) {
   async function readFile(file: File | undefined) {
     const sequence = ++fileSequence.current.value;
     setIncoming(null);
+    setSelectedFileName(file?.name ?? "");
     setFeedback("");
     setFailed(false);
     setBusy(false);
@@ -92,6 +94,7 @@ export function ReadingShelfTransfer({ locale }: { locale: Locale }) {
     setFailed(!result.ok);
     if (result.ok) {
       setIncoming(null);
+      setSelectedFileName("");
       setFeedback(copy.imported(result.applied));
     } else {
       setFeedback((result.applied > 0 ? copy.partial(result.applied) + " " : "") + shelfProblemText(result.code, locale));
@@ -101,23 +104,45 @@ export function ReadingShelfTransfer({ locale }: { locale: Locale }) {
   function discard() {
     fileSequence.current.value++;
     setIncoming(null);
+    setSelectedFileName("");
     setBusy(false);
     setFeedback("");
+    setFailed(false);
   }
 
   return (
     <section className="nw-shelf-transfer" aria-label={copy.transfer}>
-      <h2>{copy.transfer}</h2>
-      <p>{copy.importHint}</p>
-      <div className="nw-reading-actions">
-        <button className="nw-btn" type="button" disabled={!ready || snapshot.entries.length === 0} onClick={exportBackup}>{copy.export}</button>
-        <label>{copy.import}<input type="file" accept="application/json,.json" disabled={!ready} onChange={event => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = "";
-          void readFile(file);
-        }} /></label>
+      <div className="nw-shelf-transfer-head">
+        <h2>{copy.transfer}</h2>
+        <p className="nw-shelf-transfer-hint">{copy.importHint}</p>
       </div>
-      {busy ? <p role="status">{copy.loading}</p> : null}
+      <div className="nw-shelf-transfer-actions">
+        <button className="nw-btn" type="button" disabled={!ready || snapshot.entries.length === 0} onClick={exportBackup}>
+          <svg className="nw-file-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 2.5v7.5m0 0L5 7m3 3 3-3M3 12.5h10" stroke="currentColor" strokeWidth="1.4" strokeLinecap="square" />
+          </svg>
+          <span>{copy.export}</span>
+        </button>
+        <label className={`nw-btn nw-file-trigger${!ready ? " is-disabled" : ""}`}>
+          <svg className="nw-file-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 10V2.5m0 0L5 5.5m3-3 3 3M3 12.5h10" stroke="currentColor" strokeWidth="1.4" strokeLinecap="square" />
+          </svg>
+          <span>{copy.import}</span>
+          <input
+            className="nw-sr"
+            type="file"
+            accept="application/json,.json"
+            disabled={!ready}
+            onChange={event => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              void readFile(file);
+            }}
+          />
+        </label>
+        {selectedFileName ? <span className="nw-file-selected" title={selectedFileName}>{selectedFileName}</span> : null}
+      </div>
+      {busy ? <p className="nw-notice-status" role="status">{copy.loading}</p> : null}
       {incoming ? (
         <div className="nw-shelf-preview" aria-label={copy.preview} role="region">
           <h3>{copy.preview}</h3>
@@ -126,16 +151,16 @@ export function ReadingShelfTransfer({ locale }: { locale: Locale }) {
             setPreviewStamp(snapshot.stamp);
             setFeedback("");
           }}><option value="keep">{copy.keep}</option><option value="replace">{copy.replace}</option></select></label>
-          {plan?.ok ? <p>{copy.previewCounts(plan.added, plan.replaced, plan.kept)}</p> : <p role="alert">{shelfProblemText(plan?.code ?? "entry", locale)}</p>}
+          {plan?.ok ? <p>{copy.previewCounts(plan.added, plan.replaced, plan.kept)}</p> : <p className="nw-notice-error" role="alert">{shelfProblemText(plan?.code ?? "entry", locale)}</p>}
           <ul>{incoming.map(entry => <li key={shelfIdentity(entry)}>{entry.title} · {entry.author} · {entry.locale === "en" ? copy.english : copy.chinese}</li>)}</ul>
-          {stale ? <p role="status">{copy.stalePreview} <button type="button" onClick={() => { setPreviewStamp(snapshot.stamp); setFeedback(""); }}>{copy.preview}</button></p> : null}
+          {stale ? <p className="nw-notice-status" role="status">{copy.stalePreview} <button type="button" onClick={() => { setPreviewStamp(snapshot.stamp); setFeedback(""); }}>{copy.preview}</button></p> : null}
           <div className="nw-reading-actions">
             <button className="nw-btn" type="button" disabled={!canWrite || writing || !plan?.ok || stale} onClick={() => void applyPreview()}>{copy.apply}</button>
             <button type="button" onClick={discard}>{copy.discard}</button>
           </div>
         </div>
       ) : null}
-      {feedback ? <p role={failed ? "alert" : "status"}>{feedback}</p> : null}
+      {feedback ? <p className={failed ? "nw-notice-error" : "nw-notice-status"} role={failed ? "alert" : "status"}>{feedback}</p> : null}
     </section>
   );
 }
