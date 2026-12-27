@@ -231,3 +231,155 @@ test("Submissions HTTP API enforces auth, blind PII isolation, full review workf
     assert.equal(delPlanRes.status, 200);
   });
 });
+
+test("Submissions HTTP API enforces editor self-review COI, terminal decision immutability, and revision round-trip", async () => {
+  await withSubmissionsApiServer(async ({ baseUrl }) => {
+    const editorToken = signedToken("coi-editor-1");
+    const authorToken = signedToken("coi-author-1");
+    const outsiderToken = signedToken("coi-outsider-1");
+
+    // 1. Provision editor publication
+    const deskRes = await fetch(`${baseUrl}/api/v1/me/submissions/desk`, {
+      headers: { authorization: `Bearer ${editorToken}` },
+    });
+    assert.equal(deskRes.status, 200);
+    const deskJson = (await deskRes.json()) as { data: { publication: { id: string } } };
+    const publicationId = deskJson.data.publication.id;
+
+    // 2. Editor submits own manuscript -> cannot cast a review ballot on own work (409 COI_SELF_REVIEW)
+    const selfSubRes = await fetch(`${baseUrl}/api/v1/me/submissions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${editorToken}`,
+        "content-type": "application/json",
+        "idempotency-key": "coi-self-1",
+      },
+      body: JSON.stringify({
+        publicationId,
+        authorName: "Editor Author",
+        title: "Self-Submitted Essay",
+        bodyText: "An essay submitted by the publication owner to verify self-review COI blocking.",
+        genre: "essay",
+        language: "en",
+      }),
+    });
+    assert.equal(selfSubRes.status, 201);
+    const selfSubId = ((await selfSubRes.json()) as { data: { id: string } }).data.id;
+
+    const selfBallotRes = await fetch(`${baseUrl}/api/v1/me/submissions/${selfSubId}/ballots`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${editorToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        voice: 5,
+        structure: 5,
+        originality: 5,
+        craft: 5,
+        thematicFit: 5,
+        vote: "strong_yes",
+      }),
+    });
+    assert.equal(selfBallotRes.status, 409);
+    const selfBallotJson = (await selfBallotRes.json()) as { error: { code: string } };
+    assert.equal(selfBallotJson.error.code, "COI_SELF_REVIEW");
+
+    // 3. External author submits -> editor requests revision -> author resubmits -> editor accepts -> second decision rejected (409 SUBMISSION_TERMINAL)
+    const extSubRes = await fetch(`${baseUrl}/api/v1/me/submissions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${authorToken}`,
+        "content-type": "application/json",
+        "idempotency-key": "coi-ext-1",
+      },
+      body: JSON.stringify({
+        publicationId,
+        authorName: "Su Qing",
+        authorEmail: "su.qing@example.org",
+        title: "Winter Ferry",
+        bodyText: "Draft one by Su Qing (su.qing@example.org) crossing the fogged harbor.",
+        genre: "fiction",
+        language: "en",
+      }),
+    });
+    assert.equal(extSubRes.status, 201);
+    const extSubId = ((await extSubRes.json()) as { data: { id: string } }).data.id;
+
+    const reqRevRes = await fetch(`${baseUrl}/api/v1/me/submissions/${extSubId}/decision`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${editorToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        decision: "revision_requested",
+        decisionNote: "Please tighten the closing stanza.",
+      }),
+    });
+    assert.equal(reqRevRes.status, 200);
+
+    // Outsider cannot submit revision
+    const outsiderRev = await fetch(`${baseUrl}/api/v1/me/submissions/${extSubId}/revisions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${outsiderToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        bodyText: "Unauthorized revision attempt that must be rejected with 403.",
+      }),
+    });
+    assert.equal(outsiderRev.status, 403);
+
+    // Author submits revision -> revisionRound becomes 2, status returns to under_review, PII redacted
+    const revRes = await fetch(`${baseUrl}/api/v1/me/submissions/${extSubId}/revisions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${authorToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        bodyText: "Revised manuscript by Su Qing (su.qing@example.org) with a sharper ending.",
+      }),
+    });
+    assert.equal(revRes.status, 200);
+    const revJson = (await revRes.json()) as {
+      data: { revisionRound: number; status: string; redactedBodyText: string };
+    };
+    assert.equal(revJson.data.revisionRound, 2);
+    assert.equal(revJson.data.status, "under_review");
+    assert.equal(revJson.data.redactedBodyText.includes("Su Qing"), false);
+    assert.equal(revJson.data.redactedBodyText.includes("su.qing@example.org"), false);
+
+    // Editor accepts -> 200
+    const acceptRes = await fetch(`${baseUrl}/api/v1/me/submissions/${extSubId}/decision`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${editorToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        decision: "accepted",
+        decisionNote: "Accepted for the spring issue.",
+      }),
+    });
+    assert.equal(acceptRes.status, 200);
+
+    // Attempting to overwrite finalized accepted decision -> 409 SUBMISSION_TERMINAL
+    const overwriteRes = await fetch(`${baseUrl}/api/v1/me/submissions/${extSubId}/decision`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${editorToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        decision: "declined",
+        decisionNote: "Should not overwrite an accepted decision.",
+      }),
+    });
+    assert.equal(overwriteRes.status, 409);
+    const overwriteJson = (await overwriteRes.json()) as { error: { code: string } };
+    assert.equal(overwriteJson.error.code, "SUBMISSION_TERMINAL");
+  });
+});

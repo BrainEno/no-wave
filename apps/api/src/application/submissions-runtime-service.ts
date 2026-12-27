@@ -1054,7 +1054,7 @@ export class SubmissionsRuntimeService {
       };
     }
 
-    if (record.authorUserId === actor.userId && !isEditor) {
+    if (record.authorUserId === actor.userId) {
       return {
         ok: false,
         statusCode: 409,
@@ -1156,6 +1156,15 @@ export class SubmissionsRuntimeService {
         statusCode: 409,
         errorCode: 'SUBMISSION_WITHDRAWN',
         errorMessage: 'Cannot record a decision on a withdrawn submission.',
+      };
+    }
+
+    if (TERMINAL_STATUSES.has(record.status)) {
+      return {
+        ok: false,
+        statusCode: 409,
+        errorCode: 'SUBMISSION_TERMINAL',
+        errorMessage: 'Cannot record a decision on an already closed submission.',
       };
     }
 

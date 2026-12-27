@@ -12,7 +12,8 @@ import {
 } from "@/lib/discovery/discovery-copy.ts";
 import type { SearchableWork } from "@/lib/discovery/literary-search-index.ts";
 import type { ReadingTrail } from "@/lib/discovery/reading-trail-model.ts";
-import { PRIVATE_PAGE_HEADERS } from "../lib/http-policy.ts";
+import { PUBLIC_PAGE_HEADERS } from "../lib/http-policy.ts";
+import { metaDescriptors, siteUrlFromMatches } from "../lib/meta.ts";
 import { publicContentSource } from "../lib/runtime.ts";
 
 const DISCOVERY_LIVE_WORKS_LIMIT = 100;
@@ -179,15 +180,33 @@ export async function loader({ request }: LoaderFunctionArgs) {
   };
 }
 
-export const headers: HeadersFunction = () => PRIVATE_PAGE_HEADERS;
+export const headers: HeadersFunction = () => PUBLIC_PAGE_HEADERS;
 
-export const meta: MetaFunction<typeof loader> = ({ loaderData }) => {
+export const meta: MetaFunction<typeof loader> = ({ loaderData, matches }) => {
   const locale: DiscoveryLocale = loaderData?.locale === "en" ? "en" : "zh";
   const copy = getDiscoveryCopy(locale);
-  return [
-    { title: `${copy.heading} · No Wave` },
-    { name: "description", content: copy.subtitle },
-  ];
+  const origin = siteUrlFromMatches(matches) ?? "https://no-wave.example";
+  const zhUrl = new URL("/discover", origin).toString();
+  const enUrl = new URL("/en/discover", origin).toString();
+  const canonical = locale === "en" ? enUrl : zhUrl;
+  return metaDescriptors({
+    title: copy.heading,
+    description: copy.subtitle,
+    alternates: {
+      canonical,
+      languages: {
+        "zh-CN": zhUrl,
+        en: enUrl,
+      },
+    },
+    openGraph: {
+      type: "website",
+      title: copy.heading,
+      description: copy.subtitle,
+      url: canonical,
+      locale: locale === "en" ? "en_US" : "zh_CN",
+    },
+  });
 };
 
 export default function DiscoverRoute() {

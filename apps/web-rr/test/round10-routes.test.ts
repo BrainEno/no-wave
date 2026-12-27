@@ -38,3 +38,12 @@ test("Round 10 authoring routes enforce session redirect and noindex robots meta
     assert.ok(content.includes("noindex, nofollow"), `${filename} must set noindex, nofollow`);
   }
 });
+
+test("Public discovery and transparency routes export PUBLIC_PAGE_HEADERS and bilingual canonical metadata", async () => {
+  for (const filename of ["discover.tsx", "transparency.tsx"]) {
+    const content = await readFile(new URL(`../app/routes/${filename}`, import.meta.url), "utf8");
+    assert.ok(content.includes("PUBLIC_PAGE_HEADERS"), `${filename} must export PUBLIC_PAGE_HEADERS`);
+    assert.ok(content.includes("metaDescriptors"), `${filename} must use metaDescriptors for canonical & hreflang`);
+    assert.ok(content.includes('"zh-CN"'), `${filename} must declare zh-CN hreflang alternate`);
+  }
+});

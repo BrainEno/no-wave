@@ -9,6 +9,7 @@ import { hasUsableSession, sessionMarkerFrom } from "@no-wave/web-http";
 import { NewsletterStudioWorkbench } from "@/components/authoring/newsletter-studio-workbench.tsx";
 import { getNewsletterStudioCopy } from "@/lib/newsletter/newsletter-copy.ts";
 import { PRIVATE_PAGE_HEADERS } from "../lib/http-policy.ts";
+import { localeFor } from "../lib/locale.ts";
 import { loadNewsletterStudioState } from "../lib/newsletter-studio-loader.ts";
 
 /**
@@ -17,19 +18,21 @@ import { loadNewsletterStudioState } from "../lib/newsletter-studio-loader.ts";
  * Strictly backed by real authenticated backend persistence (`GET /api/v1/me/newsletter/studio`).
  * Contains ZERO hardcoded demo drafts, subscribers, stats, or calendar events.
  */
-export async function loader({ request }: LoaderFunctionArgs) {
+export async function loader({ request, url }: LoaderFunctionArgs) {
   if (!hasUsableSession(sessionMarkerFrom(request))) {
     throw redirect("/sign-in?next=%2Fwrite%2Fnewsletter", {
       headers: PRIVATE_PAGE_HEADERS,
     });
   }
-  return loadNewsletterStudioState(request);
+  const locale: "zh" | "en" = localeFor(url) === "en" ? "en" : "zh";
+  const loadState = await loadNewsletterStudioState(request);
+  return { locale, loadState };
 }
 
 export const headers: HeadersFunction = () => PRIVATE_PAGE_HEADERS;
 
-export const meta: MetaFunction = () => {
-  const copy = getNewsletterStudioCopy("zh");
+export const meta: MetaFunction<typeof loader> = ({ loaderData }) => {
+  const copy = getNewsletterStudioCopy(loaderData?.locale === "en" ? "en" : "zh");
   return [
     { title: `${copy.heading} · ${copy.kicker}` },
     { name: "robots", content: "noindex, nofollow" },
@@ -37,7 +40,7 @@ export const meta: MetaFunction = () => {
 };
 
 export default function WriteNewsletterRoute() {
-  const loadState = useLoaderData<typeof loader>();
+  const { locale, loadState } = useLoaderData<typeof loader>();
   return (
     <main
       id="top"
@@ -45,7 +48,7 @@ export default function WriteNewsletterRoute() {
       className="nw-w nw-head nw-private-page"
       data-route="write-newsletter"
     >
-      <NewsletterStudioWorkbench locale="zh" loadState={loadState} />
+      <NewsletterStudioWorkbench locale={locale} loadState={loadState} />
     </main>
   );
 }
