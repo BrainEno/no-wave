@@ -10,18 +10,15 @@ import governanceStyles from "../../../../packages/web-ui/src/components/governa
 import type { GovernanceLocale } from "@/lib/governance/governance-types.ts";
 import { loadPublicTransparencyReport } from "../lib/governance-loader.ts";
 import { PUBLIC_PAGE_HEADERS } from "../lib/http-policy.ts";
+import { localeFor } from "../lib/locale.ts";
 import { metaDescriptors, siteUrlFromMatches } from "../lib/meta.ts";
 
 export const links: LinksFunction = () => [
   { rel: "stylesheet", href: governanceStyles },
 ];
 
-export async function loader({ request }: LoaderFunctionArgs) {
-  const url = new URL(request.url);
-  const locale: GovernanceLocale =
-    url.pathname === "/en/transparency" || url.pathname.startsWith("/en/")
-      ? "en"
-      : "zh-CN";
+export async function loader({ url }: LoaderFunctionArgs) {
+  const locale: GovernanceLocale = localeFor(url) === "en" ? "en" : "zh-CN";
   const result = await loadPublicTransparencyReport();
   return {
     locale,

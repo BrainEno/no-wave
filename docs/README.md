@@ -115,6 +115,7 @@ Architecture decision records and their Accepted/Superseded status live in the [
 
 ## docs/audit
 
+- [Round 17 全站产品整合、核心用户旅程验收与 RC 加固审计（2026-12）](audit/round17-rc-hardening.md) — Status: active
 - [Round 3 剩余议题系统性加固与验收记录（2026-12）](audit/2026-12-round3-hardening-acceptance.md) — Status: active
 - [全面技术审计与 Node.js → Bun 迁移可行性评估（2026-12-04）](audit/full-audit-and-bun-migration-2026-12.md) — Status: active
 - [Roadmap evidence review](audit/2026-11-roadmap-evidence.md) — Status: archived

@@ -12,7 +12,8 @@ import {
 } from "@/lib/discovery/discovery-copy.ts";
 import type { SearchableWork } from "@/lib/discovery/literary-search-index.ts";
 import type { ReadingTrail } from "@/lib/discovery/reading-trail-model.ts";
-import { PUBLIC_PAGE_HEADERS } from "../lib/http-policy.ts";
+import { PRIVATE_PAGE_HEADERS } from "../lib/http-policy.ts";
+import { localeFor } from "../lib/locale.ts";
 import { metaDescriptors, siteUrlFromMatches } from "../lib/meta.ts";
 import { publicContentSource } from "../lib/runtime.ts";
 
@@ -139,9 +140,8 @@ function articleViewToSearchableWork(article: ArticleView): SearchableWork {
   };
 }
 
-export async function loader({ request }: LoaderFunctionArgs) {
-  const url = new URL(request.url);
-  const locale: DiscoveryLocale = url.pathname.startsWith("/en/") ? "en" : "zh";
+export async function loader({ request, url }: LoaderFunctionArgs) {
+  const locale: DiscoveryLocale = localeFor(url) === "en" ? "en" : "zh";
   const apiLocale: Locale = locale === "en" ? "en" : "zh-CN";
   const initialQuery = (url.searchParams.get("q") ?? "").slice(0, 100);
 
@@ -180,7 +180,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
   };
 }
 
-export const headers: HeadersFunction = () => PUBLIC_PAGE_HEADERS;
+export const headers: HeadersFunction = () => PRIVATE_PAGE_HEADERS;
 
 export const meta: MetaFunction<typeof loader> = ({ loaderData, matches }) => {
   const locale: DiscoveryLocale = loaderData?.locale === "en" ? "en" : "zh";
