@@ -357,8 +357,8 @@ export function createModerationServices(
     // Tell the subject. The notice is what starts the appeal window, so it is
     // written before the deadline is recorded — never the other way round.
     if (detail.case.subjectId !== null) {
-      const noticeSentAt = new Date(clock()).toISOString();
-      const appealDeadline = new Date(clock() + MODERATION_APPEAL_WINDOW_DAYS * MODERATION_DAY_MS).toISOString();
+      const noticedAtMs = clock(); const noticeSentAt = new Date(noticedAtMs).toISOString();
+      const appealDeadline = new Date(noticedAtMs + MODERATION_APPEAL_WINDOW_DAYS * MODERATION_DAY_MS).toISOString();
       try {
         await ports.notifications.createNotification({
           userId: detail.case.subjectId,
@@ -446,7 +446,7 @@ export function createModerationServices(
     if (decision.appealDeadline === null) {
       throw new ModerationConflictError("This decision has not been notified yet.");
     }
-    if (Date.parse(decision.appealDeadline) < clock()) {
+    if (Date.parse(decision.appealDeadline) <= clock()) {
       throw new ModerationConflictError("The appeal window for this decision has closed.");
     }
     const idempotencyKeyHash = keyHash(input.actorId, input.idempotencyKey);
