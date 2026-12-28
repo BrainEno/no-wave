@@ -6,6 +6,7 @@ import type { Locale } from "../content.ts";
 
 export interface ArticleOfflineEditionCopy {
   readonly regionLabel: string;
+  readonly toggleLabel: string;
   readonly kicker: string;
   readonly heading: string;
   readonly subtitle: string;
@@ -23,6 +24,7 @@ export interface ArticleOfflineEditionCopy {
 
 const ZH_COPY: ArticleOfflineEditionCopy = {
   regionLabel: "离线典藏与单篇导出",
+  toggleLabel: "离线版 · EPUB / HTML / Markdown",
   kicker: "OFFLINE EDITION",
   heading: "离线阅读版",
   subtitle: "在本地浏览器即时排印生成，不依赖云端，适配 Kindle、Apple Books、Kobo 与 Obsidian。",
@@ -43,6 +45,7 @@ const ZH_COPY: ArticleOfflineEditionCopy = {
 
 const EN_COPY: ArticleOfflineEditionCopy = {
   regionLabel: "Offline archive and single-work export",
+  toggleLabel: "Offline Edition · EPUB / HTML / Markdown",
   kicker: "OFFLINE EDITION",
   heading: "Offline Edition",
   subtitle: "Typeset locally in your browser for Kindle, Apple Books, Kobo, print, and Obsidian.",

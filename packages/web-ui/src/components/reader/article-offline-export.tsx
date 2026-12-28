@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import type { ArticleView } from "@/lib/content.ts";
 import {
   buildArticleEpubEdition,
@@ -27,11 +27,13 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
 
 /**
  * Single-work offline edition exporter for readers.
- * Produces standards-compliant EPUB 3.3, Print-Ready HTML5, and Clean Markdown
- * entirely client-side with zero backend latency.
+ * Uses progressive disclosure (collapsed by default like ArticleCitationPanel)
+ * so initial article load stays below the strict WOFF2 font transfer budget.
  */
 export function ArticleOfflineExport({ article }: ArticleOfflineExportProps) {
   const copy = articleOfflineEditionCopy(article.locale);
+  const panelId = useId();
+  const [open, setOpen] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [copied, setCopied] = useState(false);
 
@@ -95,53 +97,73 @@ export function ArticleOfflineExport({ article }: ArticleOfflineExportProps) {
   }
 
   return (
-    <section className="nw-offline-panel" aria-label={copy.regionLabel}>
-      <div className="nw-offline-head">
-        <div>
-          <span className="nw-kicker">{copy.kicker}</span>
-          <h2>{copy.heading}</h2>
-          <p className="nw-m">{copy.subtitle}</p>
+    <section
+      className="nw-offline-wrap"
+      aria-label={copy.regionLabel}
+      data-reader-studio="offline-edition"
+    >
+      <div className="nw-offline-bar">
+        <button
+          type="button"
+          className="nw-cite-toggle"
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={() => setOpen((value) => !value)}
+        >
+          {copy.toggleLabel}
+        </button>
+      </div>
+
+      {open ? (
+        <div id={panelId} className="nw-offline-panel">
+          <div className="nw-offline-head">
+            <div>
+              <span className="nw-kicker">{copy.kicker}</span>
+              <h2>{copy.heading}</h2>
+              <p className="nw-m">{copy.subtitle}</p>
+            </div>
+            <span className="nw-m nw-offline-meta">
+              {copy.metaSummary(stats.words, stats.minutes, stats.footnoteCount)}
+            </span>
+          </div>
+          <div className="nw-offline-actions">
+            <button
+              type="button"
+              className="nw-btn nw-offline-btn-primary"
+              onClick={handleDownloadEpub}
+            >
+              {copy.downloadEpub}
+            </button>
+            <button
+              type="button"
+              className="nw-btn"
+              onClick={handleDownloadHtml}
+            >
+              {copy.downloadHtml}
+            </button>
+            <button
+              type="button"
+              className="nw-btn"
+              onClick={handleDownloadMarkdown}
+            >
+              {copy.downloadMarkdown}
+            </button>
+            <button
+              type="button"
+              className="nw-btn"
+              onClick={() => {
+                void handleCopyMarkdown();
+              }}
+            >
+              {copied ? copy.copiedMarkdown : copy.copyMarkdown}
+            </button>
+          </div>
+          {statusMessage ? (
+            <p className="nw-m nw-offline-status" role="status" aria-live="polite">
+              {statusMessage}
+            </p>
+          ) : null}
         </div>
-        <span className="nw-m nw-offline-meta">
-          {copy.metaSummary(stats.words, stats.minutes, stats.footnoteCount)}
-        </span>
-      </div>
-      <div className="nw-offline-actions">
-        <button
-          type="button"
-          className="nw-btn nw-offline-btn-primary"
-          onClick={handleDownloadEpub}
-        >
-          {copy.downloadEpub}
-        </button>
-        <button
-          type="button"
-          className="nw-btn"
-          onClick={handleDownloadHtml}
-        >
-          {copy.downloadHtml}
-        </button>
-        <button
-          type="button"
-          className="nw-btn"
-          onClick={handleDownloadMarkdown}
-        >
-          {copy.downloadMarkdown}
-        </button>
-        <button
-          type="button"
-          className="nw-btn"
-          onClick={() => {
-            void handleCopyMarkdown();
-          }}
-        >
-          {copied ? copy.copiedMarkdown : copy.copyMarkdown}
-        </button>
-      </div>
-      {statusMessage ? (
-        <p className="nw-m nw-offline-status" role="status" aria-live="polite">
-          {statusMessage}
-        </p>
       ) : null}
     </section>
   );

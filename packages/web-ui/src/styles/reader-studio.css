@@ -684,12 +684,23 @@
 
 /* ── Single-Work Offline Edition Exporter ─────────────────────────────────── */
 
-.nw-offline-panel {
-  margin: var(--space-4) auto;
+.nw-offline-wrap {
+  margin: var(--space-3) auto;
   max-width: 720px;
+  font-family: var(--f-ss);
+}
+
+.nw-offline-bar {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.nw-offline-panel {
+  margin-top: var(--space-3);
   padding: var(--space-4);
   border: 1px solid var(--line);
   background: var(--paper-2);
+  font-family: var(--f-ss);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -706,7 +717,7 @@
 .nw-offline-head h2 {
   margin: 4px 0;
   font-size: 18px;
-  font-family: var(--f-zh);
+  font-family: var(--f-ss);
 }
 
 .nw-offline-head p {
