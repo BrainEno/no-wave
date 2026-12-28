@@ -1015,7 +1015,13 @@ export function ArticleEditor({
         setActiveTrustDrawer((prev) => (prev === "shortcuts" ? "none" : "shortcuts"));
         return;
       }
-      if (event.key === "Escape" && activeTrustDrawer === "shortcuts") {
+      if (
+        event.key === "Escape" &&
+        !askKind &&
+        (activeTrustDrawer === "shortcuts" ||
+          activeTrustDrawer === "goal" ||
+          activeTrustDrawer === "outline")
+      ) {
         event.preventDefault();
         setActiveTrustDrawer("none");
         return;
@@ -1027,7 +1033,7 @@ export function ArticleEditor({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hasPending, onToggleFocusMode, proofMode, activeTrustDrawer]);
+  }, [hasPending, onToggleFocusMode, proofMode, activeTrustDrawer, askKind]);
 
   // Silent debounced auto-save for existing drafts (never silently mutates published articles).
   useEffect(() => {
@@ -1558,16 +1564,20 @@ export function ArticleEditor({
             data-spotlight={spotlightMode ? "true" : undefined}
           >
             <ContentEditable className="nw-lexical-input" aria-label="作品正文" aria-placeholder="从这里开始写作" placeholder={<p className="nw-lexical-placeholder">从这里开始写作……</p>} />
-            <FloatingFormatToolbar
-              shellRef={editorShellRef}
-              formatState={formatState}
-              onRequestLink={() => toolbarActionsRef.current?.addLink()}
-            />
-            <SlashCommandPlugin
-              shellRef={editorShellRef}
-              onRequestLink={() => toolbarActionsRef.current?.addLink()}
-              onRequestImage={() => toolbarActionsRef.current?.pickImage()}
-            />
+            {!proofMode ? (
+              <>
+                <FloatingFormatToolbar
+                  shellRef={editorShellRef}
+                  formatState={formatState}
+                  onRequestLink={() => toolbarActionsRef.current?.addLink()}
+                />
+                <SlashCommandPlugin
+                  shellRef={editorShellRef}
+                  onRequestLink={() => toolbarActionsRef.current?.addLink()}
+                  onRequestImage={() => toolbarActionsRef.current?.pickImage()}
+                />
+              </>
+            ) : null}
           </div>
           <EditorStatePlugin onChange={onEditorChange} />
           <EditorFormatSyncPlugin

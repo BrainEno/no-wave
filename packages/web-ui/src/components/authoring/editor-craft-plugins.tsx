@@ -341,12 +341,21 @@ export function FloatingFormatToolbar({
 }) {
   const [editor] = useLexicalComposerContext();
   const barRef = useRef<HTMLDivElement | null>(null);
-  const [coords, setCoords] = useState<{ top: number; left: number } | null>(null);
+  const coordsRef = useRef<{ top: number; left: number; placement: "above" | "below" } | null>(null);
+  const [coords, setCoords] = useState<{ top: number; left: number; placement: "above" | "below" } | null>(null);
+
+  const commitCoords = useCallback(
+    (next: { top: number; left: number; placement: "above" | "below" } | null) => {
+      coordsRef.current = next;
+      setCoords(next);
+    },
+    [],
+  );
 
   const updatePosition = useCallback(() => {
     const shell = shellRef.current;
-    if (!shell || typeof window === "undefined") {
-      setCoords(null);
+    if (!shell || typeof window === "undefined" || editor.isComposing()) {
+      commitCoords(null);
       return;
     }
 
@@ -359,34 +368,40 @@ export function FloatingFormatToolbar({
     });
 
     if (!hasSelection) {
-      setCoords(null);
+      commitCoords(null);
       return;
     }
 
     const domSelection = window.getSelection();
     if (!domSelection || domSelection.rangeCount === 0 || domSelection.isCollapsed) {
-      setCoords(null);
+      commitCoords(null);
       return;
     }
 
     const range = domSelection.getRangeAt(0);
     if (!shell.contains(range.commonAncestorContainer)) {
-      setCoords(null);
+      commitCoords(null);
       return;
     }
 
     const rect = range.getBoundingClientRect();
     const shellRect = shell.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) {
-      setCoords(null);
+      commitCoords(null);
       return;
     }
 
+    const halfWidth = Math.min(165, shellRect.width / 2 - 8);
     const centerX = rect.left - shellRect.left + rect.width / 2;
-    const clampedX = Math.max(150, Math.min(shellRect.width - 150, centerX));
-    const top = Math.max(8, rect.top - shellRect.top - 48);
-    setCoords({ top, left: clampedX });
-  }, [editor, shellRef]);
+    const clampedX = Math.max(halfWidth, Math.min(shellRect.width - halfWidth, centerX));
+    const roomAbove = rect.top - shellRect.top;
+    const placement: "above" | "below" = roomAbove < 52 ? "below" : "above";
+    const top =
+      placement === "above"
+        ? Math.max(8, roomAbove - 46)
+        : Math.max(8, rect.bottom - shellRect.top + 8);
+    commitCoords({ top, left: clampedX, placement });
+  }, [editor, shellRef, commitCoords]);
 
   useEffect(() => {
     const unregUpdate = editor.registerUpdateListener(() => updatePosition());
@@ -401,8 +416,8 @@ export function FloatingFormatToolbar({
     const unregEsc = editor.registerCommand(
       KEY_ESCAPE_COMMAND,
       () => {
-        if (coords) {
-          setCoords(null);
+        if (coordsRef.current) {
+          commitCoords(null);
           return true;
         }
         return false;
@@ -410,14 +425,19 @@ export function FloatingFormatToolbar({
       COMMAND_PRIORITY_LOW,
     );
     const onMouseUp = () => updatePosition();
+    const onResize = () => {
+      if (coordsRef.current) updatePosition();
+    };
     window.addEventListener("mouseup", onMouseUp);
+    window.addEventListener("resize", onResize, { passive: true });
     return () => {
       unregUpdate();
       unregSelection();
       unregEsc();
       window.removeEventListener("mouseup", onMouseUp);
+      window.removeEventListener("resize", onResize);
     };
-  }, [editor, updatePosition, coords]);
+  }, [editor, updatePosition, commitCoords]);
 
   useEffect(() => {
     const el = barRef.current;
@@ -442,6 +462,7 @@ export function FloatingFormatToolbar({
     <div
       ref={barRef}
       className="nw-floating-toolbar"
+      data-placement={coords.placement}
       role="toolbar"
       aria-label={FLOATING_TOOLBAR_COPY.ariaLabel}
       onMouseDown={(event) => event.preventDefault()}
@@ -563,6 +584,7 @@ export function SlashCommandPlugin({
     nodeKey: string;
     top: number;
     left: number;
+    placement: "above" | "below";
   } | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
 
@@ -647,11 +669,20 @@ export function SlashCommandPlugin({
       const domSelection = window.getSelection();
       let top = 48;
       let left = 24;
+      let placement: "above" | "below" = "below";
       if (domSelection && domSelection.rangeCount > 0) {
         const rect = domSelection.getRangeAt(0).getBoundingClientRect();
         const shellRect = shell.getBoundingClientRect();
         if (rect.height > 0 || rect.top > 0) {
-          top = Math.max(24, rect.bottom - shellRect.top + 8);
+          const roomBelow = window.innerHeight - rect.bottom;
+          const roomAbove = rect.top - shellRect.top;
+          if (roomBelow < 280 && roomAbove > 220) {
+            placement = "above";
+            top = Math.max(8, roomAbove - 8);
+          } else {
+            placement = "below";
+            top = Math.max(24, rect.bottom - shellRect.top + 8);
+          }
           left = Math.max(16, Math.min(shellRect.width - 280, rect.left - shellRect.left));
         }
       }
@@ -661,7 +692,7 @@ export function SlashCommandPlugin({
         if (prev && prev.query !== matched.query) {
           setSelectedIndex(0);
         }
-        return { query: matched.query, nodeKey: matched.nodeKey, top, left };
+        return { query: matched.query, nodeKey: matched.nodeKey, top, left, placement };
       });
     });
   }, [editor, shellRef]);
@@ -672,6 +703,29 @@ export function SlashCommandPlugin({
     el.style.setProperty("--nw-float-top", `${Math.round(menuState.top)}px`);
     el.style.setProperty("--nw-float-left", `${Math.round(menuState.left)}px`);
   }, [menuState]);
+
+  // Keep the highlighted command visible when navigating via ArrowUp / ArrowDown.
+  useEffect(() => {
+    if (!menuState || !menuRef.current) return;
+    const active = menuRef.current.querySelector<HTMLElement>('.nw-slash-menu-item[data-active="true"]');
+    if (active && typeof active.scrollIntoView === "function") {
+      active.scrollIntoView({ block: "nearest" });
+    }
+  }, [menuState, safeSelectedIndex]);
+
+  // Close the command palette when clicking outside the editor shell.
+  useEffect(() => {
+    if (!menuState) return;
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (menuRef.current?.contains(target)) return;
+      if (shellRef.current?.contains(target)) return;
+      setMenuState(null);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    return () => window.removeEventListener("mousedown", onPointerDown);
+  }, [menuState, shellRef]);
 
   useEffect(() => {
     if (!menuState) return;
@@ -740,6 +794,7 @@ export function SlashCommandPlugin({
     <div
       ref={menuRef}
       className="nw-slash-menu"
+      data-placement={menuState.placement}
       role="listbox"
       aria-label={SLASH_MENU_COPY.ariaLabel}
       onMouseDown={(event) => event.preventDefault()}

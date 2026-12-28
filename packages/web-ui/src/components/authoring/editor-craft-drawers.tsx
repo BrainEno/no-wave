@@ -26,6 +26,11 @@ export function WritingGoalPanel({
   const fillRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    setCustomInput(goal ? String(goal) : "");
+    setInvalid(false);
+  }, [goal]);
+
+  useEffect(() => {
     if (fillRef.current && progress) {
       fillRef.current.style.setProperty("--nw-goal-pct", `${progress.percent}%`);
     }
