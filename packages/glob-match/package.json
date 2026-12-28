@@ -17,7 +17,7 @@
     "node": ">=24 <26"
   },
   "dependencies": {
-    "@isaacs/nonrecursive-glob-match": "1.1.9",
-    "minimatch": "11.0.18"
+    "@isaacs/nonrecursive-glob-match": "1.1.11",
+    "minimatch": "11.0.23"
   }
 }
