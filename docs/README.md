@@ -30,7 +30,7 @@ Architecture decision records and their Accepted/Superseded status live in the [
 - [Legacy access-token compatibility and migration plan](architecture/legacy-token-compatibility.md) — Status: active
 - [本机阅读清单、续读与文章内查找](architecture/local-reading-list.md) — Status: active
 - [私信写入：账户绑定与未确认请求](architecture/messaging-intent-safety.md) — Status: active
-- [Threat model: reports, moderation and appeals (accepted design, unshipped feature)](architecture/moderation-threat-model.md) — Status: active
+- [Threat model: reports, moderation and appeals (accepted design, default-off implementation)](architecture/moderation-threat-model.md) — Status: active
 - [通知账户归属与页面恢复隔离](architecture/notification-account-isolation.md) — Status: active
 - [Notion background import: implementation plan](architecture/notion-background-import-plan.md) — Status: active
 - [Read-only audit: historical Notion import provenance](architecture/notion-import-provenance-audit.md) — Status: active

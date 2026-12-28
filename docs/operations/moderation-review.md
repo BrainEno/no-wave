@@ -214,7 +214,7 @@ the switch in §2 is turned on for real reports:
 
 | Gate | What is still missing | Who decides |
 | --- | --- | --- |
-| P1 | The reason taxonomy and the reviewer rubric: which reason code means what, and what a reviewer is expected to do with each. | owner |
+| P1 | Literary-platform taxonomy & plagiarism priority decided 2026-12-23 (see §3.1); final operational staffing and production sign-off remain open. | owner |
 | P5 | Evidence encryption and key custody, backup and journal deletion, and the data-subject notices. | legal / privacy |
 | P6 | The delivery plan for shared caches: the HTML cache uses `s-maxage=60`, and a hold does not reach a browser that already has a copy. | operations |
 | P7 | Target-specific hold semantics beyond the table in §4, the reporter's duplicate and merge rules, and whether a subject may see selected evidence for an effective appeal. | owner + legal |
