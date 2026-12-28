@@ -35,6 +35,7 @@ import {
   isFocusModeShortcut,
   isProofPreviewShortcut,
   isSaveShortcut,
+  isShortcutsHelpShortcut,
   shouldAutoSaveDraft,
 } from "@/lib/writing-autosave.ts";
 import { WHISPER_BAR_COPY } from "@/lib/creator-desk-copy.ts";
@@ -50,10 +51,24 @@ import {
   buildProofBlocks,
   extractManuscriptOutline,
 } from "@/lib/writing-outline.ts";
+import {
+  computeWritingGoalProgress,
+  readWritingGoal,
+  writeWritingGoal,
+} from "@/lib/editor-writing-goal.ts";
 import { ArticleRevisionsPanel } from "./article-revisions-panel.tsx";
 import { ArticleRightsPanel } from "./article-rights-panel.tsx";
 import { ManuscriptOutlineDrawer } from "./manuscript-outline-drawer.tsx";
 import { ManuscriptProofPreview } from "./manuscript-proof-preview.tsx";
+import {
+  EditorFormatSyncPlugin,
+  FloatingFormatToolbar,
+  INITIAL_EDITOR_FORMAT_STATE,
+  MarkdownShortcutsPlugin,
+  SlashCommandPlugin,
+  type EditorFormatState,
+} from "./editor-craft-plugins.tsx";
+import { EditorShortcutsSheet, WritingGoalPanel } from "./editor-craft-drawers.tsx";
 
 export type AuthoringArticle = {
   id: string;
@@ -130,6 +145,8 @@ function Toolbar({
   onError,
   ask,
   toolbarRef,
+  formatState,
+  actionsRef,
 }: {
   onStatus(message: string): void;
   onError(message: string): void;
@@ -142,6 +159,10 @@ function Toolbar({
   ask(kind: "link" | "image"): Promise<Record<string, string> | null>;
   /** The desk measures this bar to keep the caret clear of it. */
   toolbarRef: RefObject<HTMLDivElement | null>;
+  /** Active block & inline format state for `aria-pressed` feedback (#506). */
+  formatState: EditorFormatState;
+  /** Shared bridge so floating/slash menus invoke the same link & image flows. */
+  actionsRef: RefObject<{ addLink(): void; pickImage(): void } | null>;
 }) {
   const [editor] = useLexicalComposerContext();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -153,7 +174,7 @@ function Toolbar({
     });
   }, [editor]);
 
-  async function addLink() {
+  const addLink = useCallback(async () => {
     const values = await ask("link");
     if (values === null) return;
     const href = sanitizeEditorHref(values.url ?? "");
@@ -171,7 +192,21 @@ function Toolbar({
     // author link a `rel` of its own. Left to itself, Lexical stamps
     // `rel="noreferrer"` on the node — metadata the document cannot keep.
     editor.dispatchCommand(TOGGLE_LINK_COMMAND, { url: href, rel: null });
-  }
+  }, [ask, editor, onError]);
+
+  useEffect(() => {
+    actionsRef.current = {
+      addLink: () => {
+        void addLink();
+      },
+      pickImage: () => {
+        fileInput.current?.click();
+      },
+    };
+    return () => {
+      actionsRef.current = null;
+    };
+  }, [actionsRef, addLink]);
 
   async function uploadImage(file: File | undefined) {
     if (!file) return;
@@ -239,24 +274,24 @@ function Toolbar({
       {/* 按功能分成五组：段落层级、列表、字形、插入、历史。可见字形尽量短，可访问名称保持完整中文。
           可访问名称同时带上可见字形：WCAG 2.5.3 要求名称包含屏幕上看得见的文字，
           语音控制才能按 “H2”“B” 这样的可见字形直接点中按钮。 */}
-      <button type="button" aria-label="段落" title="段落" onClick={() => setBlock(() => $createParagraphNode())}><span aria-hidden="true">¶</span></button>
-      <button type="button" aria-label="二级标题 H2" title="二级标题 H2" onClick={() => setBlock(() => $createHeadingNode("h2"))}><span aria-hidden="true">H2</span></button>
-      <button type="button" aria-label="三级标题 H3" title="三级标题 H3" onClick={() => setBlock(() => $createHeadingNode("h3"))}><span aria-hidden="true">H3</span></button>
-      <button type="button" aria-label="四级标题 H4" title="四级标题 H4" onClick={() => setBlock(() => $createHeadingNode("h4"))}><span aria-hidden="true">H4</span></button>
-      <button type="button" aria-label="引用" title="引用" onClick={() => setBlock(() => $createQuoteNode())}><span aria-hidden="true" className="nw-tb-quote">“</span></button>
+      <button type="button" aria-label="段落" title="段落" aria-pressed={formatState.blockType === "paragraph"} onClick={() => setBlock(() => $createParagraphNode())}><span aria-hidden="true">¶</span></button>
+      <button type="button" aria-label="二级标题 H2" title="二级标题 H2" aria-pressed={formatState.blockType === "h2"} onClick={() => setBlock(() => $createHeadingNode("h2"))}><span aria-hidden="true">H2</span></button>
+      <button type="button" aria-label="三级标题 H3" title="三级标题 H3" aria-pressed={formatState.blockType === "h3"} onClick={() => setBlock(() => $createHeadingNode("h3"))}><span aria-hidden="true">H3</span></button>
+      <button type="button" aria-label="四级标题 H4" title="四级标题 H4" aria-pressed={formatState.blockType === "h4"} onClick={() => setBlock(() => $createHeadingNode("h4"))}><span aria-hidden="true">H4</span></button>
+      <button type="button" aria-label="引用" title="引用" aria-pressed={formatState.blockType === "quote"} onClick={() => setBlock(() => $createQuoteNode())}><span aria-hidden="true" className="nw-tb-quote">“</span></button>
       <span className="nw-tb-sep" aria-hidden="true" />
-      <button type="button" aria-label="无序列表" title="无序列表" onClick={() => editor.dispatchCommand(INSERT_UNORDERED_LIST_COMMAND, undefined)}>{toolIcon.bullets}</button>
-      <button type="button" aria-label="有序列表" title="有序列表" onClick={() => editor.dispatchCommand(INSERT_ORDERED_LIST_COMMAND, undefined)}>{toolIcon.numbers}</button>
+      <button type="button" aria-label="无序列表" title="无序列表" aria-pressed={formatState.blockType === "ul"} onClick={() => editor.dispatchCommand(INSERT_UNORDERED_LIST_COMMAND, undefined)}>{toolIcon.bullets}</button>
+      <button type="button" aria-label="有序列表" title="有序列表" aria-pressed={formatState.blockType === "ol"} onClick={() => editor.dispatchCommand(INSERT_ORDERED_LIST_COMMAND, undefined)}>{toolIcon.numbers}</button>
       <span className="nw-tb-sep" aria-hidden="true" />
-      <button type="button" aria-label="粗体 B" title="粗体 B" onClick={() => editor.dispatchCommand(FORMAT_TEXT_COMMAND, "bold")}><strong aria-hidden="true">B</strong></button>
-      <button type="button" aria-label="斜体 I" title="斜体 I" onClick={() => editor.dispatchCommand(FORMAT_TEXT_COMMAND, "italic")}><em aria-hidden="true">I</em></button>
-      <button type="button" aria-label="下划线 U" title="下划线 U" onClick={() => editor.dispatchCommand(FORMAT_TEXT_COMMAND, "underline")}><u aria-hidden="true">U</u></button>
-      <button type="button" aria-label="删除线 S" title="删除线 S" onClick={() => editor.dispatchCommand(FORMAT_TEXT_COMMAND, "strikethrough")}><s aria-hidden="true">S</s></button>
+      <button type="button" aria-label="粗体 B" title="粗体 B" aria-pressed={formatState.bold} onClick={() => editor.dispatchCommand(FORMAT_TEXT_COMMAND, "bold")}><strong aria-hidden="true">B</strong></button>
+      <button type="button" aria-label="斜体 I" title="斜体 I" aria-pressed={formatState.italic} onClick={() => editor.dispatchCommand(FORMAT_TEXT_COMMAND, "italic")}><em aria-hidden="true">I</em></button>
+      <button type="button" aria-label="下划线 U" title="下划线 U" aria-pressed={formatState.underline} onClick={() => editor.dispatchCommand(FORMAT_TEXT_COMMAND, "underline")}><u aria-hidden="true">U</u></button>
+      <button type="button" aria-label="删除线 S" title="删除线 S" aria-pressed={formatState.strikethrough} onClick={() => editor.dispatchCommand(FORMAT_TEXT_COMMAND, "strikethrough")}><s aria-hidden="true">S</s></button>
       <span className="nw-tb-sep" aria-hidden="true" />
-      <button type="button" aria-label="链接" title="链接" onClick={() => { void addLink(); }}>{toolIcon.link}</button>
+      <button type="button" aria-label="链接" title="链接" aria-pressed={formatState.link} onClick={() => { void addLink(); }}>{toolIcon.link}</button>
       <button type="button" aria-label={uploading ? "上传图片中……" : "插入图片"} title="插入图片" disabled={uploading} onClick={() => fileInput.current?.click()}>{toolIcon.image}</button>
       <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" aria-label="选择要上传的图片" hidden onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; void uploadImage(file); }} />
-      <button type="button" aria-label="代码块" title="代码块" onClick={() => setBlock(() => $createCodeNode())}>{toolIcon.code}</button>
+      <button type="button" aria-label="代码块" title="代码块" aria-pressed={formatState.blockType === "code"} onClick={() => setBlock(() => $createCodeNode())}>{toolIcon.code}</button>
       <span className="nw-tb-sep nw-tb-push" aria-hidden="true" />
       <button type="button" onClick={() => editor.dispatchCommand(UNDO_COMMAND, undefined)} aria-label="撤销" title="撤销">{toolIcon.undo}</button>
       <button type="button" onClick={() => editor.dispatchCommand(REDO_COMMAND, undefined)} aria-label="重做" title="重做">{toolIcon.redo}</button>
@@ -419,9 +454,15 @@ export function ArticleEditor({
   const [offline, setOffline] = useState(false);
   const [serverSavedAt, setServerSavedAt] = useState<number | null>(null);
   const [revisionVersion, setRevisionVersion] = useState(0);
-  const [activeTrustDrawer, setActiveTrustDrawer] = useState<"none" | "revisions" | "rights" | "outline">("none");
+  const [activeTrustDrawer, setActiveTrustDrawer] = useState<"none" | "revisions" | "rights" | "outline" | "goal" | "shortcuts">("none");
   const [proofMode, setProofMode] = useState(false);
+  const [spotlightMode, setSpotlightMode] = useState(false);
+  const [wordGoal, setWordGoal] = useState<number | null>(null);
+  const [formatState, setFormatState] = useState<EditorFormatState>(INITIAL_EDITOR_FORMAT_STATE);
+  const [selectedWords, setSelectedWords] = useState(0);
   const editorShellRef = useRef<HTMLDivElement>(null);
+  const toolbarActionsRef = useRef<{ addLink(): void; pickImage(): void } | null>(null);
+  const whisperGoalFillRef = useRef<HTMLDivElement | null>(null);
   const [rightsDraft, setRightsDraft] = useState<CreatorRightsDraft>(DEFAULT_CREATOR_RIGHTS_DRAFT);
   const [rightsDeclaredOnServer, setRightsDeclaredOnServer] = useState(false);
   const [proseIndent, setProseIndent] = useState(false);
@@ -969,6 +1010,16 @@ export function ArticleEditor({
         setProofMode((prev) => !prev);
         return;
       }
+      if (isShortcutsHelpShortcut(event)) {
+        event.preventDefault();
+        setActiveTrustDrawer((prev) => (prev === "shortcuts" ? "none" : "shortcuts"));
+        return;
+      }
+      if (event.key === "Escape" && activeTrustDrawer === "shortcuts") {
+        event.preventDefault();
+        setActiveTrustDrawer("none");
+        return;
+      }
       if (event.key === "Escape" && proofMode) {
         event.preventDefault();
         setProofMode(false);
@@ -976,7 +1027,7 @@ export function ArticleEditor({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hasPending, onToggleFocusMode, proofMode]);
+  }, [hasPending, onToggleFocusMode, proofMode, activeTrustDrawer]);
 
   // Silent debounced auto-save for existing drafts (never silently mutates published articles).
   useEffect(() => {
@@ -1049,10 +1100,46 @@ export function ArticleEditor({
     try {
       const savedIndent = window.localStorage.getItem("nw:desk-prose-indent");
       if (savedIndent === "1") setProseIndent(true);
+      const savedSpotlight = window.localStorage.getItem("nw:desk-spotlight");
+      if (savedSpotlight === "1") setSpotlightMode(true);
     } catch {
       // Ignore storage access errors in private mode.
     }
+    setWordGoal(readWritingGoal(window.localStorage, activeArticleId ?? "new"));
   }, [viewerId, activeArticleId]);
+
+  const toggleSpotlightMode = useCallback(() => {
+    setSpotlightMode((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("nw:desk-spotlight", next ? "1" : "0");
+      } catch {
+        // Ignore storage access errors.
+      }
+      return next;
+    });
+  }, []);
+
+  const handleSetWordGoal = useCallback(
+    (next: number | null) => {
+      setWordGoal(next);
+      if (typeof window !== "undefined") {
+        writeWritingGoal(window.localStorage, activeArticleId ?? "new", next);
+      }
+    },
+    [activeArticleId],
+  );
+
+  const goalProgress = useMemo(
+    () => computeWritingGoalProgress(liveMetrics.words, wordGoal),
+    [liveMetrics.words, wordGoal],
+  );
+
+  useEffect(() => {
+    if (whisperGoalFillRef.current && goalProgress) {
+      whisperGoalFillRef.current.style.setProperty("--nw-goal-pct", `${goalProgress.percent}%`);
+    }
+  }, [goalProgress]);
 
   const manuscriptOutline = useMemo(
     () => extractManuscriptOutline(editorState),
@@ -1213,11 +1300,13 @@ export function ArticleEditor({
           {whisper.text}
         </span>
         <span className="nw-whisper-metrics">
-          {WHISPER_BAR_COPY.formatMetrics(
-            liveMetrics.words,
-            liveMetrics.paragraphs,
-            liveMetrics.readingMinutes,
-          )}
+          {selectedWords > 0
+            ? WHISPER_BAR_COPY.formatSelectionMetrics(selectedWords, liveMetrics.words)
+            : WHISPER_BAR_COPY.formatMetrics(
+                liveMetrics.words,
+                liveMetrics.paragraphs,
+                liveMetrics.readingMinutes,
+              )}
         </span>
         <div className="nw-whisper-controls">
           <label className="nw-whisper-autosave">
@@ -1238,6 +1327,29 @@ export function ArticleEditor({
               {WHISPER_BAR_COPY.proseIndent}
             </button>
           ) : null}
+          <button
+            type="button"
+            className="nw-whisper-btn"
+            aria-pressed={spotlightMode}
+            onClick={toggleSpotlightMode}
+            title={WHISPER_BAR_COPY.spotlightTitle}
+          >
+            {WHISPER_BAR_COPY.spotlight}
+          </button>
+          <button
+            type="button"
+            className="nw-whisper-btn"
+            aria-pressed={activeTrustDrawer === "goal" || goalProgress !== null}
+            onClick={() =>
+              setActiveTrustDrawer((prev) => (prev === "goal" ? "none" : "goal"))
+            }
+          >
+            {goalProgress
+              ? goalProgress.reached
+                ? WHISPER_BAR_COPY.wordGoalReached(goalProgress.goal)
+                : WHISPER_BAR_COPY.wordGoalActive(goalProgress.words, goalProgress.goal)
+              : WHISPER_BAR_COPY.wordGoal}
+          </button>
           <button
             type="button"
             className="nw-whisper-btn"
@@ -1285,6 +1397,17 @@ export function ArticleEditor({
           >
             {WHISPER_BAR_COPY.rights}
           </button>
+          <button
+            type="button"
+            className="nw-whisper-btn"
+            aria-pressed={activeTrustDrawer === "shortcuts"}
+            onClick={() =>
+              setActiveTrustDrawer((prev) => (prev === "shortcuts" ? "none" : "shortcuts"))
+            }
+            title={isMac ? WHISPER_BAR_COPY.shortcutsTitleMac : WHISPER_BAR_COPY.shortcutsTitleWin}
+          >
+            {WHISPER_BAR_COPY.shortcutsButton}
+          </button>
           {onToggleFocusMode ? (
             <button
               type="button"
@@ -1297,6 +1420,15 @@ export function ArticleEditor({
             </button>
           ) : null}
         </div>
+        {goalProgress ? (
+          <div className="nw-whisper-goal-track" aria-hidden="true">
+            <div
+              ref={whisperGoalFillRef}
+              className="nw-goal-fill"
+              data-reached={goalProgress.reached ? "true" : undefined}
+            />
+          </div>
+        ) : null}
       </div>
 
       {showNewDraftCue ? (
@@ -1369,6 +1501,22 @@ export function ArticleEditor({
         />
       ) : null}
 
+      {activeTrustDrawer === "goal" ? (
+        <WritingGoalPanel
+          words={liveMetrics.words}
+          goal={wordGoal}
+          onSetGoal={handleSetWordGoal}
+          onClose={() => setActiveTrustDrawer("none")}
+        />
+      ) : null}
+
+      {activeTrustDrawer === "shortcuts" ? (
+        <EditorShortcutsSheet
+          isMac={isMac}
+          onClose={() => setActiveTrustDrawer("none")}
+        />
+      ) : null}
+
       {proofMode ? (
         <ManuscriptProofPreview
           title={title}
@@ -1394,16 +1542,40 @@ export function ArticleEditor({
           </label>
         </div>
         <LexicalExtensionComposer extension={extension} contentEditable={null}>
-          <Toolbar onStatus={setStatus} onError={setError} ask={ask} toolbarRef={toolbarRef} />
+          <Toolbar
+            onStatus={setStatus}
+            onError={setError}
+            ask={ask}
+            toolbarRef={toolbarRef}
+            formatState={formatState}
+            actionsRef={toolbarActionsRef}
+          />
           <div
             ref={editorShellRef}
             className="nw-lexical-shell"
             data-form={workType === "poetry" ? "poem" : "prose"}
             data-indent={workType !== "poetry" && proseIndent ? "true" : undefined}
+            data-spotlight={spotlightMode ? "true" : undefined}
           >
             <ContentEditable className="nw-lexical-input" aria-label="作品正文" aria-placeholder="从这里开始写作" placeholder={<p className="nw-lexical-placeholder">从这里开始写作……</p>} />
+            <FloatingFormatToolbar
+              shellRef={editorShellRef}
+              formatState={formatState}
+              onRequestLink={() => toolbarActionsRef.current?.addLink()}
+            />
+            <SlashCommandPlugin
+              shellRef={editorShellRef}
+              onRequestLink={() => toolbarActionsRef.current?.addLink()}
+              onRequestImage={() => toolbarActionsRef.current?.pickImage()}
+            />
           </div>
           <EditorStatePlugin onChange={onEditorChange} />
+          <EditorFormatSyncPlugin
+            spotlightMode={spotlightMode}
+            onFormatChange={setFormatState}
+            onSelectionWordsChange={setSelectedWords}
+          />
+          <MarkdownShortcutsPlugin />
           <WritingTools draft={{ title, summary, locale, workType, editorState }} getDraft={getDraft} onChange={changeDraft} locked={hasPending || busy} recovery={{ controller: recoveryController, store: recoveryStore, actor: viewerId, source: recoverySource, register: registerRecoveryRuntime }} />
         </LexicalExtensionComposer>
       </div>

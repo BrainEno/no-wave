@@ -130,8 +130,90 @@ export const WHISPER_BAR_COPY = {
   dismissCue: '知道了',
   publishRightsPrefix: '发布权益：',
   publishRightsAdjust: '调整声明',
+  spotlight: '段落聚焦',
+  spotlightTitle: '淡化非当前段落，聚焦正在书写的一段',
+  wordGoal: '字数目标',
+  wordGoalActive: (words: number, goal: number) =>
+    `${words.toLocaleString()} / ${goal.toLocaleString()} 字`,
+  wordGoalReached: (goal: number) => `已达 ${goal.toLocaleString()} 字目标`,
+  shortcutsButton: '快捷键',
+  shortcutsTitleMac: '快捷键与排版语法 (⌘/)',
+  shortcutsTitleWin: '快捷键与排版语法 (Ctrl+/)',
   formatMetrics: (words: number, paragraphs: number, readingMinutes: number) =>
     `${words.toLocaleString()} 字 · ${paragraphs} 段${readingMinutes > 0 ? ` · 约 ${readingMinutes} 分钟` : ''}`,
+  formatSelectionMetrics: (selectedWords: number, totalWords: number) =>
+    `已选 ${selectedWords.toLocaleString()} 字 · 共 ${totalWords.toLocaleString()} 字`,
+} as const;
+
+export const FLOATING_TOOLBAR_COPY = {
+  ariaLabel: '选区格式工具栏',
+  bold: '粗体 B',
+  italic: '斜体 I',
+  underline: '下划线 U',
+  strikethrough: '删除线 S',
+  inlineCode: '行内代码',
+  link: '链接',
+  quote: '引用',
+  h2: '二级标题 H2',
+  h3: '三级标题 H3',
+} as const;
+
+export const SLASH_MENU_COPY = {
+  ariaLabel: '插入内容块命令菜单',
+  header: '输入 / 快速插入',
+  empty: '没有匹配的内容块命令',
+  footerHint: '↑↓ 选择 · Enter 确认 · Esc 关闭',
+} as const;
+
+export const WRITING_GOAL_COPY = {
+  ariaSection: '文稿字数目标',
+  title: '文稿字数目标',
+  subtitle: '为当前文稿设一个安静的字数锚点，仅保存在本机浏览器中，不会公开显示。',
+  customLabel: '自定义目标（100 – 200,000 字）',
+  customPlaceholder: '例如 2000',
+  apply: '设定',
+  clear: '取消目标',
+  close: '收起',
+  presetLabel: (n: number) => `${n.toLocaleString()} 字`,
+  progressSummary: (words: number, goal: number, percent: number, remaining: number) =>
+    remaining === 0
+      ? `已写 ${words.toLocaleString()} 字 · 已达成 ${goal.toLocaleString()} 字目标`
+      : `已写 ${words.toLocaleString()} / ${goal.toLocaleString()} 字（${percent}% · 还差 ${remaining.toLocaleString()} 字）`,
+  invalidHint: '请输入 100 至 200,000 之间的整数。',
+} as const;
+
+export const SHORTCUTS_SHEET_COPY = {
+  ariaDialog: '快捷键与排版语法参考',
+  title: '快捷键与排版语法',
+  subtitle: '所有 Markdown 与斜杠命令均支持随时撤销，让双手留在键盘上完成整篇文稿。',
+  close: '关闭',
+  deskGroup: '写作台操作',
+  formatGroup: '选中文本格式',
+  markdownGroup: 'Markdown 即时排版',
+  slashGroup: '空行斜杠命令（/）',
+  rows: {
+    save: '保存草稿 / 更新',
+    focus: '切换专注写作模式',
+    proof: '切换成稿清样预览',
+    help: '打开 / 关闭本参考表',
+    bold: '粗体',
+    italic: '斜体',
+    underline: '下划线',
+    undo: '撤销',
+    redo: '重做',
+    mdH2: '二级 / 三级 / 四级标题',
+    mdQuote: '引文块',
+    mdUl: '无序列表',
+    mdOl: '有序列表',
+    mdCode: '代码块',
+    mdBold: '粗体（输入闭合 ** 生效）',
+    mdItalic: '斜体（输入闭合 * 生效）',
+    mdInlineCode: '行内代码',
+    mdStrike: '删除线',
+    slashTrigger: '在空白段落行首输入 / 唤起命令菜单',
+    slashFilter: '继续输入中英文关键词筛选（如 /引文 或 /quote）',
+    slashNav: '上下键切换选项，Enter 确认，Esc 收起',
+  },
 } as const;
 
 export const OUTLINE_COPY = {

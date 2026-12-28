@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   computeLiveWritingMetrics,
+  countTextWords,
   formatSaveWhisper,
   isFocusModeShortcut,
   isProofPreviewShortcut,
   isSaveShortcut,
+  isShortcutsHelpShortcut,
   shouldAutoSaveDraft,
 } from './writing-autosave.ts';
 import type { LexicalEditorStateJson } from './lexical-article-state.ts';
@@ -169,4 +171,38 @@ test('formatSaveWhisper returns calm literary status messages for each state', (
   });
   assert.equal(autoSaving.tone, 'saving');
   assert.match(autoSaving.text, /静默保存/);
+});
+
+test('countTextWords counts mixed CJK characters and Latin words accurately', () => {
+  assert.equal(countTextWords(''), 0);
+  assert.equal(countTextWords('   \n\t '), 0);
+  assert.equal(countTextWords('夜雨寄北'), 4);
+  assert.equal(countTextWords('No Wave literary journal'), 4);
+  assert.equal(countTextWords('无浪潮 No Wave 文学'), 7);
+});
+
+test('isShortcutsHelpShortcut matches Cmd+/ and Ctrl+/ while ignoring IME and extra modifiers', () => {
+  assert.equal(
+    isShortcutsHelpShortcut({ key: '/', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false }),
+    true,
+  );
+  assert.equal(
+    isShortcutsHelpShortcut({ key: '/', metaKey: false, ctrlKey: true, altKey: false, shiftKey: false }),
+    true,
+  );
+  assert.equal(
+    isShortcutsHelpShortcut({ key: '/', metaKey: true, ctrlKey: false, altKey: false, shiftKey: true }),
+    false,
+  );
+  assert.equal(
+    isShortcutsHelpShortcut({
+      key: '/',
+      metaKey: true,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      isComposing: true,
+    }),
+    false,
+  );
 });
