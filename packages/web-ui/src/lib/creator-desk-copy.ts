@@ -147,15 +147,15 @@ export const WHISPER_BAR_COPY = {
 
 export const FLOATING_TOOLBAR_COPY = {
   ariaLabel: '选区格式工具栏',
-  bold: '粗体 B',
-  italic: '斜体 I',
-  underline: '下划线 U',
-  strikethrough: '删除线 S',
-  inlineCode: '行内代码',
-  link: '链接',
-  quote: '引用',
-  h2: '二级标题 H2',
-  h3: '三级标题 H3',
+  bold: '选区粗体 B',
+  italic: '选区斜体 I',
+  underline: '选区下划线 U',
+  strikethrough: '选区删除线 S',
+  inlineCode: '选区行内代码',
+  link: '选区链接',
+  quote: '选区引用',
+  h2: '选区二级标题 H2',
+  h3: '选区三级标题 H3',
 } as const;
 
 export const SLASH_MENU_COPY = {
