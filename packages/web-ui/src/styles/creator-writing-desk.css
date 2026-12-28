@@ -753,3 +753,350 @@
   font-size: 11px;
   opacity: 0.85;
 }
+
+/* -------------------------------------------------------------------------- */
+/* Writer Craft UX Upgrades (#505-#509)                                       */
+/* -------------------------------------------------------------------------- */
+
+/* Active format state on the sticky Lexical toolbar (#506) */
+.nw-lexical-toolbar button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+/* Floating selection formatting toolbar (#506) */
+@keyframes nw-popover-in-up {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes nw-popover-in-down {
+  from {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+.nw-floating-toolbar {
+  --nw-float-top: 8px;
+  --nw-float-left: 50%;
+  position: absolute;
+  top: var(--nw-float-top);
+  left: var(--nw-float-left);
+  transform: translateX(-50%);
+  z-index: var(--z-bar);
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 3px 5px;
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+  box-shadow: 0 18px 36px -14px rgba(0, 0, 0, 0.55);
+  animation: nw-popover-in-up 0.12s ease-out both;
+}
+
+.nw-floating-toolbar[data-placement="below"] {
+  animation-name: nw-popover-in-down;
+}
+
+.nw-floating-toolbar button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--paper);
+  font: 600 12px/1 var(--f-ss);
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.nw-floating-toolbar button:hover {
+  background: color-mix(in srgb, var(--paper) 16%, transparent);
+}
+
+.nw-floating-toolbar button:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: -2px;
+}
+
+.nw-floating-toolbar button[aria-pressed="true"] {
+  background: var(--or);
+  color: #140f0c;
+}
+
+.nw-floating-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: color-mix(in srgb, var(--paper) 28%, transparent);
+}
+
+/* Keyboard-first slash command palette (#507) */
+.nw-slash-menu {
+  --nw-float-top: 48px;
+  --nw-float-left: 24px;
+  position: absolute;
+  top: var(--nw-float-top);
+  left: var(--nw-float-left);
+  z-index: var(--z-bar);
+  width: min(300px, calc(100% - 32px));
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 24px 48px -20px rgba(0, 0, 0, 0.45);
+  animation: nw-popover-in-down 0.12s ease-out both;
+}
+
+.nw-slash-menu[data-placement="above"] {
+  transform: translateY(-100%);
+  animation-name: nw-popover-in-up;
+}
+
+.nw-slash-menu-head {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font: 600 11px/1.3 var(--f-ss);
+  letter-spacing: 0.1em;
+  color: var(--t2);
+  text-transform: uppercase;
+}
+
+.nw-slash-menu-list {
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.nw-slash-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 0;
+  border-left: 2px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  scroll-margin-block: 6px;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.nw-slash-menu-item:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: -2px;
+}
+
+.nw-slash-menu-item[data-active="true"],
+.nw-slash-menu-item:hover {
+  border-left-color: var(--or);
+  background: var(--wash);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nw-floating-toolbar,
+  .nw-slash-menu {
+    animation: none;
+  }
+}
+
+.nw-slash-badge {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line-2);
+  font: 600 11px/1 var(--f-ss);
+  color: var(--ink);
+}
+
+.nw-slash-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.nw-slash-label {
+  font: 600 13px/1.3 var(--f-ss);
+  color: var(--ink);
+}
+
+.nw-slash-hint {
+  font: 400 11px/1.4 var(--f-ss);
+  color: var(--t2);
+}
+
+.nw-slash-menu-empty {
+  margin: 0;
+  padding: 14px 12px;
+  font: 400 12px/1.5 var(--f-ss);
+  color: var(--t2);
+}
+
+.nw-slash-menu-foot {
+  padding: 6px 12px;
+  border-top: 1px solid var(--line);
+  font: 400 11px/1.4 var(--f-ss);
+  color: var(--t2);
+}
+
+/* Paragraph Spotlight dimming (#509) */
+.nw-lexical-shell[data-spotlight="true"] .nw-lexical-input > * {
+  transition: opacity 0.22s ease;
+}
+
+.nw-lexical-shell[data-spotlight="true"] .nw-lexical-input > *:not([data-active-block="true"]) {
+  opacity: 0.34;
+}
+
+.nw-lexical-shell[data-spotlight="true"] .nw-lexical-input > *:hover {
+  opacity: 0.82;
+}
+
+/* Hairline word count goal progress bar & drawer (#509) */
+.nw-whisper-goal-track {
+  flex-basis: 100%;
+  height: 2px;
+  margin-top: 4px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.nw-goal-track {
+  height: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.nw-goal-fill {
+  --nw-goal-pct: 0%;
+  height: 100%;
+  width: var(--nw-goal-pct);
+  background: var(--or);
+  transition: width 0.3s ease, background-color 0.3s ease;
+}
+
+.nw-goal-fill[data-reached="true"] {
+  background: var(--ok);
+}
+
+.nw-goal-progress-wrap {
+  display: grid;
+  gap: 8px;
+}
+
+.nw-goal-summary {
+  margin: 0;
+  font: 500 13px/1.5 var(--f-ss);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.nw-goal-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.nw-goal-custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.nw-goal-custom-label {
+  display: grid;
+  gap: 6px;
+  font: 500 12px/1.4 var(--f-ss);
+  color: var(--t2);
+}
+
+.nw-goal-custom-label input {
+  width: 180px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  background: var(--field);
+  color: var(--ink);
+  font: 400 13px/1.4 var(--f-ss);
+}
+
+.nw-goal-error {
+  margin: 0;
+  font: 500 12px/1.5 var(--f-ss);
+  color: var(--red);
+}
+
+/* Shortcuts & Markdown reference sheet (#508) */
+.nw-shortcuts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 28px;
+}
+
+.nw-shortcuts-group h4 {
+  margin: 0 0 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+  font: 600 12px/1.4 var(--f-ss);
+  letter-spacing: 0.08em;
+  color: var(--t2);
+}
+
+.nw-shortcuts-group dl {
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.nw-shortcuts-group dl > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font: 400 12px/1.5 var(--f-ss);
+}
+
+.nw-shortcuts-group dt {
+  color: var(--ink);
+}
+
+.nw-shortcuts-group dd {
+  margin: 0;
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.nw-shortcuts-group kbd {
+  padding: 2px 6px;
+  border: 1px solid var(--line-2);
+  background: var(--paper);
+  color: var(--ink);
+  font: 500 11px/1.3 var(--f-ss);
+}
+
+@media (max-width: 767px) {
+  .nw-shortcuts-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

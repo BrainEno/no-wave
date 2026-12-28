@@ -42,6 +42,15 @@ export function isProofPreviewShortcut(event: ShortcutKeyEvent): boolean {
   return event.key.toLowerCase() === 'p';
 }
 
+/**
+ * Matches Cmd+/ or Ctrl+/ to toggle the Keyboard & Markdown Shortcuts reference sheet (#508).
+ */
+export function isShortcutsHelpShortcut(event: ShortcutKeyEvent): boolean {
+  if (event.isComposing || event.keyCode === 229) return false;
+  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return false;
+  return event.key === '/';
+}
+
 export interface AutoSaveGateInput {
   readonly autoSaveEnabled: boolean;
   readonly articleId: string | null;
@@ -123,20 +132,29 @@ export function extractEditorPlainText(editorState: LexicalEditorStateJson | nul
   };
 }
 
+/**
+ * Counts literary words across mixed CJK characters and Latin/alphabetic tokens.
+ * Shared by both whole-manuscript metrics and live selection word count (#508).
+ */
+export function countTextWords(text: string): number {
+  if (!text) return 0;
+  const cjkMatches = text.match(/[\u3400-\u9FFF\uF900-\uFAFF]/g);
+  const cjkCount = cjkMatches ? cjkMatches.length : 0;
+  const nonCjk = text.replace(/[\u3400-\u9FFF\uF900-\uFAFF]/g, ' ');
+  const latinWords = nonCjk
+    .trim()
+    .split(/\s+/)
+    .filter((token) => token.length > 0).length;
+  return cjkCount + latinWords;
+}
+
 export function computeLiveWritingMetrics(
   editorState: LexicalEditorStateJson | null,
 ): LiveWritingMetrics {
   const { plainText, paragraphs } = extractEditorPlainText(editorState);
   const nonWhitespace = plainText.replace(/\s+/g, '');
   const chars = nonWhitespace.length;
-  const cjkMatches = plainText.match(/[\u3400-\u9FFF\uF900-\uFAFF]/g);
-  const cjkCount = cjkMatches ? cjkMatches.length : 0;
-  const nonCjk = plainText.replace(/[\u3400-\u9FFF\uF900-\uFAFF]/g, ' ');
-  const latinWords = nonCjk
-    .trim()
-    .split(/\s+/)
-    .filter((token) => token.length > 0).length;
-  const words = cjkCount + latinWords;
+  const words = countTextWords(plainText);
   const readingMinutes = words === 0 ? 0 : Math.max(1, Math.ceil(words / 380));
   return { chars, words, paragraphs, readingMinutes, plainText };
 }
