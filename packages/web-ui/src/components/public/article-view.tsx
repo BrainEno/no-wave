@@ -18,6 +18,13 @@ import { ArticleReadingList } from "@/components/reader/article-reading-list.tsx
 import { ReaderFind } from "@/components/reader/reader-find.tsx";
 import { ReaderTypographyStudio } from "@/components/reader/reader-typography-studio.tsx";
 import { ArticleCitationPanel } from "@/components/reader/article-citation-panel.tsx";
+import { ArticleOfflineExport } from "@/components/reader/article-offline-export.tsx";
+import { ArticleFootnotes } from "@/components/reader/article-footnotes.tsx";
+import {
+  extractLiteraryFootnotes,
+  tokenizeTextWithFootnotes,
+} from "@/lib/reader/literary-footnotes.ts";
+import { literaryFootnotesCopy } from "@/lib/reader/literary-footnotes-copy.ts";
 import { ArticleRightsColophon } from "@/components/public/article-rights-colophon.tsx";
 import { SectionHeading, TypeChip, WorkRow } from "@/components/ui/parts.tsx";
 import { InlineRuns } from "@/components/ui/inline-runs.tsx";
@@ -57,14 +64,46 @@ function headingId(block: Extract<ArticleContentBlock, { type: "heading" }>): st
  * work with; the runs are what the author wrote. A version 0 document has no
  * runs and falls back to the text it always had.
  */
-function blockBody(block: { id: string; text: string }, runs: readonly InlineRun[]): ReactNode {
-  if (runs.length === 0) return block.text;
+interface FootnoteRenderContext {
+  readonly numberByKey: ReadonlyMap<string, number>;
+  readonly refCounter: Map<number, number>;
+  readonly jumpLabel: (n: number) => string;
+}
+
+function renderPlainTextWithFootnotes(
+  text: string,
+  blockId: string,
+  fnCtx?: FootnoteRenderContext,
+): ReactNode {
+  if (!fnCtx || fnCtx.numberByKey.size === 0) return text;
+  const tokens = tokenizeTextWithFootnotes(text, fnCtx.numberByKey, fnCtx.refCounter);
+  if (tokens.length === 1 && tokens[0]?.kind === "text") return text;
+  return tokens.map((tok, index) =>
+    tok.kind === "ref" && tok.footnoteNumber && tok.footnoteAnchorId ? (
+      <sup key={`${blockId}-fn-${index}`} className="nw-fn-sup">
+        <a
+          id={tok.refAnchorId}
+          href={`#${tok.footnoteAnchorId}`}
+          className="nw-fn-ref"
+          aria-label={fnCtx.jumpLabel(tok.footnoteNumber)}
+        >
+          {tok.footnoteNumber}
+        </a>
+      </sup>
+    ) : (
+      <span key={`${blockId}-t-${index}`}>{tok.value}</span>
+    ),
+  );
+}
+
+function blockBody(block: { id: string; text: string }, runs: readonly InlineRun[], fnCtx?: FootnoteRenderContext): ReactNode {
+  if (runs.length === 0) return renderPlainTextWithFootnotes(block.text, block.id, fnCtx);
   return <InlineRuns runs={runs} idPrefix={block.id} />;
 }
 
-function renderBlock(block: ArticleContentBlock): ReactNode {
+function renderBlock(block: ArticleContentBlock, fnCtx?: FootnoteRenderContext): ReactNode {
   switch (block.type) {
-    case "paragraph": return <p key={block.id} data-block={block.id}>{blockBody(block, blockInlineRuns(block.inlines))}</p>;
+    case "paragraph": return <p key={block.id} data-block={block.id}>{blockBody(block, blockInlineRuns(block.inlines), fnCtx)}</p>;
     case "heading": {
       const id = headingId(block);
       const body = blockBody(block, blockInlineRuns(block.inlines));
@@ -74,7 +113,7 @@ function renderBlock(block: ArticleContentBlock): ReactNode {
         ? <h3 key={block.id} id={id} data-block={block.id}>{body}</h3>
         : <h4 key={block.id} id={id} data-block={block.id}>{body}</h4>;
     }
-    case "quote": return <blockquote key={block.id} data-block={block.id}><p>{blockBody(block, blockInlineRuns(block.inlines))}</p>{block.attribution ? <cite>— {block.attribution}</cite> : null}</blockquote>;
+    case "quote": return <blockquote key={block.id} data-block={block.id}><p>{blockBody(block, blockInlineRuns(block.inlines), fnCtx)}</p>{block.attribution ? <cite>— {block.attribution}</cite> : null}</blockquote>;
     case "list": {
       const itemRuns = blockItemInlines(block.itemInlines);
       const items = block.items.map((item, index) => (
@@ -102,6 +141,18 @@ export function ArticlePageView({
   const length = textLength(article.contentBlocks, locale);
   const toc = article.contentBlocks.flatMap((block) => block.type === "heading" && block.level === 2 ? [{ id: headingId(block), text: block.text }] : []);
   const poem = article.workType === "poetry";
+  const extractedFootnotes = extractLiteraryFootnotes(article.contentBlocks);
+  const fnCopy = literaryFootnotesCopy(locale);
+  const fnCtx: FootnoteRenderContext | undefined =
+    extractedFootnotes.footnotes.length > 0
+      ? {
+          numberByKey: new Map(
+            extractedFootnotes.footnotes.map((note) => [note.key, note.number] as const),
+          ),
+          refCounter: new Map<number, number>(),
+          jumpLabel: fnCopy.sidenoteLabel,
+        }
+      : undefined;
   const labels = {
     smaller: ui.reader.fontSmaller, larger: ui.reader.fontLarger, theme: ui.reader.theme, dark: ui.reader.dark, light: ui.reader.light,
     copy: ui.reader.copyLink, copied: ui.reader.copied, sizeLabel: ui.reader.fontSize(0).replace("0", "{n}"),
@@ -142,7 +193,8 @@ export function ArticlePageView({
         {/* 书口：竖排的题名与作者，只是版面上的装饰，正文与标题已经说过一遍。 */}
         <div className="nw-spine" aria-hidden="true"><span>{article.title}</span><i>{article.author.displayName}</i></div>
         <article className="nw-rd" id="nw-article" data-form={poem ? "poem" : "prose"} aria-label={article.title}>
-          {article.contentBlocks.map(renderBlock)}
+          {extractedFootnotes.bodyBlocks.map((block) => renderBlock(block, fnCtx))}
+          <ArticleFootnotes footnotes={extractedFootnotes.footnotes} locale={locale} />
           <span className="nw-end">{ui.reader.end}</span>
           {article.categories.length ? (
             <p className="nw-m nw-rd-cats">{article.categories.join(" · ")}</p>
@@ -169,6 +221,8 @@ export function ArticlePageView({
       />
 
       <ArticleCitationPanel key={`cite:${locale}:${article.slug}`} article={article} />
+
+      <ArticleOfflineExport key={`offline:${locale}:${article.slug}`} article={article} />
 
       <ArticleReportAction
         enabled={moderationEnabled}
