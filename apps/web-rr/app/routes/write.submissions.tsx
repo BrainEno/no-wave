@@ -9,6 +9,7 @@ import { hasUsableSession, sessionMarkerFrom } from "@no-wave/web-http";
 import { SubmissionsDeskWorkbench } from "@/components/authoring/submissions-desk-workbench.tsx";
 import { getSubmissionsDeskCopy } from "@/lib/submissions/submissions-copy.ts";
 import { PRIVATE_PAGE_HEADERS } from "../lib/http-policy.ts";
+import { localeFor } from "../lib/locale.ts";
 import { loadSubmissionsDeskState } from "../lib/submissions-desk-loader.ts";
 
 /**
@@ -16,19 +17,21 @@ import { loadSubmissionsDeskState } from "../lib/submissions-desk-loader.ts";
  *
  * Strictly backed by real persisted backend data via `loadSubmissionsDeskState`.
  */
-export async function loader({ request }: LoaderFunctionArgs) {
+export async function loader({ request, url }: LoaderFunctionArgs) {
   if (!hasUsableSession(sessionMarkerFrom(request))) {
     throw redirect("/sign-in?next=%2Fwrite%2Fsubmissions", {
       headers: PRIVATE_PAGE_HEADERS,
     });
   }
-  return loadSubmissionsDeskState(request);
+  const locale: "zh" | "en" = localeFor(url) === "en" ? "en" : "zh";
+  const loadState = await loadSubmissionsDeskState(request);
+  return { locale, loadState };
 }
 
 export const headers: HeadersFunction = () => PRIVATE_PAGE_HEADERS;
 
-export const meta: MetaFunction = () => {
-  const copy = getSubmissionsDeskCopy("zh");
+export const meta: MetaFunction<typeof loader> = ({ loaderData }) => {
+  const copy = getSubmissionsDeskCopy(loaderData?.locale === "en" ? "en" : "zh");
   return [
     { title: `${copy.heading} · ${copy.kicker}` },
     { name: "robots", content: "noindex, nofollow" },
@@ -36,7 +39,7 @@ export const meta: MetaFunction = () => {
 };
 
 export default function WriteSubmissionsRoute() {
-  const loadState = useLoaderData<typeof loader>();
+  const { locale, loadState } = useLoaderData<typeof loader>();
   return (
     <main
       id="top"
@@ -44,7 +47,7 @@ export default function WriteSubmissionsRoute() {
       className="nw-w nw-head nw-private-page"
       data-route="write-submissions"
     >
-      <SubmissionsDeskWorkbench locale="zh" loadState={loadState} />
+      <SubmissionsDeskWorkbench locale={locale} loadState={loadState} />
     </main>
   );
 }
