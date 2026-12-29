@@ -25,8 +25,8 @@ const MARK_ELEMENTS: Record<InlineMark, keyof JSX.IntrinsicElements> = {
   code: "code",
 };
 
-function marked(text: string, marks: readonly InlineMark[], key: string): ReactNode {
-  let child: ReactNode = text;
+function marked(content: ReactNode, marks: readonly InlineMark[], key: string): ReactNode {
+  let child: ReactNode = content;
   for (const mark of marks) {
     const Element = MARK_ELEMENTS[mark];
     child = <Element key={`${key}-${mark}`}>{child}</Element>;
@@ -36,19 +36,23 @@ function marked(text: string, marks: readonly InlineMark[], key: string): ReactN
 
 /**
  * Draw the runs of one block. `idPrefix` keeps the React keys unique when a
- * block carries several runs.
+ * block carries several runs. Optional `renderText` transforms non-code,
+ * non-link text segments (used by the literary footnote renderer so inline
+ * links never nest `<a>` tags and code spans remain literal).
  */
 export function InlineRuns({
   runs,
   idPrefix,
+  renderText,
 }: {
   runs: readonly InlineRun[];
   idPrefix: string;
+  renderText?: (text: string, keyPrefix: string) => ReactNode;
 }): ReactNode {
   return inlineSegments(runs).map((segment, index) => {
     const key = `${idPrefix}-${index}`;
-    const child = marked(segment.text, segment.marks, key);
     if (segment.kind === "link") {
+      const child = marked(segment.text, segment.marks, key);
       return (
         <a
           key={key}
@@ -60,6 +64,11 @@ export function InlineRuns({
         </a>
       );
     }
+    const content =
+      renderText && !segment.marks.includes("code")
+        ? renderText(segment.text, key)
+        : segment.text;
+    const child = marked(content, segment.marks, key);
     return <span key={key}>{child}</span>;
   });
 }

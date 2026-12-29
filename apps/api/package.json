@@ -21,7 +21,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "3.1193.0",
+    "@aws-sdk/client-s3": "3.1197.0",
     "pinyin-pro": "3.29.5",
     "postgres": "4.3.0",
     "sharp": "0.35.6"
