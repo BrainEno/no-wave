@@ -199,3 +199,22 @@ export function writeJsonStorage(storage: StorageLike | null, key: string, value
   }
 }
 
+/**
+ * Strips HTML comments iteratively until a fixed point so nested or malformed
+ * `<!-- ... -->` sequences cannot reconstruct a comment delimiter.
+ */
+export function stripHtmlComments(input: string): string {
+  let current = input;
+  for (let pass = 0; pass < 16; pass += 1) {
+    const start = current.indexOf("<!--");
+    if (start === -1) break;
+    const end = current.indexOf("-->", start + 4);
+    if (end === -1) {
+      current = current.slice(0, start) + current.slice(start + 4);
+    } else {
+      current = current.slice(0, start) + current.slice(end + 3);
+    }
+  }
+  return current;
+}
+

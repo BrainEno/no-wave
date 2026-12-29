@@ -9,7 +9,7 @@ import {
   type DiagnosticCategory,
   type DiagnosticSeverity,
 } from "./prose-diagnostics-copy.ts";
-import { countLiteraryWords, type CraftLocale } from "./storage.ts";
+import { countLiteraryWords, stripHtmlComments, type CraftLocale } from "./storage.ts";
 
 export interface ProseDiagnosticFinding {
   readonly id: string;
@@ -167,8 +167,7 @@ function isCjkDominantText(text: string): boolean {
 }
 
 function stripMarkdownDecorators(text: string): string {
-  return text
-    .replace(/<!--[\s\S]*?-->/g, "")
+  return stripHtmlComments(text)
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/^\s*[-*+]\s+/gm, "")
     .replace(/^>\s?/gm, "")

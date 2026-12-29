@@ -5,6 +5,7 @@ import {
   escapeHtmlStrict,
   readJsonStorage,
   sanitizeStorageSegment,
+  stripHtmlComments,
   writeJsonStorage,
   type CraftLocale,
   type StorageLike,
@@ -112,7 +113,7 @@ function splitManuscriptBlocks(markdown: string): Array<
   | { readonly type: "break" }
   | { readonly type: "paragraph"; readonly text: string }
 > {
-  const normalized = markdown.replace(/\r\n?/g, "\n").replace(/<!--[\s\S]*?-->/g, "");
+  const normalized = stripHtmlComments(markdown.replace(/\r\n?/g, "\n"));
   const rawBlocks = normalized
     .split(/\n{2,}/)
     .map((b) => b.trim())
@@ -545,16 +546,16 @@ export function compileCleanMarkdownBundle(
 
   const lines: string[] = [
     "---",
-    `title: "${profile.title.replace(/"/g, '\\"')}"`,
-    ...(profile.subtitle?.trim() ? [`subtitle: "${profile.subtitle.replace(/"/g, '\\"')}"`] : []),
-    `author: "${authorLine.replace(/"/g, '\\"')}"`,
-    ...(!profile.anonymousReview && profile.email.trim() ? [`email: "${profile.email.trim()}"`] : []),
-    ...(profile.genre?.trim() ? [`genre: "${profile.genre.trim()}"`] : []),
+    `title: ${JSON.stringify(profile.title)}`,
+    ...(profile.subtitle?.trim() ? [`subtitle: ${JSON.stringify(profile.subtitle.trim())}`] : []),
+    `author: ${JSON.stringify(authorLine)}`,
+    ...(!profile.anonymousReview && profile.email.trim() ? [`email: ${JSON.stringify(profile.email.trim())}`] : []),
+    ...(profile.genre?.trim() ? [`genre: ${JSON.stringify(profile.genre.trim())}`] : []),
     `words: ${exactWords}`,
-    `fingerprint: "${fingerprint}"`,
+    `fingerprint: ${JSON.stringify(fingerprint)}`,
     `blind_review: ${Boolean(profile.anonymousReview)}`,
     ...(profile.rightsStatement.trim()
-      ? [`rights: "${profile.rightsStatement.trim().replace(/"/g, '\\"')}"`]
+      ? [`rights: ${JSON.stringify(profile.rightsStatement.trim())}`]
       : []),
     "---",
     "",
