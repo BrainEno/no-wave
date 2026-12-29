@@ -20,6 +20,7 @@ import { ReaderTypographyStudio } from "@/components/reader/reader-typography-st
 import { ArticleCitationPanel } from "@/components/reader/article-citation-panel.tsx";
 import { ArticleOfflineExport } from "@/components/reader/article-offline-export.tsx";
 import { ArticleFootnotes } from "@/components/reader/article-footnotes.tsx";
+import { SeriesProgressBanner } from "@/components/reader/series-progress-banner.tsx";
 import {
   extractLiteraryFootnotes,
   tokenizeTextWithFootnotes,
@@ -98,7 +99,17 @@ function renderPlainTextWithFootnotes(
 
 function blockBody(block: { id: string; text: string }, runs: readonly InlineRun[], fnCtx?: FootnoteRenderContext): ReactNode {
   if (runs.length === 0) return renderPlainTextWithFootnotes(block.text, block.id, fnCtx);
-  return <InlineRuns runs={runs} idPrefix={block.id} />;
+  return (
+    <InlineRuns
+      runs={runs}
+      idPrefix={block.id}
+      renderText={
+        fnCtx
+          ? (text, keyPrefix) => renderPlainTextWithFootnotes(text, keyPrefix, fnCtx)
+          : undefined
+      }
+    />
+  );
 }
 
 function renderBlock(block: ArticleContentBlock, fnCtx?: FootnoteRenderContext): ReactNode {
@@ -106,7 +117,7 @@ function renderBlock(block: ArticleContentBlock, fnCtx?: FootnoteRenderContext):
     case "paragraph": return <p key={block.id} data-block={block.id}>{blockBody(block, blockInlineRuns(block.inlines), fnCtx)}</p>;
     case "heading": {
       const id = headingId(block);
-      const body = blockBody(block, blockInlineRuns(block.inlines));
+      const body = blockBody(block, blockInlineRuns(block.inlines), fnCtx);
       return block.level === 2
         ? <h2 key={block.id} id={id} data-block={block.id}>{body}</h2>
         : block.level === 3
@@ -117,13 +128,27 @@ function renderBlock(block: ArticleContentBlock, fnCtx?: FootnoteRenderContext):
     case "list": {
       const itemRuns = blockItemInlines(block.itemInlines);
       const items = block.items.map((item, index) => (
-        <li key={index}>{itemRuns[index]?.length ? <InlineRuns runs={itemRuns[index]!} idPrefix={`${block.id}-${index}`} /> : item}</li>
+        <li key={index}>
+          {itemRuns[index]?.length ? (
+            <InlineRuns
+              runs={itemRuns[index]!}
+              idPrefix={`${block.id}-${index}`}
+              renderText={
+                fnCtx
+                  ? (text, keyPrefix) => renderPlainTextWithFootnotes(text, keyPrefix, fnCtx)
+                  : undefined
+              }
+            />
+          ) : (
+            renderPlainTextWithFootnotes(item, `${block.id}-${index}`, fnCtx)
+          )}
+        </li>
       ));
       return block.ordered
         ? <ol key={block.id} data-block={block.id}>{items}</ol>
         : <ul key={block.id} data-block={block.id}>{items}</ul>;
     }
-    case "image": return <figure key={block.id} data-block={block.id}><img src={block.src} alt={block.alt} loading="lazy" />{block.caption ? <figcaption>{block.caption}</figcaption> : null}</figure>;
+    case "image": return <figure key={block.id} data-block={block.id}><img src={block.src} alt={block.alt} loading="lazy" />{block.caption ? <figcaption>{renderPlainTextWithFootnotes(block.caption, `${block.id}-cap`, fnCtx)}</figcaption> : null}</figure>;
     case "code": return <pre key={block.id} data-block={block.id}><code>{block.code}</code></pre>;
   }
 }
@@ -133,6 +158,7 @@ export function ArticlePageView({
   newer,
   older,
   related,
+  series,
   moderationEnabled = false,
 }: ArticleDetailPageData & { moderationEnabled?: boolean }) {
   const locale: Locale = article.locale;
@@ -188,6 +214,14 @@ export function ArticlePageView({
         <ReaderFind key={`${locale}:${article.slug}`} locale={locale} edition={`${locale}:${article.slug}`} />
         <ReaderTypographyStudio locale={locale} totalMinutes={readingMinutes(length, locale)} />
       </div>
+
+      {series ? (
+        <SeriesProgressBanner
+          key={`series:${locale}:${series.slug}:${article.slug}`}
+          manifest={series}
+          currentSlug={article.slug}
+        />
+      ) : null}
 
       <div className="nw-rg">
         {/* 书口：竖排的题名与作者，只是版面上的装饰，正文与标题已经说过一遍。 */}

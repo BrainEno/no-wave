@@ -5,6 +5,7 @@ import {
   buildSeriesWindow,
   compileSeriesToEpub,
   computeSeriesMetrics,
+  deriveArticleSeriesManifest,
   loadSeriesProgress,
   sortSeriesChapters,
   toggleChapterCompleted,
@@ -12,6 +13,7 @@ import {
   type LiterarySeriesManifest,
   type StorageLike,
 } from "./series-engine.ts";
+import type { ArticleView } from "../content.ts";
 
 function createMemoryStorage(): StorageLike {
   const map = new Map<string, string>();
@@ -199,4 +201,83 @@ test("compileSeriesToEpub bundles all chapters into a spec-valid EPUB 3.3 archiv
   const report = validateEpubArchive(compiled.archiveBytes);
   assert.equal(report.valid, true, `Expected valid EPUB, got: ${JSON.stringify(report.issues)}`);
   assert.equal(report.issues.filter((i) => i.severity === "error").length, 0);
+});
+
+function makeArticleView(overrides: Partial<ArticleView> & { slug: string; title: string }): ArticleView {
+  return {
+    slug: overrides.slug,
+    title: overrides.title,
+    description: overrides.description ?? "A literary chapter.",
+    workType: overrides.workType ?? "novel",
+    contentBlocks: overrides.contentBlocks ?? [
+      { id: "p1", type: "paragraph", text: "冬夜港口的雾灯每隔四秒闪烁一次。" },
+    ],
+    publishedAt: overrides.publishedAt ?? "2026-01-10T00:00:00Z",
+    author: overrides.author ?? {
+      username: "lin-yan",
+      displayName: "林砚",
+      bio: "独立写作者。",
+      locale: overrides.locale ?? "zh-CN",
+      availableLocales: ["zh-CN", "en"],
+    },
+    categories: overrides.categories ?? [],
+    tags: overrides.tags ?? [],
+    locale: overrides.locale ?? "zh-CN",
+    availableLocales: overrides.availableLocales ?? ["zh-CN", "en"],
+    likeCount: overrides.likeCount ?? 0,
+    ...(overrides.listPreview ? { listPreview: overrides.listPreview } : {}),
+  };
+}
+
+test("deriveArticleSeriesManifest returns null for standalone articles or single-chapter signals", () => {
+  const standalone = makeArticleView({ slug: "autumn-river", title: "秋江独行" });
+  assert.equal(deriveArticleSeriesManifest(standalone, [standalone]), null);
+
+  const singlePrefix = makeArticleView({ slug: "winter-01", title: "冬日来信：第一章" });
+  assert.equal(deriveArticleSeriesManifest(singlePrefix, [singlePrefix]), null);
+});
+
+test("deriveArticleSeriesManifest derives ordered manifest from same-author peers and excludes other authors", () => {
+  const ch2 = makeArticleView({
+    slug: "winter-letters-02",
+    title: "冬日来信：第二章 雪夜回声",
+    publishedAt: "2026-01-15T00:00:00Z",
+  });
+  const ch1ListProjection = makeArticleView({
+    slug: "winter-letters-01",
+    title: "冬日来信：第一章 港口雾灯",
+    publishedAt: "2026-01-08T00:00:00Z",
+    contentBlocks: [],
+    listPreview: { locale: "zh-CN", length: 2400, poemLines: [] },
+  });
+  const otherAuthorCollision = makeArticleView({
+    slug: "other-winter-03",
+    title: "冬日来信：第三章 陌生人",
+    publishedAt: "2026-01-20T00:00:00Z",
+    author: {
+      username: "other-writer",
+      displayName: "他者",
+      bio: "",
+      locale: "zh-CN",
+      availableLocales: ["zh-CN"],
+    },
+  });
+
+  const manifest = deriveArticleSeriesManifest(ch2, [ch2, ch1ListProjection, otherAuthorCollision]);
+  assert.ok(manifest);
+  assert.equal(manifest.title, "冬日来信");
+  assert.equal(manifest.chapters.length, 2);
+  assert.deepEqual(
+    manifest.chapters.map((c) => [c.chapterNumber, c.slug]),
+    [
+      [1, "winter-letters-01"],
+      [2, "winter-letters-02"],
+    ],
+  );
+  assert.equal(manifest.chapters[0]?.wordCount, 2400);
+
+  // Derived manifest compiles directly into a valid EPUB 3.3 archive.
+  const epub = compileSeriesToEpub(manifest);
+  const report = validateEpubArchive(epub.archiveBytes);
+  assert.equal(report.valid, true, `Expected valid EPUB, got: ${JSON.stringify(report.issues)}`);
 });

@@ -10,8 +10,12 @@
  * - Full-series compilation into a single standards-compliant EPUB 3.3 book
  */
 
-import type { Locale } from "../content.ts";
-import { readingMinutes } from "../reading.ts";
+import type { ArticleContentBlock, ArticleView, Locale } from "../content.ts";
+import {
+  extractChapterNumber,
+  extractSeriesSignal,
+} from "../creator/series-dossier.ts";
+import { readingMinutes, textLength } from "../reading.ts";
 import { buildEpubPackage, type BuiltEpubPackage } from "./epub-builder.ts";
 import type {
   IssueEntryInput,
@@ -559,5 +563,170 @@ export function compileSeriesToEpub(
     totalWords,
     archiveBytes: pkg.archiveBytes,
     pkg,
+  };
+}
+
+function normalizeSeriesGroupKey(seriesTitle: string, locale: Locale): string {
+  return `${locale}:${seriesTitle.trim().toLowerCase().replace(/\s+/g, " ")}`;
+}
+
+function stableSeriesSlug(authorUsername: string, seriesTitle: string, firstSlug: string): string {
+  const asciiTitle = seriesTitle
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (asciiTitle.length >= 2) {
+    return `${authorUsername}-${asciiTitle}`.slice(0, 72);
+  }
+  const slugBase = firstSlug
+    .toLowerCase()
+    .replace(/-\d{1,3}$/, "")
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (slugBase.length >= 2) {
+    return `${authorUsername}-${slugBase}`.slice(0, 72);
+  }
+  let hash = 2166136261;
+  for (let i = 0; i < seriesTitle.length; i += 1) {
+    hash ^= seriesTitle.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${authorUsername}-series-${(hash >>> 0).toString(36)}`;
+}
+
+function extractBlockParagraphs(blocks: readonly ArticleContentBlock[], fallback?: string): string[] {
+  const out: string[] = [];
+  for (const block of blocks) {
+    if (block.type === "paragraph" || block.type === "quote" || block.type === "heading") {
+      const trimmed = block.text.trim();
+      if (trimmed) out.push(trimmed);
+    } else if (block.type === "list") {
+      for (const item of block.items) {
+        const trimmed = item.trim();
+        if (trimmed) out.push(trimmed);
+      }
+    }
+  }
+  if (out.length === 0 && fallback?.trim()) {
+    out.push(fallback.trim());
+  }
+  return out;
+}
+
+/**
+ * Derives a real `LiterarySeriesManifest` for an article from same-author
+ * published peers using the shared `series-dossier` signal rules.
+ *
+ * Returns `null` when the article is standalone (no series signal or fewer than
+ * 2 chapters by the same author in the same locale), so standalone articles
+ * never show synthetic series chrome.
+ */
+export function deriveArticleSeriesManifest(
+  article: ArticleView,
+  peerArticles: readonly ArticleView[],
+): LiterarySeriesManifest | null {
+  const anchorSignal = extractSeriesSignal(article.title, article.slug);
+  if (!anchorSignal) return null;
+
+  const targetKey = normalizeSeriesGroupKey(anchorSignal.seriesTitle, article.locale);
+  const bySlug = new Map<string, ArticleView>();
+  bySlug.set(article.slug, article);
+  for (const peer of peerArticles) {
+    if (
+      peer.author.username !== article.author.username ||
+      peer.locale !== article.locale
+    ) {
+      continue;
+    }
+    if (!bySlug.has(peer.slug)) {
+      bySlug.set(peer.slug, peer);
+    }
+  }
+
+  const matched: Array<{
+    article: ArticleView;
+    chapterTitle: string;
+    extractedNumber: number | null;
+  }> = [];
+
+  for (const candidate of bySlug.values()) {
+    const signal = extractSeriesSignal(candidate.title, candidate.slug);
+    if (!signal) continue;
+    if (normalizeSeriesGroupKey(signal.seriesTitle, candidate.locale) !== targetKey) {
+      continue;
+    }
+    matched.push({
+      article: candidate,
+      chapterTitle: signal.chapterTitle,
+      extractedNumber: extractChapterNumber(candidate.title, candidate.slug),
+    });
+  }
+
+  if (matched.length < 2) return null;
+
+  matched.sort((a, b) => {
+    if (
+      a.extractedNumber !== null &&
+      b.extractedNumber !== null &&
+      a.extractedNumber !== b.extractedNumber
+    ) {
+      return a.extractedNumber - b.extractedNumber;
+    }
+    if (a.extractedNumber !== null && b.extractedNumber === null) return -1;
+    if (a.extractedNumber === null && b.extractedNumber !== null) return 1;
+    return (
+      a.article.publishedAt.localeCompare(b.article.publishedAt) ||
+      a.article.slug.localeCompare(b.article.slug)
+    );
+  });
+
+  const allUniquePositive =
+    matched.every(
+      (item) =>
+        item.extractedNumber !== null &&
+        Number.isInteger(item.extractedNumber) &&
+        item.extractedNumber > 0,
+    ) &&
+    new Set(matched.map((item) => item.extractedNumber)).size === matched.length;
+
+  const chapters: SeriesChapterInput[] = matched.map((item, idx) => {
+    const wordCount =
+      item.article.listPreview?.length ??
+      textLength(item.article.contentBlocks, item.article.locale);
+    return {
+      slug: item.article.slug,
+      title: item.chapterTitle || item.article.title,
+      chapterNumber: allUniquePositive ? item.extractedNumber! : idx + 1,
+      publishedAt: item.article.publishedAt,
+      locale: item.article.locale,
+      workType: item.article.workType,
+      wordCount,
+      readingMinutes: readingMinutes(wordCount, item.article.locale),
+      excerpt: item.article.description || undefined,
+      paragraphs: extractBlockParagraphs(
+        item.article.contentBlocks,
+        item.article.description,
+      ),
+    };
+  });
+
+  const slug = stableSeriesSlug(
+    article.author.username,
+    anchorSignal.seriesTitle,
+    chapters[0]!.slug,
+  );
+
+  return {
+    id: `series-${slug}`,
+    slug,
+    title: anchorSignal.seriesTitle,
+    status: "ongoing",
+    locale: article.locale,
+    author: {
+      username: article.author.username,
+      displayName: article.author.displayName,
+      bio: article.author.bio || undefined,
+    },
+    chapters,
   };
 }
