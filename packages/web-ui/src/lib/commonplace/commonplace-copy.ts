@@ -54,6 +54,26 @@ export interface CommonplaceCopy {
   readonly intervalDays: (days: number) => string;
   readonly dossierAssignLabel: string;
   readonly favoriteBadge: string;
+  readonly restoreHeading: string;
+  readonly restorePickFile: string;
+  readonly restorePreviewSummary: (
+    newPassages: number,
+    updatedPassages: number,
+    skippedPassages: number,
+    newDossiers: number,
+  ) => string;
+  readonly restoreConfirm: string;
+  readonly restoreCancel: string;
+  readonly restoreSuccess: (importedPassages: number, importedDossiers: number) => string;
+  readonly restoreErrTooLarge: string;
+  readonly restoreErrInvalidJson: string;
+  readonly restoreErrUnsupportedVersion: string;
+  readonly restoreErrQuotaExceeded: string;
+  readonly restoreErrStorage: string;
+  readonly restoreErrReadFile: string;
+  readonly storageSaveError: string;
+  readonly storageUnavailableNotice: string;
+  readonly exportFailed: string;
 }
 
 const ZH_CN: CommonplaceCopy = {
@@ -111,6 +131,23 @@ const ZH_CN: CommonplaceCopy = {
   intervalDays: (days) => `重温间隔 ${days} 天`,
   dossierAssignLabel: "归入主题札记",
   favoriteBadge: "星标",
+  restoreHeading: "从 JSON 备份恢复",
+  restorePickFile: "选择备份文件（.json）",
+  restorePreviewSummary: (newPassages, updatedPassages, skippedPassages, newDossiers) =>
+    `预计导入：新增 ${newPassages} 则摘录、更新 ${updatedPassages} 则、保留本地较新/重复 ${skippedPassages} 则，新增 ${newDossiers} 个主题札记。`,
+  restoreConfirm: "确认合并恢复",
+  restoreCancel: "取消",
+  restoreSuccess: (importedPassages, importedDossiers) =>
+    `恢复完成：已写入 ${importedPassages} 则摘录、新增 ${importedDossiers} 个主题札记。`,
+  restoreErrTooLarge: "备份文件超过 1 MiB 大小限制，已中止导入。",
+  restoreErrInvalidJson: "备份文件不是有效的 JSON 格式，请检查后重试。",
+  restoreErrUnsupportedVersion: "不支持的备份文件版本或数据结构。",
+  restoreErrQuotaExceeded: "浏览器本地存储空间不足，已完整回滚本次恢复操作，原有摘录未受损。",
+  restoreErrStorage: "写入浏览器本地存储失败，已回滚本次恢复操作，原有摘录未受损。",
+  restoreErrReadFile: "无法读取所选文件，请重新选择有效的 JSON 备份。",
+  storageSaveError: "未能保存到浏览器本地存储（可能空间已满或处于无痕模式），请先导出 JSON 备份。",
+  storageUnavailableNotice: "当前浏览器环境无法访问本地存储，摘录与恢复功能将处于只读降级模式。",
+  exportFailed: "导出文件失败，请检查浏览器下载权限后重试。",
 };
 
 const EN: CommonplaceCopy = {
@@ -168,6 +205,23 @@ const EN: CommonplaceCopy = {
   intervalDays: (days) => `Interval: ${days}d`,
   dossierAssignLabel: "Assign to dossier",
   favoriteBadge: "Favorite",
+  restoreHeading: "Restore from JSON Backup",
+  restorePickFile: "Choose backup file (.json)",
+  restorePreviewSummary: (newPassages, updatedPassages, skippedPassages, newDossiers) =>
+    `Preview: ${newPassages} new, ${updatedPassages} updated, ${skippedPassages} unchanged/local-newer passages, and ${newDossiers} new dossiers.`,
+  restoreConfirm: "Confirm merge restore",
+  restoreCancel: "Cancel",
+  restoreSuccess: (importedPassages, importedDossiers) =>
+    `Restored ${importedPassages} passages and ${importedDossiers} dossiers.`,
+  restoreErrTooLarge: "Backup file exceeds the 1 MiB limit and was rejected.",
+  restoreErrInvalidJson: "Selected file is not valid JSON.",
+  restoreErrUnsupportedVersion: "Unsupported backup version or unrecognized schema.",
+  restoreErrQuotaExceeded: "Browser storage quota exceeded. Restore was rolled back and your existing data is intact.",
+  restoreErrStorage: "Failed to write to browser storage. Restore was rolled back and your existing data is intact.",
+  restoreErrReadFile: "Could not read the selected file. Please choose a valid JSON backup.",
+  storageSaveError: "Could not save changes to browser storage (quota full or private mode). Export a JSON backup first.",
+  storageUnavailableNotice: "Browser local storage is unavailable in this environment; commonplace features are degraded to read-only.",
+  exportFailed: "Export failed. Check browser download permissions and try again.",
 };
 
 export function commonplaceCopy(locale: Locale): CommonplaceCopy {

@@ -184,22 +184,34 @@ export function searchCommonplaceEntries(
   hits.sort((a, b) => {
     switch (effectiveSort) {
       case "relevance":
-        return b.score - a.score || b.entry.passage.updatedAt - a.entry.passage.updatedAt;
+        return (
+          b.score - a.score ||
+          b.entry.passage.updatedAt - a.entry.passage.updatedAt ||
+          a.entry.key.localeCompare(b.entry.key)
+        );
       case "oldest":
-        return a.entry.passage.createdAt - b.entry.passage.createdAt;
+        return (
+          a.entry.passage.createdAt - b.entry.passage.createdAt ||
+          a.entry.key.localeCompare(b.entry.key)
+        );
       case "work":
         return (
           a.entry.workTitle.localeCompare(b.entry.workTitle) ||
-          a.entry.passage.start - b.entry.passage.start
+          a.entry.passage.start - b.entry.passage.start ||
+          a.entry.key.localeCompare(b.entry.key)
         );
       case "due":
         return (
           a.entry.review.nextReviewAt - b.entry.review.nextReviewAt ||
-          b.entry.passage.updatedAt - a.entry.passage.updatedAt
+          b.entry.passage.updatedAt - a.entry.passage.updatedAt ||
+          a.entry.key.localeCompare(b.entry.key)
         );
       case "newest":
       default:
-        return b.entry.passage.updatedAt - a.entry.passage.updatedAt;
+        return (
+          b.entry.passage.updatedAt - a.entry.passage.updatedAt ||
+          a.entry.key.localeCompare(b.entry.key)
+        );
     }
   });
 

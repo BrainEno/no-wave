@@ -97,6 +97,7 @@ export interface StorageLike {
   key(index: number): string | null;
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
 }
 
 export function commonplaceEntryKey(slug: string, passageId: string): string {
@@ -442,20 +443,85 @@ export function buildCommonplaceBackup(
   };
 }
 
-export type CommonplaceRestoreResult =
-  | { ok: true; importedPassages: number; importedDossiers: number; meta: CommonplaceMetaStore }
-  | { ok: false; reason: "too_large" | "invalid_json" | "unsupported_version" | "storage_error" };
-
 /**
- * Validates and merges a commonplace JSON backup into browser storage.
- * Existing passages with matching IDs are preserved if newer; missing passages
- * are restored into their respective `nw-passages-v1:<slug>` keys.
+ * Projects updated commonplace metadata onto already-loaded entries in O(n)
+ * without re-scanning or re-parsing every `nw-passages-v1:*` key in storage.
  */
-export function restoreCommonplaceBackup(
+export function applyMetaToEntries(
+  entries: readonly CommonplaceEntry[],
+  meta: CommonplaceMetaStore,
+): CommonplaceEntry[] {
+  return entries.map((entry) => {
+    const overlay = meta.overlays[entry.key];
+    return {
+      ...entry,
+      dossierIds: overlay?.dossierIds ?? [],
+      tags: overlay?.tags ?? [],
+      review: overlay?.review ?? createDefaultReviewState(entry.passage.createdAt),
+      favorite: overlay?.favorite ?? false,
+    };
+  });
+}
+
+export type CommonplaceBackupErrorReason =
+  | "too_large"
+  | "invalid_json"
+  | "unsupported_version"
+  | "quota_exceeded"
+  | "storage_error";
+
+export type CommonplaceBackupPreview =
+  | {
+      readonly ok: true;
+      readonly exportedAt: string;
+      readonly totalEntriesInFile: number;
+      readonly newPassages: number;
+      readonly updatedPassages: number;
+      readonly skippedPassages: number;
+      readonly newDossiers: number;
+      readonly updatedDossiers: number;
+    }
+  | { readonly ok: false; readonly reason: "too_large" | "invalid_json" | "unsupported_version" };
+
+export type CommonplaceRestoreResult =
+  | {
+      readonly ok: true;
+      readonly importedPassages: number;
+      readonly updatedPassages: number;
+      readonly skippedPassages: number;
+      readonly importedDossiers: number;
+      readonly meta: CommonplaceMetaStore;
+    }
+  | { readonly ok: false; readonly reason: CommonplaceBackupErrorReason };
+
+function isQuotaExceededError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { name?: unknown; code?: unknown };
+  return (
+    e.name === "QuotaExceededError" ||
+    e.name === "NS_ERROR_DOM_QUOTA_REACHED" ||
+    e.code === 22 ||
+    e.code === 1014
+  );
+}
+
+interface PreparedRestorePlan {
+  readonly exportedAt: string;
+  readonly totalEntriesInFile: number;
+  readonly newPassages: number;
+  readonly updatedPassages: number;
+  readonly skippedPassages: number;
+  readonly newDossiers: number;
+  readonly updatedDossiers: number;
+  readonly nextMeta: CommonplaceMetaStore;
+  readonly bySlug: Map<string, Passage[]>;
+}
+
+function prepareRestorePlan(
   rawJson: string,
   storage: StorageLike | null,
   currentMeta: CommonplaceMetaStore,
-): CommonplaceRestoreResult {
+): { ok: true; plan: PreparedRestorePlan } | { ok: false; reason: "too_large" | "invalid_json" | "unsupported_version" } {
   if (new TextEncoder().encode(rawJson).byteLength > MAX_BACKUP_BYTES) {
     return { ok: false, reason: "too_large" };
   }
@@ -465,33 +531,48 @@ export function restoreCommonplaceBackup(
   } catch {
     return { ok: false, reason: "invalid_json" };
   }
-  if (!parsed || typeof parsed !== "object") {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return { ok: false, reason: "invalid_json" };
   }
   const obj = parsed as Record<string, unknown>;
   if (obj.version !== COMMONPLACE_BACKUP_VERSION || !Array.isArray(obj.entries)) {
     return { ok: false, reason: "unsupported_version" };
   }
-  if (!storage) {
-    return { ok: false, reason: "storage_error" };
-  }
 
-  let nextMeta = currentMeta;
-  let importedDossiers = 0;
+  let nextMeta: CommonplaceMetaStore = {
+    version: 1,
+    dossiers: [...currentMeta.dossiers],
+    overlays: { ...currentMeta.overlays },
+  };
+
+  let newDossiers = 0;
+  let updatedDossiers = 0;
   if (Array.isArray(obj.dossiers)) {
-    const existingIds = new Set(nextMeta.dossiers.map((d) => d.id));
+    const byId = new Map(nextMeta.dossiers.map((d) => [d.id, d] as const));
+    const mergedDossiers = [...nextMeta.dossiers];
     for (const rawDos of obj.dossiers) {
       const dossier = parseDossier(rawDos);
-      if (!dossier || existingIds.has(dossier.id)) continue;
-      if (nextMeta.dossiers.length >= MAX_DOSSIERS) break;
-      nextMeta = { ...nextMeta, dossiers: [...nextMeta.dossiers, dossier] };
-      existingIds.add(dossier.id);
-      importedDossiers += 1;
+      if (!dossier) continue;
+      const existing = byId.get(dossier.id);
+      if (!existing) {
+        if (mergedDossiers.length >= MAX_DOSSIERS) continue;
+        mergedDossiers.push(dossier);
+        byId.set(dossier.id, dossier);
+        newDossiers += 1;
+      } else if (dossier.updatedAt > existing.updatedAt) {
+        const idx = mergedDossiers.findIndex((d) => d.id === dossier.id);
+        if (idx !== -1) mergedDossiers[idx] = dossier;
+        byId.set(dossier.id, dossier);
+        updatedDossiers += 1;
+      }
     }
+    nextMeta = { ...nextMeta, dossiers: mergedDossiers };
   }
 
   const bySlug = new Map<string, Passage[]>();
-  let importedPassages = 0;
+  let newPassages = 0;
+  let updatedPassages = 0;
+  let skippedPassages = 0;
 
   for (const item of obj.entries) {
     if (!item || typeof item !== "object") continue;
@@ -502,41 +583,185 @@ export function restoreCommonplaceBackup(
     if (validPassages.length === 0) continue;
     const passage = validPassages[0]!;
 
-    const bucket = bySlug.get(slug) ?? parsePassages(storage.getItem(`${PASSAGE_STORAGE_PREFIX}${slug}`));
+    let bucket = bySlug.get(slug);
+    if (!bucket) {
+      let rawExisting: string | null = null;
+      if (storage) {
+        try {
+          rawExisting = storage.getItem(`${PASSAGE_STORAGE_PREFIX}${slug}`);
+        } catch {
+          rawExisting = null;
+        }
+      }
+      bucket = [...parsePassages(rawExisting)];
+      bySlug.set(slug, bucket);
+    }
+
     const existingIdx = bucket.findIndex((p) => p.id === passage.id);
+    let passageChanged = false;
     if (existingIdx === -1) {
       bucket.push(passage);
-      importedPassages += 1;
+      newPassages += 1;
+      passageChanged = true;
     } else if (passage.updatedAt > bucket[existingIdx]!.updatedAt) {
       bucket[existingIdx] = passage;
-      importedPassages += 1;
+      updatedPassages += 1;
+      passageChanged = true;
+    } else {
+      skippedPassages += 1;
     }
-    bySlug.set(slug, bucket);
 
     if (rec.overlay && typeof rec.overlay === "object") {
       const ov = rec.overlay as Record<string, unknown>;
       const key = commonplaceEntryKey(slug, passage.id);
-      nextMeta = updateEntryOverlay(nextMeta, key, passage.createdAt, () => ({
-        dossierIds: Array.isArray(ov.dossierIds)
-          ? ov.dossierIds.filter((id): id is string => typeof id === "string")
-          : [],
-        tags: Array.isArray(ov.tags) ? normalizeTagList(ov.tags) : [],
-        review: parseReviewState(ov.review, passage.createdAt),
-        favorite: ov.favorite === true,
-      }));
+      const incomingDossiers = Array.isArray(ov.dossierIds)
+        ? ov.dossierIds.filter((id): id is string => typeof id === "string")
+        : [];
+      const incomingTags = Array.isArray(ov.tags) ? normalizeTagList(ov.tags) : [];
+      const incomingReview = parseReviewState(ov.review, passage.createdAt);
+      const incomingFavorite = ov.favorite === true;
+
+      nextMeta = updateEntryOverlay(nextMeta, key, passage.createdAt, (existingOverlay) => {
+        if (passageChanged) {
+          return {
+            dossierIds: incomingDossiers,
+            tags: incomingTags,
+            review: incomingReview,
+            favorite: incomingFavorite,
+          };
+        }
+        // Local passage is newer or equal: merge metadata non-destructively.
+        return {
+          dossierIds: [...existingOverlay.dossierIds, ...incomingDossiers],
+          tags: [...existingOverlay.tags, ...incomingTags],
+          review:
+            incomingReview.lastReviewedAt > existingOverlay.review.lastReviewedAt
+              ? incomingReview
+              : existingOverlay.review,
+          favorite: existingOverlay.favorite || incomingFavorite,
+        };
+      });
     }
   }
 
-  try {
-    for (const [slug, passages] of bySlug.entries()) {
-      storage.setItem(`${PASSAGE_STORAGE_PREFIX}${slug}`, JSON.stringify(passages.slice(0, 50)));
-    }
-    if (!saveCommonplaceMetaStore(storage, nextMeta)) {
-      return { ok: false, reason: "storage_error" };
-    }
-  } catch {
+  return {
+    ok: true,
+    plan: {
+      exportedAt: typeof obj.exportedAt === "string" ? obj.exportedAt : "",
+      totalEntriesInFile: obj.entries.length,
+      newPassages,
+      updatedPassages,
+      skippedPassages,
+      newDossiers,
+      updatedDossiers,
+      nextMeta,
+      bySlug,
+    },
+  };
+}
+
+/**
+ * Validates a commonplace JSON backup without mutating storage, returning exact
+ * import/update/skip counts for user confirmation.
+ */
+export function inspectCommonplaceBackup(
+  rawJson: string,
+  storage: StorageLike | null,
+  currentMeta: CommonplaceMetaStore,
+): CommonplaceBackupPreview {
+  const prepared = prepareRestorePlan(rawJson, storage, currentMeta);
+  if (!prepared.ok) return prepared;
+  const { plan } = prepared;
+  return {
+    ok: true,
+    exportedAt: plan.exportedAt,
+    totalEntriesInFile: plan.totalEntriesInFile,
+    newPassages: plan.newPassages,
+    updatedPassages: plan.updatedPassages,
+    skippedPassages: plan.skippedPassages,
+    newDossiers: plan.newDossiers,
+    updatedDossiers: plan.updatedDossiers,
+  };
+}
+
+/**
+ * Validates and transactionally merges a commonplace JSON backup into browser storage.
+ * Snapshots every touched storage key before writing; if any write fails (e.g.
+ * `QuotaExceededError`), all previously written keys are rolled back cleanly.
+ */
+export function restoreCommonplaceBackup(
+  rawJson: string,
+  storage: StorageLike | null,
+  currentMeta: CommonplaceMetaStore,
+): CommonplaceRestoreResult {
+  const prepared = prepareRestorePlan(rawJson, storage, currentMeta);
+  if (!prepared.ok) return prepared;
+  if (!storage) {
     return { ok: false, reason: "storage_error" };
   }
 
-  return { ok: true, importedPassages, importedDossiers, meta: nextMeta };
+  const { plan } = prepared;
+  const snapshots: Array<{ key: string; prev: string | null }> = [];
+  const writtenKeys: Array<{ key: string; prev: string | null }> = [];
+
+  try {
+    // Snapshot every key we plan to touch before any mutation.
+    for (const slug of plan.bySlug.keys()) {
+      const storageKey = `${PASSAGE_STORAGE_PREFIX}${slug}`;
+      snapshots.push({ key: storageKey, prev: storage.getItem(storageKey) });
+    }
+    snapshots.push({
+      key: COMMONPLACE_META_STORAGE_KEY,
+      prev: storage.getItem(COMMONPLACE_META_STORAGE_KEY),
+    });
+
+    // Execute writes while tracking every completed write for rollback.
+    let snapIdx = 0;
+    for (const [slug, passages] of plan.bySlug.entries()) {
+      const snap = snapshots[snapIdx]!;
+      snapIdx += 1;
+      storage.setItem(snap.key, JSON.stringify(passages.slice(0, 50)));
+      writtenKeys.push(snap);
+    }
+
+    const metaSnap = snapshots[snapshots.length - 1]!;
+    storage.setItem(metaSnap.key, JSON.stringify(plan.nextMeta));
+    writtenKeys.push(metaSnap);
+  } catch (err) {
+    // Roll back every key that was written in reverse order.
+    for (let i = writtenKeys.length - 1; i >= 0; i -= 1) {
+      const entry = writtenKeys[i]!;
+      try {
+        if (entry.prev === null) {
+          if (typeof storage.removeItem === "function") {
+            storage.removeItem(entry.key);
+          } else {
+            storage.setItem(
+              entry.key,
+              entry.key === COMMONPLACE_META_STORAGE_KEY
+                ? JSON.stringify(currentMeta)
+                : "[]",
+            );
+          }
+        } else {
+          storage.setItem(entry.key, entry.prev);
+        }
+      } catch {
+        /* Best-effort rollback if storage is completely locked */
+      }
+    }
+    return {
+      ok: false,
+      reason: isQuotaExceededError(err) ? "quota_exceeded" : "storage_error",
+    };
+  }
+
+  return {
+    ok: true,
+    importedPassages: plan.newPassages + plan.updatedPassages,
+    updatedPassages: plan.updatedPassages,
+    skippedPassages: plan.skippedPassages,
+    importedDossiers: plan.newDossiers,
+    meta: plan.nextMeta,
+  };
 }

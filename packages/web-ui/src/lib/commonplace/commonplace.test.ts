@@ -4,13 +4,18 @@ import { PASSAGE_STORAGE_PREFIX, type Passage } from "../passages.ts";
 import type { ShelfRecord } from "../reading-shelf.ts";
 import { validateEpubArchive } from "../publishing/epub-validator.ts";
 import {
+  applyMetaToEntries,
   buildCommonplaceBackup,
   collectCommonplaceEntries,
+  COMMONPLACE_META_STORAGE_KEY,
   commonplaceEntryKey,
   createEmptyMetaStore,
+  inspectCommonplaceBackup,
   loadCommonplaceMetaStore,
   MAX_BACKUP_BYTES,
   MAX_DOSSIERS,
+  MAX_TAG_LENGTH,
+  MAX_TAGS_PER_ENTRY,
   normalizeTagList,
   removeDossier,
   restoreCommonplaceBackup,
@@ -331,4 +336,198 @@ test("backup and restore round-trips passages, dossiers, and rejects oversized o
 
   const tooBig = restoreCommonplaceBackup("x".repeat(MAX_BACKUP_BYTES + 10), targetStorage, createEmptyMetaStore());
   assert.deepEqual(tooBig, { ok: false, reason: "too_large" });
+});
+
+class FaultyStorage implements StorageLike {
+  readonly data = new Map<string, string>();
+  failOnKey: string | null = null;
+  failWithQuota = false;
+
+  get length(): number {
+    return this.data.size;
+  }
+
+  key(index: number): string | null {
+    return [...this.data.keys()][index] ?? null;
+  }
+
+  getItem(key: string): string | null {
+    return this.data.get(key) ?? null;
+  }
+
+  setItem(key: string, value: string): void {
+    if (this.failOnKey && key === this.failOnKey) {
+      if (this.failWithQuota) {
+        const err = new Error("Quota exceeded");
+        err.name = "QuotaExceededError";
+        throw err;
+      }
+      throw new Error("Simulated mid-restore write failure");
+    }
+    this.data.set(key, value);
+  }
+
+  removeItem(key: string): void {
+    this.data.delete(key);
+  }
+}
+
+test("restore covers duplicate import, old/new conflict resolution, unsupported version, quota exceeded, and full atomic rollback", () => {
+  // 1. Unsupported version rejected cleanly
+  const emptyStorage = new FaultyStorage();
+  const unsupported = restoreCommonplaceBackup(
+    JSON.stringify({ version: 99, entries: [] }),
+    emptyStorage,
+    createEmptyMetaStore(),
+  );
+  assert.deepEqual(unsupported, { ok: false, reason: "unsupported_version" });
+
+  // 2. Build backup with two works (slug-a and slug-b) + dossier
+  const src = new FaultyStorage();
+  const pA = makePassage("pa-1", "旧版摘录 A", "旧批注 A", 1_700_000_100_000);
+  const pB = makePassage("pb-1", "新增摘录 B", "批注 B", 1_700_000_200_000);
+  src.setItem(`${PASSAGE_STORAGE_PREFIX}work-a`, JSON.stringify([pA]));
+  src.setItem(`${PASSAGE_STORAGE_PREFIX}work-b`, JSON.stringify([pB]));
+  const srcDos = upsertDossier(createEmptyMetaStore(), { id: "dos-x", title: "旧主题", nowMs: 1_700_000_100_000 });
+  assert.ok("store" in srcDos);
+  let srcMeta = updateEntryOverlay(srcDos.store, commonplaceEntryKey("work-a", "pa-1"), pA.createdAt, (c) => ({
+    ...c,
+    dossierIds: ["dos-x"],
+    tags: ["backup-tag"],
+    favorite: true,
+  }));
+  srcMeta = updateEntryOverlay(srcMeta, commonplaceEntryKey("work-b", "pb-1"), pB.createdAt, (c) => ({
+    ...c,
+    tags: ["work-b-tag"],
+  }));
+  const srcEntries = collectCommonplaceEntries(
+    src,
+    [makeShelf("work-a", "作品甲", "作者甲"), makeShelf("work-b", "作品乙", "作者乙")],
+    srcMeta,
+  );
+  const backupJson = JSON.stringify(buildCommonplaceBackup(srcEntries, srcMeta, "2026-12-28T00:00:00.000Z"));
+
+  // 3. Target has NEWER version of work-a/pa-1 (conflict: local newer must win, tags merged non-destructively)
+  const target = new FaultyStorage();
+  const newerPA = { ...pA, text: "本地新版摘录 A", updatedAt: 1_700_000_999_000 };
+  target.setItem(`${PASSAGE_STORAGE_PREFIX}work-a`, JSON.stringify([newerPA]));
+  let targetMeta = updateEntryOverlay(createEmptyMetaStore(), commonplaceEntryKey("work-a", "pa-1"), newerPA.createdAt, (c) => ({
+    ...c,
+    tags: ["local-tag"],
+  }));
+  saveCommonplaceMetaStore(target, targetMeta);
+
+  // Preview reports exact counts without mutating target
+  const preview = inspectCommonplaceBackup(backupJson, target, targetMeta);
+  assert.equal(preview.ok, true);
+  if (preview.ok) {
+    assert.equal(preview.newPassages, 1);
+    assert.equal(preview.updatedPassages, 0);
+    assert.equal(preview.skippedPassages, 1);
+    assert.equal(preview.newDossiers, 1);
+  }
+  assert.equal(target.getItem(`${PASSAGE_STORAGE_PREFIX}work-b`), null, "preview must not mutate storage");
+
+  // 4. QuotaExceededError on 2nd slug rolls back work-a and leaves target 100% intact
+  const originalWorkA = target.getItem(`${PASSAGE_STORAGE_PREFIX}work-a`);
+  const originalMetaRaw = target.getItem(COMMONPLACE_META_STORAGE_KEY);
+  target.failOnKey = `${PASSAGE_STORAGE_PREFIX}work-b`;
+  target.failWithQuota = true;
+  const quotaRes = restoreCommonplaceBackup(backupJson, target, targetMeta);
+  assert.deepEqual(quotaRes, { ok: false, reason: "quota_exceeded" });
+  assert.equal(target.getItem(`${PASSAGE_STORAGE_PREFIX}work-a`), originalWorkA);
+  assert.equal(target.getItem(`${PASSAGE_STORAGE_PREFIX}work-b`), null);
+  assert.equal(target.getItem(COMMONPLACE_META_STORAGE_KEY), originalMetaRaw);
+
+  // 5. Mid-restore generic write failure on meta key rolls back BOTH work-a and newly-created work-b
+  target.failOnKey = COMMONPLACE_META_STORAGE_KEY;
+  target.failWithQuota = false;
+  const midFailRes = restoreCommonplaceBackup(backupJson, target, targetMeta);
+  assert.deepEqual(midFailRes, { ok: false, reason: "storage_error" });
+  assert.equal(target.getItem(`${PASSAGE_STORAGE_PREFIX}work-a`), originalWorkA);
+  assert.equal(target.getItem(`${PASSAGE_STORAGE_PREFIX}work-b`), null, "newly created key must be removed on rollback");
+  assert.equal(target.getItem(COMMONPLACE_META_STORAGE_KEY), originalMetaRaw);
+
+  // 6. Normal restore succeeds; local newer work-a preserved while work-b imported; duplicate import is idempotent
+  target.failOnKey = null;
+  const okRes = restoreCommonplaceBackup(backupJson, target, targetMeta);
+  assert.equal(okRes.ok, true);
+  if (okRes.ok) {
+    assert.equal(okRes.importedPassages, 1);
+    assert.equal(okRes.skippedPassages, 1);
+    assert.equal(okRes.importedDossiers, 1);
+    const merged = collectCommonplaceEntries(
+      target,
+      [makeShelf("work-a", "作品甲", "作者甲"), makeShelf("work-b", "作品乙", "作者乙")],
+      okRes.meta,
+    );
+    const entryA = merged.find((e) => e.slug === "work-a");
+    assert.equal(entryA?.passage.text, "本地新版摘录 A", "newer local passage text must win");
+    assert.deepEqual(entryA?.tags, ["local-tag", "backup-tag"], "tags merge non-destructively");
+    assert.equal(entryA?.favorite, true);
+
+    // Duplicate re-import skips everything cleanly
+    const dupRes = restoreCommonplaceBackup(backupJson, target, okRes.meta);
+    assert.equal(dupRes.ok, true);
+    if (dupRes.ok) {
+      assert.equal(dupRes.importedPassages, 0);
+      assert.equal(dupRes.skippedPassages, 2);
+      assert.equal(dupRes.importedDossiers, 0);
+    }
+  }
+});
+
+test("tag dedup/limits, dossier delete cleanup, applyMetaToEntries, and deterministic search tie-breaking", () => {
+  const tags = normalizeTagList([
+    "  文学  ",
+    "文学",
+    "Literature",
+    "literature",
+    "a".repeat(MAX_TAG_LENGTH + 20),
+    "t4",
+    "t5",
+    "t6",
+    "t7",
+    "t8",
+    "t9-overflow",
+  ]);
+  assert.equal(tags.length, MAX_TAGS_PER_ENTRY);
+  assert.equal(tags[2]?.length, MAX_TAG_LENGTH);
+
+  const storage = new FaultyStorage();
+  const ts = 1_700_000_000_000;
+  storage.setItem(
+    `${PASSAGE_STORAGE_PREFIX}same-ts-a`,
+    JSON.stringify([makePassage("p1", "Benjamin 漫游者", "", ts)]),
+  );
+  storage.setItem(
+    `${PASSAGE_STORAGE_PREFIX}same-ts-b`,
+    JSON.stringify([makePassage("p1", "Benjamin 漫游者", "", ts)]),
+  );
+
+  const dRes = upsertDossier(createEmptyMetaStore(), { id: "d-temp", title: "临时专题" });
+  assert.ok("store" in dRes);
+  const withDos = updateEntryOverlay(dRes.store, commonplaceEntryKey("same-ts-a", "p1"), ts, (c) => ({
+    ...c,
+    dossierIds: ["d-temp"],
+  }));
+  const cleaned = removeDossier(withDos, "d-temp");
+  assert.equal(cleaned.dossiers.length, 0);
+  assert.deepEqual(cleaned.overlays[commonplaceEntryKey("same-ts-a", "p1")]?.dossierIds, []);
+
+  const initialEntries = collectCommonplaceEntries(
+    storage,
+    [makeShelf("same-ts-a", "甲", "A"), makeShelf("same-ts-b", "乙", "B")],
+    withDos,
+  );
+  const projected = applyMetaToEntries(initialEntries, cleaned);
+  assert.deepEqual(projected.find((e) => e.slug === "same-ts-a")?.dossierIds, []);
+
+  // Deterministic tie-breaking on identical timestamps and scores
+  const hits1 = searchCommonplaceEntries(projected, { ...DEFAULT_COMMONPLACE_QUERY, text: "Benjamin 漫游" });
+  const hits2 = searchCommonplaceEntries([...projected].reverse(), { ...DEFAULT_COMMONPLACE_QUERY, text: "Benjamin 漫游" });
+  assert.deepEqual(
+    hits1.map((h) => h.entry.key),
+    hits2.map((h) => h.entry.key),
+  );
 });
