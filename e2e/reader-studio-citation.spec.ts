@@ -1,8 +1,8 @@
 import { expect } from "@playwright/test";
 import { test } from "./support/csp-fixture.ts";
 
-test.describe("Reader Typography Studio, Literary Citations & Reading Shelf Insights", () => {
-  test("article page supports typography studio, focus mode with Esc exit, and multi-style citations", async ({
+test.describe("Reader Typography Studio, Quick Excerpt & Reading Shelf Insights", () => {
+  test("article page supports typography studio, focus mode with Esc exit, Slack-style excerpt card, and gated EPUB export", async ({
     page,
   }) => {
     const errors: string[] = [];
@@ -52,16 +52,29 @@ test.describe("Reader Typography Studio, Literary Citations & Reading Shelf Insi
       "sepia",
     );
 
-    // 4. Literary citation panel & style switching
-    const citeToggle = page.getByRole("button", { name: "引用与摘录" });
-    await expect(citeToggle).toBeVisible();
-    await citeToggle.click();
+    // 4. Slack-style quick excerpt card
+    const excerptToggle = page.getByRole("button", { name: "摘录" });
+    await expect(excerptToggle).toBeVisible();
+    await excerptToggle.click();
 
-    await expect(page.locator(".nw-cite-text")).toContainText("[EB/OL]");
-    await page.getByRole("button", { name: "BibTeX" }).click();
-    await expect(page.locator(".nw-cite-code")).toContainText("@online{");
-    await page.getByRole("button", { name: "MLA 9" }).click();
-    await expect(page.locator(".nw-cite-text")).toContainText("Accessed");
+    await expect(page.locator(".nw-slack-quote")).toBeVisible();
+    await expect(page.locator(".nw-slack-quote-input")).toBeVisible();
+    await expect(page.locator(".nw-slack-quote-source")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "复制 Markdown 摘录" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "复制纯文本摘录" }),
+    ).toBeVisible();
+
+    // 5. Offline edition panel gates EPUB export for anonymous readers
+    const offlineToggle = page.getByRole("button", { name: "离线阅读版" });
+    await expect(offlineToggle).toBeVisible();
+    await offlineToggle.click();
+    await expect(
+      page.getByRole("button", { name: "下载 EPUB" }),
+    ).toBeDisabled();
+    await expect(page.locator(".nw-offline-lock")).toBeVisible();
 
     expect(errors).toEqual([]);
   });
