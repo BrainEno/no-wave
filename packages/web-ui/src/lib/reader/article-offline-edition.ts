@@ -14,6 +14,7 @@
  */
 
 import type { ArticleContentBlock, ArticleView, Locale } from "../content.ts";
+import { repeatsArticleOpening } from "../article-standfirst.ts";
 import { blockInlineRuns, blockItemInlines, inlineSegments, type InlineRun } from "../content-inline.ts";
 import { buildEpubPackage, type BuiltEpubPackage } from "../publishing/epub-builder.ts";
 import type {
@@ -107,6 +108,28 @@ export function buildOfflineEditionFilename(
   const base = safeSlug || "work";
   const langTag = locale === "zh-CN" ? "zh" : "en";
   return `nowave-${base}-${langTag}.${ext}`;
+}
+
+/**
+ * Builds a download filename from the work's title while preserving Unicode
+ * (e.g. CJK) characters and stripping filesystem-forbidden symbols.
+ */
+export function buildWorkTitleFilename(
+  title: string,
+  fallbackSlug: string,
+  locale: Locale,
+  ext: "epub" | "html" | "md",
+): string {
+  const cleaned = title
+    .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, "-")
+    .replace(/\s+/g, " ")
+    .replace(/^[.\s-]+|[.\s-]+$/g, "")
+    .slice(0, 80)
+    .trim();
+  if (!cleaned) {
+    return buildOfflineEditionFilename(fallbackSlug, locale, ext);
+  }
+  return `${cleaned}.${ext}`;
 }
 
 function mapWorkTypeToSection(workType: string): LiterarySectionKind {
@@ -246,11 +269,17 @@ export function buildArticleEpubEdition(
   const publisherName = options.publisherName ?? defaultPublisher(article.locale);
   const siteOrigin = (options.siteOrigin ?? DEFAULT_ORIGIN).replace(/\/+$/, "");
 
+  const rawDescription = article.description?.trim() ?? "";
+  const standfirst =
+    rawDescription && !repeatsArticleOpening(rawDescription, extracted.bodyBlocks)
+      ? rawDescription
+      : undefined;
+
   const entry: IssueEntryInput = {
     id: `work-${article.slug}`,
     slug: article.slug,
     title: article.title,
-    standfirst: article.description?.trim() || undefined,
+    standfirst,
     locale: article.locale,
     section: mapWorkTypeToSection(article.workType),
     contributors: [
@@ -276,7 +305,6 @@ export function buildArticleEpubEdition(
     id: `single-${article.slug}-${article.locale}`,
     slug: article.slug,
     title: article.title,
-    subtitle: article.author.displayName,
     volumeNumber: 1,
     issueNumber: 1,
     publicationDate: pubDate,
@@ -298,7 +326,7 @@ export function buildArticleEpubEdition(
   };
 
   const pkg = buildEpubPackage(draft);
-  const filename = buildOfflineEditionFilename(article.slug, article.locale, "epub");
+  const filename = buildWorkTitleFilename(article.title, article.slug, article.locale, "epub");
 
   return {
     filename,

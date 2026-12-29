@@ -115,9 +115,9 @@ const ZH_COPY: ReaderStudioCopy = {
     },
   },
   citation: {
-    toggleLabel: "引用与摘录",
-    panelTitle: "文献引用与摘录卡",
-    panelLead: "按规范生成学术与文学引用格式，或导出 BibTeX 与带出处摘录。",
+    toggleLabel: "摘录",
+    panelTitle: "快速摘录",
+    panelLead: "编辑或粘贴想要留存的段落，自动附带作品题名与作者。",
     styleGroupLabel: "选择引用格式",
     styles: {
       gbt7714: "GB/T 7714",
@@ -209,9 +209,9 @@ const EN_COPY: ReaderStudioCopy = {
     },
   },
   citation: {
-    toggleLabel: "Cite & Excerpt",
-    panelTitle: "Literary Citation & Excerpt Card",
-    panelLead: "Generate standards-ready citations, download BibTeX, or copy an attributed excerpt.",
+    toggleLabel: "Excerpt",
+    panelTitle: "Quick Excerpt",
+    panelLead: "Edit or paste a passage to copy with title and author attribution.",
     styleGroupLabel: "Citation style",
     styles: {
       gbt7714: "GB/T 7714",

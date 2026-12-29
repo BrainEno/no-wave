@@ -1,12 +1,6 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { articlePath, type ArticleView } from "@/lib/content.ts";
-import {
-  CITATION_STYLES,
-  buildBibtexFilename,
-  formatCitation,
-  formatExcerptCard,
-  type CitationStyle,
-} from "@/lib/reader/citation-formatter.ts";
+import { formatExcerptCard } from "@/lib/reader/citation-formatter.ts";
 import { readerStudioCopy } from "@/lib/reader/reader-studio-copy.ts";
 
 export interface ArticleCitationPanelProps {
@@ -25,19 +19,11 @@ function defaultExcerptFor(article: ArticleView): string {
   return article.description?.trim() ?? "";
 }
 
-function triggerFileDownload(filename: string, content: string, mimeType: string) {
-  const blob = new Blob([content], { type: mimeType });
-  const href = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = href;
-  anchor.download = filename;
-  anchor.rel = "noopener";
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(href), 1000);
-}
-
+/**
+ * Slack-style minimalist quote/excerpt card.
+ * Replaces the heavy academic citation selector (GB/T 7714 / MLA / APA / BibTeX)
+ * with a clean blockquote preview, editable passage, and one-click copy actions.
+ */
 export function ArticleCitationPanel({ article }: ArticleCitationPanelProps) {
   const locale = article.locale;
   const copy = readerStudioCopy(locale).citation;
@@ -45,7 +31,6 @@ export function ArticleCitationPanel({ article }: ArticleCitationPanelProps) {
   const excerptId = useId();
 
   const [open, setOpen] = useState(false);
-  const [style, setStyle] = useState<CitationStyle>(locale === "en" ? "mla" : "gbt7714");
   const [canonicalUrl, setCanonicalUrl] = useState("");
   const initialExcerpt = useMemo(() => defaultExcerptFor(article), [article]);
   const [excerpt, setExcerpt] = useState(initialExcerpt);
@@ -74,16 +59,6 @@ export function ArticleCitationPanel({ article }: ArticleCitationPanelProps) {
     [article.author.displayName, article.publishedAt, article.slug, article.title, article.workType, canonicalUrl, locale],
   );
 
-  const formatted = useMemo(
-    () => formatCitation(citationInput, style),
-    [citationInput, style],
-  );
-
-  const bibtexSource = useMemo(
-    () => formatCitation(citationInput, "bibtex"),
-    [citationInput],
-  );
-
   async function copyText(text: string, successMessage: string) {
     if (!text.trim()) return;
     try {
@@ -92,15 +67,6 @@ export function ArticleCitationPanel({ article }: ArticleCitationPanelProps) {
     } catch {
       setFeedback(copy.copyFailed);
     }
-  }
-
-  function downloadBibtex() {
-    triggerFileDownload(
-      buildBibtexFilename(article.slug),
-      `${bibtexSource}\n`,
-      "application/x-bibtex;charset=utf-8",
-    );
-    setFeedback(copy.downloadedBib);
   }
 
   return (
@@ -119,102 +85,64 @@ export function ArticleCitationPanel({ article }: ArticleCitationPanelProps) {
 
       {open ? (
         <div id={panelId} className="nw-cite-panel">
-          <div className="nw-cite-head">
-            <h2 className="nw-cite-title">{copy.panelTitle}</h2>
-            <p className="nw-m nw-cite-lead">{copy.panelLead}</p>
-          </div>
-
-          <div className="nw-cite-styles" role="group" aria-label={copy.styleGroupLabel}>
-            {CITATION_STYLES.map((item) => (
-              <button
-                key={item}
-                type="button"
-                className="nw-typo-chip"
-                aria-pressed={style === item}
-                onClick={() => {
-                  setStyle(item);
-                  setFeedback("");
-                }}
-              >
-                {copy.styles[item]}
-              </button>
-            ))}
-          </div>
-
-          <div className="nw-cite-preview" aria-label={copy.previewLabel}>
-            {style === "bibtex" ? (
-              <pre className="nw-cite-code"><code>{formatted}</code></pre>
-            ) : (
-              <p className="nw-cite-text">{formatted}</p>
-            )}
+          <div className="nw-slack-quote">
+            <label htmlFor={excerptId} className="nw-sr">
+              {copy.excerptHeading}
+            </label>
+            <textarea
+              id={excerptId}
+              className="nw-slack-quote-input"
+              rows={3}
+              maxLength={1200}
+              value={excerpt}
+              placeholder={copy.excerptPlaceholder}
+              onChange={(event) => {
+                setExcerpt(event.target.value);
+                if (feedback) setFeedback("");
+              }}
+            />
+            <div className="nw-slack-quote-meta">
+              <span className="nw-slack-quote-source">
+                {locale === "zh-CN" ? `《${article.title}》` : article.title}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{article.author.displayName}</span>
+            </div>
           </div>
 
           <div className="nw-cite-actions">
             <button
               type="button"
-              className="nw-btn"
-              onClick={() => void copyText(formatted, copy.copiedCitation)}
+              className="nw-studio-btn nw-studio-btn-primary"
+              disabled={!excerpt.trim()}
+              onClick={() =>
+                void copyText(
+                  formatExcerptCard(excerpt, citationInput, "markdown"),
+                  copy.copiedExcerpt,
+                )
+              }
             >
-              {copy.copyCitation}
+              {copy.copyMarkdownExcerpt}
             </button>
             <button
               type="button"
-              className="nw-cite-secondary"
-              onClick={downloadBibtex}
+              className="nw-studio-btn"
+              disabled={!excerpt.trim()}
+              onClick={() =>
+                void copyText(
+                  formatExcerptCard(excerpt, citationInput, "plain"),
+                  copy.copiedExcerpt,
+                )
+              }
             >
-              {copy.downloadBib}
+              {copy.copyPlainExcerpt}
             </button>
+            {feedback ? (
+              <span className="nw-m nw-cite-feedback" role="status" aria-live="polite">
+                {feedback}
+              </span>
+            ) : null}
           </div>
-
-          <div className="nw-cite-excerpt">
-            <label htmlFor={excerptId} className="nw-cite-excerpt-label">
-              {copy.excerptHeading}
-            </label>
-            <p className="nw-m nw-cite-excerpt-hint">{copy.excerptHint}</p>
-            <textarea
-              id={excerptId}
-              className="nw-cite-textarea"
-              rows={3}
-              maxLength={1200}
-              value={excerpt}
-              placeholder={copy.excerptPlaceholder}
-              onChange={(event) => setExcerpt(event.target.value)}
-            />
-            <div className="nw-cite-actions">
-              <button
-                type="button"
-                className="nw-cite-secondary"
-                disabled={!excerpt.trim()}
-                onClick={() =>
-                  void copyText(
-                    formatExcerptCard(excerpt, citationInput, "markdown"),
-                    copy.copiedExcerpt,
-                  )
-                }
-              >
-                {copy.copyMarkdownExcerpt}
-              </button>
-              <button
-                type="button"
-                className="nw-cite-secondary"
-                disabled={!excerpt.trim()}
-                onClick={() =>
-                  void copyText(
-                    formatExcerptCard(excerpt, citationInput, "plain"),
-                    copy.copiedExcerpt,
-                  )
-                }
-              >
-                {copy.copyPlainExcerpt}
-              </button>
-            </div>
-          </div>
-
-          {feedback ? (
-            <p className="nw-m nw-cite-feedback" role="status">
-              {feedback}
-            </p>
-          ) : null}
         </div>
       ) : null}
     </section>

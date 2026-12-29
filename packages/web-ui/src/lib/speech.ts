@@ -62,8 +62,9 @@ export function speechSupported(): boolean {
  */
 export function speakSequence(texts: readonly string[], lang: string, handlers: SpeechHandlers = {}): Speaker {
   let stopped = false;
-  const release = (): void => { if (current === speaker) current = null; };
-  const takenOver = (): void => { handlers.onTakeover?.(); };
+  let entry: { stop: () => void; takenOver: () => void } | null = null;
+  const release = (): void => { if (entry && current === entry) current = null; };
+  const takenOver = (): void => { if (!stopped) handlers.onTakeover?.(); };
   const speaker: Speaker = {
     stop(): void {
       if (stopped) return;
@@ -75,10 +76,11 @@ export function speakSequence(texts: readonly string[], lang: string, handlers: 
   if (current) {
     const previous = current;
     current = null;
-    previous.stop();
     previous.takenOver();
+    previous.stop();
   }
-  current = { stop: speaker.stop, takenOver };
+  entry = { stop: speaker.stop, takenOver };
+  current = entry;
 
   const step = (at: number): void => {
     if (stopped) return;

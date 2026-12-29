@@ -1,5 +1,8 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { Link } from "@/lib/framework/link.tsx";
 import type { ArticleView } from "@/lib/content.ts";
+import { hasUsableSession, SESSION_MARKER_COOKIE } from "@no-wave/web-http";
+import { sessionMarkerFromCookie } from "@/lib/chrome.ts";
 import {
   buildArticleEpubEdition,
   buildCleanLiteraryMarkdown,
@@ -11,6 +14,12 @@ import { readingMinutes, textLength } from "@/lib/reading.ts";
 
 export interface ArticleOfflineExportProps {
   readonly article: ArticleView;
+}
+
+type EpubAccessState = "checking" | "signed-out" | "denied" | "allowed";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
 }
 
 function triggerBlobDownload(blob: Blob, filename: string): void {
@@ -27,8 +36,10 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
 
 /**
  * Single-work offline edition exporter for readers.
- * Uses progressive disclosure (collapsed by default like ArticleCitationPanel)
- * so initial article load stays below the strict WOFF2 font transfer budget.
+ * Uses progressive disclosure (collapsed by default) so initial article load
+ * stays below the strict WOFF2 font transfer budget.
+ *
+ * EPUB export is restricted to members/editors or the author exporting their own work.
  */
 export function ArticleOfflineExport({ article }: ArticleOfflineExportProps) {
   const copy = articleOfflineEditionCopy(article.locale);
@@ -36,6 +47,54 @@ export function ArticleOfflineExport({ article }: ArticleOfflineExportProps) {
   const [open, setOpen] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [copied, setCopied] = useState(false);
+  const [epubAccess, setEpubAccess] = useState<EpubAccessState>("checking");
+
+  useEffect(() => {
+    let active = true;
+    if (!hasUsableSession(sessionMarkerFromCookie(document.cookie, SESSION_MARKER_COOKIE))) {
+      setEpubAccess("signed-out");
+      return () => {
+        active = false;
+      };
+    }
+
+    setEpubAccess("checking");
+    Promise.all([
+      fetch("/api/authoring/session", { credentials: "same-origin", cache: "no-store" }).then(
+        async (res) => ({ status: res.status, json: res.ok ? await res.json().catch(() => null) : null }),
+      ),
+      fetch("/api/authoring/profile", { credentials: "same-origin", cache: "no-store" }).then(
+        async (res) => (res.ok ? await res.json().catch(() => null) : null),
+      ),
+    ])
+      .then(([sessionRes, profileJson]) => {
+        if (!active) return;
+        if (sessionRes.status === 401 || !isRecord(sessionRes.json) || !isRecord(sessionRes.json.data)) {
+          setEpubAccess("signed-out");
+          return;
+        }
+        const sessionData = sessionRes.json.data;
+        const isEditor = sessionData.isEditor === true;
+        const isMember =
+          sessionData.isMember === true ||
+          sessionData.membershipStatus === "active";
+        const profileData =
+          isRecord(profileJson) && isRecord(profileJson.data) ? profileJson.data : null;
+        const isAuthor =
+          typeof profileData?.username === "string" &&
+          profileData.username.length > 0 &&
+          profileData.username === article.author.username;
+
+        setEpubAccess(isEditor || isMember || isAuthor ? "allowed" : "denied");
+      })
+      .catch(() => {
+        if (active) setEpubAccess("denied");
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [article.author.username]);
 
   const stats = useMemo(() => {
     const words = textLength(article.contentBlocks, article.locale);
@@ -51,6 +110,10 @@ export function ArticleOfflineExport({ article }: ArticleOfflineExportProps) {
   }
 
   function handleDownloadEpub(): void {
+    if (epubAccess !== "allowed") {
+      setStatusMessage(epubAccess === "signed-out" ? copy.epubSignInPrompt : copy.epubLockedHint);
+      return;
+    }
     try {
       const edition = buildArticleEpubEdition(article, { siteOrigin: getOrigin() });
       const copyBytes = new Uint8Array(edition.archiveBytes.byteLength);
@@ -96,6 +159,12 @@ export function ArticleOfflineExport({ article }: ArticleOfflineExportProps) {
     }
   }
 
+  const epubAllowed = epubAccess === "allowed";
+  const signInHref =
+    article.locale === "zh-CN"
+      ? "/sign-in"
+      : "/en/sign-in";
+
   return (
     <section
       className="nw-offline-wrap"
@@ -129,28 +198,30 @@ export function ArticleOfflineExport({ article }: ArticleOfflineExportProps) {
           <div className="nw-offline-actions">
             <button
               type="button"
-              className="nw-btn nw-offline-btn-primary"
+              className="nw-studio-btn nw-studio-btn-primary"
+              disabled={!epubAllowed}
+              aria-disabled={!epubAllowed}
               onClick={handleDownloadEpub}
             >
               {copy.downloadEpub}
             </button>
             <button
               type="button"
-              className="nw-btn"
+              className="nw-studio-btn"
               onClick={handleDownloadHtml}
             >
               {copy.downloadHtml}
             </button>
             <button
               type="button"
-              className="nw-btn"
+              className="nw-studio-btn"
               onClick={handleDownloadMarkdown}
             >
               {copy.downloadMarkdown}
             </button>
             <button
               type="button"
-              className="nw-btn"
+              className="nw-studio-btn"
               onClick={() => {
                 void handleCopyMarkdown();
               }}
@@ -158,6 +229,20 @@ export function ArticleOfflineExport({ article }: ArticleOfflineExportProps) {
               {copied ? copy.copiedMarkdown : copy.copyMarkdown}
             </button>
           </div>
+          {!epubAllowed && epubAccess !== "checking" ? (
+            <p className="nw-m nw-offline-lock">
+              {epubAccess === "signed-out" ? (
+                <>
+                  {copy.epubSignInPrompt}{" "}
+                  <Link href={signInHref} className="nw-offline-link">
+                    {copy.signInLabel}
+                  </Link>
+                </>
+              ) : (
+                copy.epubLockedHint
+              )}
+            </p>
+          ) : null}
           {statusMessage ? (
             <p className="nw-m nw-offline-status" role="status" aria-live="polite">
               {statusMessage}
