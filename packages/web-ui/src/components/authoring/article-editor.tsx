@@ -69,6 +69,14 @@ import {
   type EditorFormatState,
 } from "./editor-craft-plugins.tsx";
 import { EditorShortcutsSheet, WritingGoalPanel } from "./editor-craft-drawers.tsx";
+import { CraftStudioDrawer, type CraftStudioTab } from "./craft-studio-drawer.tsx";
+import {
+  TypewriterScrollPlugin,
+  TypographyPolisherPlugin,
+  type TypographyPolisherHandle,
+} from "./editor-studio-plugins.tsx";
+import { EDITOR_STUDIO_ACTION_EVENT } from "@/lib/command-palette/command-registry.ts";
+import { getCraftStudioCopy } from "@/lib/editorial/craft-studio-copy.ts";
 
 export type AuthoringArticle = {
   id: string;
@@ -454,7 +462,31 @@ export function ArticleEditor({
   const [offline, setOffline] = useState(false);
   const [serverSavedAt, setServerSavedAt] = useState<number | null>(null);
   const [revisionVersion, setRevisionVersion] = useState(0);
-  const [activeTrustDrawer, setActiveTrustDrawer] = useState<"none" | "revisions" | "rights" | "outline" | "goal" | "shortcuts">("none");
+  const [activeTrustDrawer, setActiveTrustDrawer] = useState<"none" | "revisions" | "rights" | "outline" | "goal" | "shortcuts" | "craft">("none");
+  const [craftStudioTab, setCraftStudioTab] = useState<CraftStudioTab>("diagnostics");
+  const [typewriterMode, setTypewriterMode] = useState(false);
+  const typographyPolisherRef = useRef<TypographyPolisherHandle | null>(null);
+  const craftCopy = getCraftStudioCopy(locale === "en" ? "en" : "zh-CN");
+  useEffect(() => {
+    function onStudioAction(event: Event) {
+      const detail = (event as CustomEvent<{ action?: string }>).detail;
+      const action = detail?.action;
+      if (action === "open-craft-diagnostics") {
+        setCraftStudioTab("diagnostics");
+        setActiveTrustDrawer("craft");
+      } else if (action === "open-typography-polisher") {
+        setCraftStudioTab("typography");
+        setActiveTrustDrawer("craft");
+      } else if (action === "open-sprint-journal") {
+        setCraftStudioTab("sprint");
+        setActiveTrustDrawer("craft");
+      } else if (action === "toggle-typewriter") {
+        setTypewriterMode((prev) => !prev);
+      }
+    }
+    window.addEventListener(EDITOR_STUDIO_ACTION_EVENT, onStudioAction);
+    return () => window.removeEventListener(EDITOR_STUDIO_ACTION_EVENT, onStudioAction);
+  }, []);
   const [proofMode, setProofMode] = useState(false);
   const [spotlightMode, setSpotlightMode] = useState(false);
   const [wordGoal, setWordGoal] = useState<number | null>(null);
@@ -1345,6 +1377,25 @@ export function ArticleEditor({
           <button
             type="button"
             className="nw-whisper-btn"
+            aria-pressed={typewriterMode}
+            onClick={() => setTypewriterMode((prev) => !prev)}
+            title={craftCopy.typewriterTitle}
+          >
+            {craftCopy.typewriterButton}
+          </button>
+          <button
+            type="button"
+            className="nw-whisper-btn"
+            aria-pressed={activeTrustDrawer === "craft"}
+            onClick={() =>
+              setActiveTrustDrawer((prev) => (prev === "craft" ? "none" : "craft"))
+            }
+          >
+            {craftCopy.whisperButton}
+          </button>
+          <button
+            type="button"
+            className="nw-whisper-btn"
             aria-pressed={activeTrustDrawer === "goal" || goalProgress !== null}
             onClick={() =>
               setActiveTrustDrawer((prev) => (prev === "goal" ? "none" : "goal"))
@@ -1523,6 +1574,24 @@ export function ArticleEditor({
         />
       ) : null}
 
+      {activeTrustDrawer === "craft" ? (
+        <CraftStudioDrawer
+          locale={locale === "en" ? "en" : "zh-CN"}
+          activeTab={craftStudioTab}
+          onTabChange={setCraftStudioTab}
+          manuscriptText={liveMetrics.plainText}
+          liveWords={liveMetrics.words}
+          isPoetry={workType === "poetry"}
+          draftId={article?.id ?? null}
+          draftTitle={title}
+          disabled={busy || hasPending}
+          onApplyTypography={(rules, style) =>
+            typographyPolisherRef.current?.apply(rules, style, workType === "poetry") ?? 0
+          }
+          onClose={() => setActiveTrustDrawer("none")}
+        />
+      ) : null}
+
       {proofMode ? (
         <ManuscriptProofPreview
           title={title}
@@ -1562,6 +1631,7 @@ export function ArticleEditor({
             data-form={workType === "poetry" ? "poem" : "prose"}
             data-indent={workType !== "poetry" && proseIndent ? "true" : undefined}
             data-spotlight={spotlightMode ? "true" : undefined}
+            data-typewriter={typewriterMode ? "true" : undefined}
           >
             <ContentEditable className="nw-lexical-input" aria-label="作品正文" aria-placeholder="从这里开始写作" placeholder={<p className="nw-lexical-placeholder">从这里开始写作……</p>} />
             {!proofMode ? (
@@ -1586,6 +1656,8 @@ export function ArticleEditor({
             onSelectionWordsChange={setSelectedWords}
           />
           <MarkdownShortcutsPlugin />
+          <TypewriterScrollPlugin enabled={typewriterMode} />
+          <TypographyPolisherPlugin actionsRef={typographyPolisherRef} />
           <WritingTools draft={{ title, summary, locale, workType, editorState }} getDraft={getDraft} onChange={changeDraft} locked={hasPending || busy} recovery={{ controller: recoveryController, store: recoveryStore, actor: viewerId, source: recoverySource, register: registerRecoveryRuntime }} />
         </LexicalExtensionComposer>
       </div>

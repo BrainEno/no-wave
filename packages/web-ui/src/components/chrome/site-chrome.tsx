@@ -28,6 +28,9 @@ import { getUi } from "@/lib/ui-copy.ts";
 import { tagIndexPath } from "@/lib/tag-discovery.ts";
 import { motionState } from "@/lib/motion-state.ts";
 import { PageLoader } from "@/components/motion/page-loader.tsx";
+import { GlobalCommandPalette } from "@/components/chrome/command-palette.tsx";
+import { COMMAND_PALETTE_OPEN_EVENT } from "@/lib/command-palette/command-registry.ts";
+import { getCommandPaletteCopy } from "@/lib/command-palette/command-palette-copy.ts";
 import { ReadingShelfProvider } from "@/components/reader/reading-shelf-provider.tsx";
 import { readingListPath } from "@/lib/reading-shelf.ts";
 import { readingShelfCopy } from "@/lib/reading-shelf-copy.ts";
@@ -344,6 +347,7 @@ function SiteChromeContent({ children }: { children: ReactNode }) {
         <Link className="nw-nv nw-lang" onClick={overlays.onLanguageNavigate} href={locale === "en" ? alternateHref : currentHref} lang="zh-CN" aria-current={locale === "zh-CN" ? "true" : undefined}>简</Link>
         <span className="nw-nv" aria-hidden="true">/</span>
         <Link className="nw-nv nw-lang" onClick={overlays.onLanguageNavigate} href={locale === "en" ? currentHref : alternateHref} lang="en" aria-current={locale === "en" ? "true" : undefined}>EN</Link>
+        <button className="nw-nv nw-cmdk-trigger" type="button" aria-label={getCommandPaletteCopy(locale).triggerLabel} aria-keyshortcuts="Control+K Meta+K" onClick={() => window.dispatchEvent(new Event(COMMAND_PALETTE_OPEN_EVENT))}>⌘K</button>
         <Link className="nw-ic" href={searchHref} aria-label={ui.nav.search}>{icon.search}</Link>
         <button className="nw-ic" ref={overlays.bellTrigger} type="button" aria-haspopup="dialog" aria-label={badge ? `${ui.bell.label}，${badge} ${ui.bell.unread}` : ui.bell.label} aria-expanded={bellOpen} aria-controls="nw-np" onClick={() => overlays.toggle("bell")}>
           {icon.bell}{badge ? <span className="nw-bdg" aria-live="polite">{badge}</span> : null}
@@ -410,6 +414,12 @@ function SiteChromeContent({ children }: { children: ReactNode }) {
             a voice-control user says "English" and the link answers to it. */}
         <Link href={alternateHref} lang={other} aria-label={`${ui.nav.language}：${other === "en" ? "English" : "简体中文"}`}>{other === "en" ? "English" : "简体中文"}</Link>
       </div>
+      <GlobalCommandPalette
+        locale={locale}
+        pathname={pathname}
+        alternateHref={alternateHref}
+        signedIn={sessionUsable}
+      />
       <div id="smooth-wrapper">
         <div id="smooth-content">
           {children}
