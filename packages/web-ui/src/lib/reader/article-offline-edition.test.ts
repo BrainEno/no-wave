@@ -6,6 +6,7 @@ import {
   buildArticleEpubEdition,
   buildCleanLiteraryMarkdown,
   buildOfflineEditionFilename,
+  buildWorkTitleFilename,
   buildPrintableHtmlEdition,
   sanitizeOfflineUrl,
 } from "./article-offline-edition.ts";
@@ -54,7 +55,7 @@ test("buildArticleEpubEdition produces a spec-valid EPUB 3.3 archive with footno
   const article = makeSampleArticle();
   const edition = buildArticleEpubEdition(article, { siteOrigin: "https://nowave.press" });
 
-  assert.equal(edition.filename, "nowave-winter-harbor-notes-zh.epub");
+  assert.equal(edition.filename, "冬港手记：潮汐与灯塔.epub");
   assert.equal(edition.footnoteCount, 1);
   assert.ok(edition.wordCount > 0);
   assert.ok(edition.archiveBytes.byteLength > 500);
@@ -192,4 +193,38 @@ test("EPUB, HTML, and Markdown exports share canonical footnote numbering, inlin
   assert.ok(md.content.includes("[^3]: 列表注释内容。"));
   assert.ok(!md.content.includes("[^unused]"), "unused definition must not be emitted in Markdown");
   assert.ok(!md.content.includes("[^4]:"), "no extra definition without inline reference");
+});
+
+test("buildArticleEpubEdition deduplicates poetry/prose opening standfirst, avoids duplicate cover author, and uses title filename", () => {
+  const poem = makeSampleArticle({
+    slug: "xia-yilun",
+    title: "下一轮",
+    workType: "poetry",
+    description: "想想：一个轮子造出自己然后转自己。一副手铐制定了任务然后接下了其中一环……",
+    contentBlocks: [
+      {
+        id: "p1",
+        type: "paragraph",
+        text: "想想：一个轮子造出自己\n然后转自己。一副手铐制定了任务\n然后接下了其中一环",
+      },
+    ],
+  });
+  const edition = buildArticleEpubEdition(poem, { siteOrigin: "https://nowave.press" });
+
+  assert.equal(edition.filename, "下一轮.epub");
+  const chapter = edition.pkg.files.find((f) => f.path === "OEBPS/ch-001.xhtml");
+  assert.ok(chapter, "expected chapter XHTML");
+  assert.ok(!chapter.content.includes('class="standfirst"'), "opening summary must not duplicate body");
+
+  const cover = edition.pkg.files.find((f) => f.path === "OEBPS/cover.xhtml");
+  assert.ok(cover, "expected cover XHTML");
+  const authorOccurrences = cover.content.split(poem.author.displayName).length - 1;
+  assert.equal(authorOccurrences, 1, "author display name must appear only once on cover");
+});
+
+test("buildWorkTitleFilename preserves CJK titles and guards Windows reserved names", () => {
+  assert.equal(buildWorkTitleFilename("下一轮", "xia-yilun", "zh-CN", "epub"), "下一轮.epub");
+  assert.equal(buildWorkTitleFilename("A/B:C?*", "safe-slug", "en", "epub"), "A-B-C.epub");
+  assert.equal(buildWorkTitleFilename("CON", "safe-slug", "zh-CN", "epub"), "nowave-safe-slug-zh.epub");
+  assert.equal(buildWorkTitleFilename("...", "safe-slug", "en", "epub"), "nowave-safe-slug-en.epub");
 });
