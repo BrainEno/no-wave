@@ -29,7 +29,7 @@ changes nothing else:
 
 - the feature is **off by default** and stays off until §9 is closed; `MODERATION_ENABLED` unset
   means off, and the moderation routes answer `503 MODERATION_UNAVAILABLE` while it is off;
-- no UI exists, and the reviewer workflow is the [runbook](../../operations/moderation-review.md);
+- default-off web UI exists (`/admin/moderation`, `/moderation/decisions`, article report dialog with structured plagiarism/copyright evidence), alongside the reviewer [runbook](../../operations/moderation-review.md);
 - §9's gates are unchanged. A working queue does not supply a legal basis (P8), a key lifecycle
   (P5), a cache-invalidation plan (P6), a ratified taxonomy (P1), a hold-duration policy (P9) or a
   reviewer-independence rule that survives a deleted roster (P10);

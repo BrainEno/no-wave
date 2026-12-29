@@ -21,7 +21,7 @@ const MONITOR_RULES_SOURCE = "apps/api/src/application/operational-monitor.ts";
 
 function openItems(): { line: number; text: string }[] {
   return read(ROADMAP)
-    .split("\n")
+    .split(/\r?\n/)
     .flatMap((text, index) =>
       text.startsWith("- [ ] ")
         ? [{ line: index + 1, text: text.slice(6) }]

@@ -110,8 +110,9 @@ export function createNotionImportWorker({
   async function maybeSweep(): Promise<void> {
     const now = Date.now();
     if (now - lastSweepAt < settings.sweepIntervalMs) return;
-    lastSweepAt = now;
+    // lastSweepAt is updated only after a successful sweep so transient failures retry next loop.
     const swept = await store.sweepNotionImportJobs();
+    lastSweepAt = now;
     if (swept.expiredLeases > 0) leaseExpirationsTotal += swept.expiredLeases;
     if (swept.recoveredLeases > 0) leaseRecoveriesTotal += swept.recoveredLeases;
     if (swept.deadLetteredLeases > 0) deadLetteredTotal += swept.deadLetteredLeases;
@@ -181,14 +182,16 @@ export function createNotionImportWorker({
         } catch (error) {
           consecutiveErrors += 1;
           const errorName = safeErrorClass(error);
-          onBackgroundFailure?.({ task: "notion_import_worker", errorName, failed: 1 });
-          logger({
-            level: "error",
-            event: "notion_import_worker_slot_error",
-            slotIndex,
-            consecutiveErrors,
-            errorName,
-          });
+          try { onBackgroundFailure?.({ task: "notion_import_worker", errorName, failed: 1 }); } catch { /* isolate observer failures from retry handling */ }
+          try {
+            logger({
+              level: "error",
+              event: "notion_import_worker_slot_error",
+              slotIndex,
+              consecutiveErrors,
+              errorName,
+            });
+          } catch { /* isolate logger failures from retry handling */ }
           if (stopping) break;
           const delayMs = Math.min(
             settings.backoffMaxMs,

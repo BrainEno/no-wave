@@ -1,4 +1,4 @@
-# Threat model: reports, moderation and appeals (accepted design, unshipped feature)
+# Threat model: reports, moderation and appeals (accepted design, default-off implementation)
 
 Status: active
 
@@ -62,8 +62,8 @@ boundary rather than described as an existing protection.
 
 ## Threats, proposed controls and residual risk
 
-Test IDs refer to the **future** verification plan below; none is a claim that a control already
-passes. Severity is qualitative and assumes real users and private messages.
+> **Historical snapshot note (synced 2026-12-28, F-005 / #415):** Test IDs below originally described the pre-implementation verification plan; see the **Control-to-test index** at the end of this document for currently implemented automated tests vs. open release gates.
+
 
 | ID / severity | Threat and attack | Proposed control / verification | Residual or decision needed |
 | --- | --- | --- | --- |
@@ -122,3 +122,14 @@ does not mean they are now tolerable in production: before collecting real repor
 gate still open in ADR 0026 §9 must be met, and the privacy notices, controls, operational staff and
 retention runbooks must actually exist. This design confers no new privilege, creates no database,
 REST route or deployment, and promises no legal compliance.
+
+## Control-to-test index (synced 2026-12-28, F-005 / #415)
+
+`MODERATION_ENABLED` remains strictly **off by default** (`false`). Existing automated tests verify the engineering controls below, **not** legal compliance or production launch sign-off (ADR 0026 §9 gates P1 operational staffing and P5–P10 remain open).
+
+| Control / Threat IDs | Primary automated coverage | Default flag | Release permission |
+| --- | --- | --- | --- |
+| T01, T04, T05, T16 (authz, `ADMIN_USER_IDS` allowlist, fail-closed `503` + `no-store`, non-leaking views) | `apps/api/src/application/moderation.test.ts`, `apps/api/src/server-moderation.test.ts`, `apps/api/src/server-moderation-openapi.test.ts` | Off | Blocked by P5–P10 |
+| T02, T03, T06, T08, T09, T10 (case-scoped evidence, conflict checks, single-clock appeal deadline & exact-boundary refusal, atomic hold/release, idempotency) | `apps/api/src/application/moderation.test.ts`, `apps/api/src/persistence/moderation-store-contract.test.ts`, `apps/api/src/transport/rest/moderation-lifecycle.integration.test.ts` | Off | Blocked by P5–P10 (P10 post-deletion roster guard open) |
+| T11, T14 (SQLite/PostgreSQL schema parity & retention sweep live-row deletion) | `apps/api/src/persistence/moderation-schema-parity.test.ts`, `apps/api/src/persistence/moderation-store-contract.test.ts` | Off | Blocked by P5 (encryption, backups & journal deletion open) |
+| T13, T15 (public article hold hiding, safe URL/text rendering, structured plagiarism evidence form, XSS-safe admin card) | `e2e/moderation-reporting.spec.ts`, `apps/api/src/transport/rest/moderation-lifecycle.integration.test.ts` | Off | Blocked by P6 (shared cache/media propagation open) |

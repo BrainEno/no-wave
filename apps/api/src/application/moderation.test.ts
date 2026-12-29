@@ -19,7 +19,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createModerationServices, moderationAdministrators, moderationEnabled } from "./moderation.ts";
-import { ModerationConflictError, ModerationForbiddenError } from "../domain/errors.ts";
+import { ModerationConflictError, ModerationForbiddenError, ModerationInputError, ModerationUnavailableError } from "../domain/errors.ts";
+import { MODERATION_APPEAL_WINDOW_DAYS, MODERATION_DAY_MS } from "../domain/moderation.ts";
 import type { StoredModerationCase, StoredModerationReport } from "./persistence-ports.ts";
 
 const ENV = { MODERATION_ENABLED: "true", ADMIN_USER_IDS: "reviewer-1,reviewer-2" };
@@ -422,4 +423,135 @@ test("moderation that is switched off never asks the database about holds", asyn
   assert.equal(asked, 0);
   await services.assertArticlePublishable({ articleId: "article-1" });
   assert.equal(asked, 0);
+});
+
+test("notice timestamp and appeal deadline share a single clock read under a stepping clock", async () => {
+  let tick = 1_700_000_000_000;
+  const steppingClock = () => {
+    const current = tick;
+    tick += 1_000;
+    return current;
+  };
+  const { ports } = fakePorts();
+  const services = createModerationServices(ports, { env: ENV, now: steppingClock });
+  const { created } = await reportAndDecide(services);
+  const notice = await services.readOwnModerationDecision({ actorId: "subject-1", decisionId: created.decision.id });
+  assert.ok(notice?.noticeSentAt);
+  assert.ok(notice?.appealDeadline);
+  const deltaMs = Date.parse(notice.appealDeadline) - Date.parse(notice.noticeSentAt);
+  assert.equal(deltaMs, MODERATION_APPEAL_WINDOW_DAYS * MODERATION_DAY_MS);
+});
+
+test("appeal is refused at the exact deadline timestamp matching readOwnModerationDecision.appealable", async () => {
+  let nowMs = 1_700_000_000_000;
+  const { ports } = fakePorts();
+  const services = createModerationServices(ports, { env: ENV, now: () => nowMs });
+  const { created } = await reportAndDecide(services);
+  const before = await services.readOwnModerationDecision({ actorId: "subject-1", decisionId: created.decision.id });
+  assert.equal(before?.appealable, true);
+  assert.ok(before?.appealDeadline);
+
+  nowMs = Date.parse(before.appealDeadline);
+  const atDeadline = await services.readOwnModerationDecision({ actorId: "subject-1", decisionId: created.decision.id });
+  assert.equal(atDeadline?.appealable, false);
+
+  await assert.rejects(
+    () => services.appealModerationDecision({
+      actorId: "subject-1",
+      decisionId: created.decision.id,
+      idempotencyKey: "at-deadline-key",
+    }),
+    (error: unknown) => error instanceof ModerationConflictError,
+  );
+});
+
+test("a reporter who is also an administrator cannot resolve an appeal on their own report", async () => {
+  const { ports } = fakePorts();
+  const services = createModerationServices(ports, {
+    env: { MODERATION_ENABLED: "true", ADMIN_USER_IDS: "reporter-1,reviewer-1" },
+  });
+  const { created } = await reportAndDecide(services);
+  const appeal = await services.appealModerationDecision({
+    actorId: "subject-1",
+    decisionId: created.decision.id,
+    idempotencyKey: "appeal-reporter-conflict",
+  });
+  await assert.rejects(
+    () => services.resolveModerationAppeal({
+      actorId: "reporter-1",
+      appealId: appeal.id,
+      outcome: "upheld",
+      idempotencyKey: "resolve-reporter-conflict",
+    }),
+    (error: unknown) => error instanceof ModerationForbiddenError,
+  );
+});
+
+test("blank Idempotency-Key fails closed across report, appeal, and resolution", async () => {
+  const { ports } = fakePorts();
+  const services = createModerationServices(ports, { env: ENV });
+  await assert.rejects(
+    () => services.submitModerationReport({
+      actorId: "reporter-1",
+      targetType: "article",
+      targetId: "article-1",
+      reason: "spam",
+      idempotencyKey: "   ",
+    }),
+    (error: unknown) => error instanceof ModerationInputError,
+  );
+  const { created } = await reportAndDecide(services);
+  await assert.rejects(
+    () => services.appealModerationDecision({
+      actorId: "subject-1",
+      decisionId: created.decision.id,
+      idempotencyKey: "",
+    }),
+    (error: unknown) => error instanceof ModerationInputError,
+  );
+  const appeal = await services.appealModerationDecision({
+    actorId: "subject-1",
+    decisionId: created.decision.id,
+    idempotencyKey: "valid-appeal-key",
+  });
+  await assert.rejects(
+    () => services.resolveModerationAppeal({
+      actorId: "reviewer-2",
+      appealId: appeal.id,
+      outcome: "upheld",
+      idempotencyKey: "  ",
+    }),
+    (error: unknown) => error instanceof ModerationInputError,
+  );
+});
+
+test("disabled moderation fails closed on every mutation and admin read route", async () => {
+  const { ports } = fakePorts();
+  const services = createModerationServices(ports, { env: { MODERATION_ENABLED: "false", ADMIN_USER_IDS: "reviewer-1" } });
+  await assert.rejects(
+    () => services.submitModerationReport({
+      actorId: "reporter-1",
+      targetType: "article",
+      targetId: "article-1",
+      reason: "spam",
+      idempotencyKey: "k1",
+    }),
+    (error: unknown) => error instanceof ModerationUnavailableError,
+  );
+  await assert.rejects(
+    () => services.listModerationQueue({ actorId: "reviewer-1", limit: 10, offset: 0 }),
+    (error: unknown) => error instanceof ModerationUnavailableError,
+  );
+  await assert.rejects(
+    () => services.readModerationCase({ actorId: "reviewer-1", caseId: "case-1" }),
+    (error: unknown) => error instanceof ModerationUnavailableError,
+  );
+  await assert.rejects(
+    () => services.readModerationAudit({ actorId: "reviewer-1", caseId: "case-1" }),
+    (error: unknown) => error instanceof ModerationUnavailableError,
+  );
+  await assert.rejects(
+    () => services.purgeModerationRecords({ now: new Date().toISOString() }),
+    (error: unknown) => error instanceof ModerationUnavailableError,
+  );
 });
