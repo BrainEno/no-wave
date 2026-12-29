@@ -6,6 +6,7 @@ import {
   buildArticleEpubEdition,
   buildCleanLiteraryMarkdown,
   buildOfflineEditionFilename,
+  buildWorkTitleFilename,
   buildPrintableHtmlEdition,
   sanitizeOfflineUrl,
 } from "./article-offline-edition.ts";
@@ -219,4 +220,11 @@ test("buildArticleEpubEdition deduplicates poetry/prose opening standfirst, avoi
   assert.ok(cover, "expected cover XHTML");
   const authorOccurrences = cover.content.split(poem.author.displayName).length - 1;
   assert.equal(authorOccurrences, 1, "author display name must appear only once on cover");
+});
+
+test("buildWorkTitleFilename preserves CJK titles and guards Windows reserved names", () => {
+  assert.equal(buildWorkTitleFilename("下一轮", "xia-yilun", "zh-CN", "epub"), "下一轮.epub");
+  assert.equal(buildWorkTitleFilename("A/B:C?*", "safe-slug", "en", "epub"), "A-B-C.epub");
+  assert.equal(buildWorkTitleFilename("CON", "safe-slug", "zh-CN", "epub"), "nowave-safe-slug-zh.epub");
+  assert.equal(buildWorkTitleFilename("...", "safe-slug", "en", "epub"), "nowave-safe-slug-en.epub");
 });

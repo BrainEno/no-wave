@@ -110,6 +110,8 @@ export function buildOfflineEditionFilename(
   return `nowave-${base}-${langTag}.${ext}`;
 }
 
+const WINDOWS_RESERVED_NAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+
 /**
  * Builds a download filename from the work's title while preserving Unicode
  * (e.g. CJK) characters and stripping filesystem-forbidden symbols.
@@ -126,7 +128,7 @@ export function buildWorkTitleFilename(
     .replace(/^[.\s-]+|[.\s-]+$/g, "")
     .slice(0, 80)
     .trim();
-  if (!cleaned) {
+  if (!cleaned || WINDOWS_RESERVED_NAME_RE.test(cleaned)) {
     return buildOfflineEditionFilename(fallbackSlug, locale, ext);
   }
   return `${cleaned}.${ext}`;
@@ -270,10 +272,11 @@ export function buildArticleEpubEdition(
   const siteOrigin = (options.siteOrigin ?? DEFAULT_ORIGIN).replace(/\/+$/, "");
 
   const rawDescription = article.description?.trim() ?? "";
-  const standfirst =
-    rawDescription && !repeatsArticleOpening(rawDescription, extracted.bodyBlocks)
-      ? rawDescription
-      : undefined;
+  const isDuplicateOpening =
+    rawDescription.length > 0 &&
+    (repeatsArticleOpening(rawDescription, extracted.bodyBlocks) ||
+      repeatsArticleOpening(rawDescription, article.contentBlocks));
+  const standfirst = rawDescription && !isDuplicateOpening ? rawDescription : undefined;
 
   const entry: IssueEntryInput = {
     id: `work-${article.slug}`,

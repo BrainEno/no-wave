@@ -69,6 +69,17 @@ export function ArticleCitationPanel({ article }: ArticleCitationPanelProps) {
     }
   }
 
+  function handleToggle() {
+    if (!open && typeof window !== "undefined") {
+      const selected = window.getSelection?.()?.toString().trim() ?? "";
+      if (selected) {
+        setExcerpt(selected.slice(0, 1200));
+        setFeedback("");
+      }
+    }
+    setOpen((value) => !value);
+  }
+
   return (
     <section className="nw-cite-wrap" aria-label={copy.panelTitle} data-reader-studio="citation">
       <div className="nw-cite-bar">
@@ -77,7 +88,7 @@ export function ArticleCitationPanel({ article }: ArticleCitationPanelProps) {
           className="nw-cite-toggle"
           aria-expanded={open}
           aria-controls={panelId}
-          onClick={() => setOpen((value) => !value)}
+          onClick={handleToggle}
         >
           {copy.toggleLabel}
         </button>

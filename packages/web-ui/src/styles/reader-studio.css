@@ -205,8 +205,15 @@
   color: var(--t2);
   font: 500 13px/1.2 var(--f-ss);
   letter-spacing: 0.02em;
+  white-space: nowrap;
   cursor: pointer;
   transition: border-color 0.2s, background-color 0.2s, color 0.2s;
+}
+
+.nw-cite-toggle:focus-visible,
+.nw-studio-btn:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
 }
 
 .nw-cite-toggle:hover {
@@ -233,6 +240,7 @@
   color: var(--ink);
   font: 500 13px/1.2 var(--f-ss);
   letter-spacing: 0.01em;
+  white-space: nowrap;
   cursor: pointer;
   transition: border-color 0.2s, background-color 0.2s, color 0.2s;
 }
@@ -253,8 +261,13 @@
   background: var(--ink);
 }
 
+.nw-studio-btn-locked {
+  border-style: dashed;
+  color: var(--t2);
+}
+
 .nw-studio-btn:disabled {
-  opacity: 0.42;
+  opacity: 0.55;
   cursor: not-allowed;
 }
 
@@ -271,7 +284,9 @@
 
 .nw-slack-quote {
   border-left: 3px solid var(--or);
-  padding: var(--space-1) 0 var(--space-1) var(--space-4);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  background: var(--field);
+  padding: var(--space-3) var(--space-4);
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -279,13 +294,18 @@
 
 .nw-slack-quote-input {
   width: 100%;
-  padding: var(--space-2) 0;
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--ink);
   font: 400 15px/1.75 var(--f-zh);
   resize: vertical;
   outline: none;
+}
+
+.nw-slack-quote-input:focus-visible {
+  outline: 1px solid var(--line-2);
+  outline-offset: 4px;
 }
 
 .nw-slack-quote-input::placeholder {

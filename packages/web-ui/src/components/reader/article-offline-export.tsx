@@ -16,7 +16,7 @@ export interface ArticleOfflineExportProps {
   readonly article: ArticleView;
 }
 
-type EpubAccessState = "checking" | "signed-out" | "denied" | "allowed";
+type EpubAccessState = "idle" | "checking" | "signed-out" | "denied" | "allowed";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -39,17 +39,20 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
  * Uses progressive disclosure (collapsed by default) so initial article load
  * stays below the strict WOFF2 font transfer budget.
  *
- * EPUB export is restricted to members/editors or the author exporting their own work.
+ * EPUB export is restricted to members/editors or the author exporting their own work,
+ * and session/profile checks run lazily when the panel is opened.
  */
 export function ArticleOfflineExport({ article }: ArticleOfflineExportProps) {
   const copy = articleOfflineEditionCopy(article.locale);
   const panelId = useId();
+  const lockNoteId = useId();
   const [open, setOpen] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [copied, setCopied] = useState(false);
-  const [epubAccess, setEpubAccess] = useState<EpubAccessState>("checking");
+  const [epubAccess, setEpubAccess] = useState<EpubAccessState>("idle");
 
   useEffect(() => {
+    if (!open || epubAccess !== "idle") return;
     let active = true;
     if (!hasUsableSession(sessionMarkerFromCookie(document.cookie, SESSION_MARKER_COOKIE))) {
       setEpubAccess("signed-out");
@@ -94,7 +97,12 @@ export function ArticleOfflineExport({ article }: ArticleOfflineExportProps) {
     return () => {
       active = false;
     };
-  }, [article.author.username]);
+  }, [open, epubAccess, article.author.username]);
+
+  useEffect(() => {
+    setEpubAccess("idle");
+    setStatusMessage("");
+  }, [article.slug, article.author.username]);
 
   const stats = useMemo(() => {
     const words = textLength(article.contentBlocks, article.locale);
@@ -160,10 +168,8 @@ export function ArticleOfflineExport({ article }: ArticleOfflineExportProps) {
   }
 
   const epubAllowed = epubAccess === "allowed";
-  const signInHref =
-    article.locale === "zh-CN"
-      ? "/sign-in"
-      : "/en/sign-in";
+  const showLockNote = epubAccess === "signed-out" || epubAccess === "denied";
+  const signInHref = article.locale === "zh-CN" ? "/sign-in" : "/en/sign-in";
 
   return (
     <section
@@ -198,9 +204,14 @@ export function ArticleOfflineExport({ article }: ArticleOfflineExportProps) {
           <div className="nw-offline-actions">
             <button
               type="button"
-              className="nw-studio-btn nw-studio-btn-primary"
+              className={
+                epubAllowed
+                  ? "nw-studio-btn nw-studio-btn-primary"
+                  : "nw-studio-btn nw-studio-btn-locked"
+              }
               disabled={!epubAllowed}
               aria-disabled={!epubAllowed}
+              aria-describedby={showLockNote ? lockNoteId : undefined}
               onClick={handleDownloadEpub}
             >
               {copy.downloadEpub}
@@ -229,8 +240,8 @@ export function ArticleOfflineExport({ article }: ArticleOfflineExportProps) {
               {copied ? copy.copiedMarkdown : copy.copyMarkdown}
             </button>
           </div>
-          {!epubAllowed && epubAccess !== "checking" ? (
-            <p className="nw-m nw-offline-lock">
+          {showLockNote ? (
+            <p id={lockNoteId} className="nw-m nw-offline-lock">
               {epubAccess === "signed-out" ? (
                 <>
                   {copy.epubSignInPrompt}{" "}
