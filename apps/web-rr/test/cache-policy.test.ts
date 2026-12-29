@@ -72,6 +72,7 @@ const PRIVATE_PAGES = [
   "tags",
   "verify-email",
   "write",
+  "write.craft",
   "write.insights",
   "write.issues",
   "write.proofread",
