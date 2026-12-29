@@ -145,3 +145,57 @@ export function normalizeStringList(items: readonly string[]): string[] {
   }
   return out;
 }
+
+export type CraftLocale = "zh-CN" | "en";
+
+/** Returns total bilingual literary word/character units for a text block. */
+export function countLiteraryWords(text: string): number {
+  return countLiteraryUnits(text).totalUnits;
+}
+
+/** Alias for computeContentFingerprint for concise caller usage. */
+export const computeFingerprint = computeContentFingerprint;
+
+/** Creates a fresh in-memory StorageLike instance for tests and SSR. */
+export function createMemoryStorage(): MemoryStorage {
+  return new MemoryStorage();
+}
+
+/** Resolves the browser localStorage adapter safely (returns null in SSR). */
+export function createLocalStorageAdapter(): StorageLike | null {
+  return resolveDefaultStorage();
+}
+
+/** Sanitizes an arbitrary work key into a safe localStorage key segment. */
+export function sanitizeStorageSegment(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return cleaned.slice(0, 64) || "default-manuscript";
+}
+
+/** Safely reads and parses a JSON record from StorageLike. */
+export function readJsonStorage<T>(storage: StorageLike | null, key: string): T | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return null;
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+/** Safely serializes and writes a JSON record into StorageLike. */
+export function writeJsonStorage(storage: StorageLike | null, key: string, value: unknown): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
