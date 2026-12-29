@@ -34,7 +34,7 @@ export interface CommandPaletteCopy {
 }
 
 const ZH_COPY: CommandPaletteCopy = {
-  triggerLabel: "打开全局命令面板",
+  triggerLabel: "打开全局命令面板 ⌘K",
   triggerShort: "命令",
   dialogLabel: "全局命令面板",
   inputPlaceholder: "跳转页面、直达写作工坊，或执行操作……",
@@ -67,7 +67,7 @@ const ZH_COPY: CommandPaletteCopy = {
 };
 
 const EN_COPY: CommandPaletteCopy = {
-  triggerLabel: "Open global command palette",
+  triggerLabel: "Open global command palette ⌘K",
   triggerShort: "Commands",
   dialogLabel: "Global command palette",
   inputPlaceholder:

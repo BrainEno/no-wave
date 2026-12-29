@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test } from "./support/csp-fixture.ts";
 
 test("global command palette opens via keyboard shortcut, filters bilingual queries, and navigates", async ({
   page,
@@ -33,7 +34,7 @@ test("global command palette opens via keyboard shortcut, filters bilingual quer
   await expect(dialog).not.toBeVisible();
 
   // Reopen via header trigger button and dismiss cleanly with Escape
-  const trigger = page.getByRole("button", { name: "打开全局命令面板" });
+  const trigger = page.getByRole("button", { name: /打开全局命令面板/ });
   await trigger.click();
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
