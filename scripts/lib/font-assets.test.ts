@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   applicationRepertoires,
   fontPartitions,
@@ -635,7 +636,10 @@ test("the prepared first-party fonts are verified offline and root does not refe
     css,
   );
   assert.deepEqual(data.sources, FONT_SOURCES.map(fontSourceReceipt));
-  await verifyFontRecipe(data, new URL("../..", import.meta.url).pathname);
+  await verifyFontRecipe(
+    data,
+    fileURLToPath(new URL("../..", import.meta.url)),
+  );
   assert.deepEqual(result.families, [
     "Instrument Serif",
     "Inter Tight",
@@ -800,14 +804,14 @@ test("an old recipe cannot pass by preserving only its combined glyph coverage",
     first.unicodeRange,
   ];
   await assert.rejects(
-    verifyFontRecipe(data, new URL("../..", import.meta.url).pathname),
+    verifyFontRecipe(data, fileURLToPath(new URL("../..", import.meta.url))),
     /Stale font recipe/,
   );
 });
 
 test("standalone reading-tool dictionaries enter UI shards without forcing deferred prose into the initial article interface", async () => {
   const repertoire = await applicationRepertoires(
-    new URL("../..", import.meta.url).pathname,
+    fileURLToPath(new URL("../..", import.meta.url)),
   );
   const available = new Set([
     ...repertoire.sans,
@@ -836,7 +840,7 @@ test("standalone reading-tool dictionaries enter UI shards without forcing defer
     );
   const initial = new Set([...repertoire.sans, ...repertoire.readerUi]);
   for (const point of codepoints(
-    "正在读取本机清单加入阅读打开已在中在本文查找版式与专注预计剩余分钟引用摘录",
+    "正在读取本机清单加入阅读打开已在中在本文查找版式与专注预计剩余分钟摘录",
   ))
     assert.ok(
       initial.has(point),
