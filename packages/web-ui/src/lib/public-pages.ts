@@ -1,6 +1,10 @@
 import type { ArticleView, AuthorView, Locale, WorkType } from "./content.ts";
 import { fixturePublicContent, type PublicContentSource, type AuthorSummary, type CategoryView } from "./api-content.ts";
 import { PAGE_SIZE, paginate, workTypes } from "./work-types.ts";
+import {
+  deriveArticleSeriesManifest,
+  type LiterarySeriesManifest,
+} from "./publishing/series-engine.ts";
 
 /**
  * Public page data loaders.
@@ -316,6 +320,8 @@ export type ArticleDetailPageData = {
   newer?: ArticleView;
   older?: ArticleView;
   related: ArticleView[];
+  /** Derived serialized work manifest when the author has >=2 chapters in the same series. */
+  series?: LiterarySeriesManifest;
 };
 
 /**
@@ -342,6 +348,7 @@ export async function loadArticleDetailPage(options: {
   const position = everything.findIndex((candidate) => candidate.slug === article.slug);
   const others = everything.filter((candidate) => candidate.slug !== article.slug);
   const sameAuthor = others.filter((candidate) => candidate.author.username === article.author.username);
+  const series = deriveArticleSeriesManifest(article, [article, ...sameAuthor]);
   const related = [
     ...sameAuthor,
     ...others.filter((candidate) => candidate.author.username !== article.author.username),
@@ -352,5 +359,6 @@ export async function loadArticleDetailPage(options: {
     ...(position > 0 ? { newer: everything[position - 1] } : {}),
     ...(position >= 0 && position < everything.length - 1 ? { older: everything[position + 1] } : {}),
     related,
+    ...(series ? { series } : {}),
   };
 }

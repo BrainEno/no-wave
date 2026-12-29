@@ -110,6 +110,8 @@ function buildEditorialCss(): string {
     ".poetry p { text-align: left; white-space: pre-line; margin-bottom: 1.1em; }",
     "section.footnotes { margin-top: 2.2em; padding-top: 1em; border-top: 1px solid #cfc8bc; font-size: 0.88em; }",
     "section.footnotes ol { padding-left: 1.4em; }",
+    "sup a { color: #8b1a10; text-decoration: none; font-size: 0.78em; padding: 0 0.12em; }",
+    "a.fn-back { color: #8b1a10; text-decoration: none; margin-left: 0.35em; }",
     ".cover { text-align: center; padding-top: 18%; }",
     ".cover-vol { font-family: sans-serif; font-size: 0.8em; letter-spacing: 0.2em; text-transform: uppercase; color: #8b1a10; }",
     ".cover-title { font-size: 2.2em; margin: 0.5em 0 0.3em; }",
@@ -208,10 +210,40 @@ function renderEntryXhtml(entry: IssueEntryInput, chapterNumber: number): string
       : `${byline} · ${entry.wordCount} words · ~${mins} min`;
 
   const bodyClass = entry.section === "poetry" ? ' class="poetry"' : "";
+  const validFootnoteIds = new Set((entry.footnotes ?? []).map((fn) => fn.id));
+  const refIdsByFootnoteId = new Map<string, string[]>();
+  const backLabel = entry.locale === "zh-CN" ? "返回正文" : "Back to text";
+
+  function renderParagraphWithNoterefs(rawParagraph: string): string {
+    if (validFootnoteIds.size === 0) return escapeXml(rawParagraph);
+    const re = /\[\^([A-Za-z0-9_-]{1,32})\]/g;
+    let out = "";
+    let cursor = 0;
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(rawParagraph)) !== null) {
+      const fnId = match[1];
+      if (!fnId || !validFootnoteIds.has(fnId)) continue;
+      if (match.index > cursor) {
+        out += escapeXml(rawParagraph.slice(cursor, match.index));
+      }
+      const refs = refIdsByFootnoteId.get(fnId) ?? [];
+      const occurrence = refs.length + 1;
+      const refId = `fn-ref-${fnId}-${occurrence}`;
+      refs.push(refId);
+      refIdsByFootnoteId.set(fnId, refs);
+      out += `<sup><a epub:type="noteref" id="${escapeXml(refId)}" href="#fn-${escapeXml(fnId)}">${escapeXml(fnId)}</a></sup>`;
+      cursor = match.index + match[0].length;
+    }
+    if (cursor < rawParagraph.length) {
+      out += escapeXml(rawParagraph.slice(cursor));
+    }
+    return out;
+  }
+
   const paragraphsHtml = entry.paragraphs
     .map((p) => p.trim())
     .filter(Boolean)
-    .map((p) => `    <p>${escapeXml(p)}</p>`)
+    .map((p) => `    <p>${renderParagraphWithNoterefs(p)}</p>`)
     .join("\n");
 
   const epigraphHtml = entry.epigraph
@@ -233,10 +265,20 @@ function renderEntryXhtml(entry: IssueEntryInput, chapterNumber: number): string
           '    <section class="footnotes" epub:type="endnotes">',
           `      <h2>${entry.locale === "zh-CN" ? "注释" : "Notes"}</h2>`,
           "      <ol>",
-          ...entry.footnotes.map(
-            (fn) =>
-              `        <li id="fn-${escapeXml(fn.id)}">${escapeXml(fn.text)}</li>`,
-          ),
+          ...entry.footnotes.map((fn) => {
+            const refs = refIdsByFootnoteId.get(fn.id) ?? [];
+            const backlinks =
+              refs.length > 0
+                ? " " +
+                  refs
+                    .map(
+                      (refId) =>
+                        `<a class="fn-back" href="#${escapeXml(refId)}" aria-label="${escapeXml(backLabel)}">↩</a>`,
+                    )
+                    .join(" ")
+                : "";
+            return `        <li id="fn-${escapeXml(fn.id)}" epub:type="footnote">${escapeXml(fn.text)}${backlinks}</li>`;
+          }),
           "      </ol>",
           "    </section>",
         ].join("\n")

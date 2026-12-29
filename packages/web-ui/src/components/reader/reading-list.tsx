@@ -11,6 +11,7 @@ import { useConfirm } from "@/components/ui/confirm-dialog.tsx";
 import { useReadingShelf } from "./reading-shelf-provider.tsx";
 import { ReadingShelfTransfer } from "./reading-shelf-transfer.tsx";
 import { ReadingShelfInsights } from "./reading-shelf-insights.tsx";
+import { CommonplaceBook } from "./commonplace-book.tsx";
 
 const PAGE_SIZE = 20;
 
@@ -190,6 +191,7 @@ export function ReadingListPage({ locale }: { locale: Locale }) {
         </nav> : null}
       </section>
       {feedback ? <p role={failed ? "alert" : "status"}>{feedback}</p> : null}
+      <CommonplaceBook locale={locale} shelfEntries={snapshot.entries} />
       <ReadingShelfTransfer locale={locale} />
       <button type="button" className="nw-btn" disabled={!ready || snapshot.entries.length + snapshot.invalid === 0} onClick={event => void clearAll(event.currentTarget)}>{copy.clear}</button>
       {dialog}
