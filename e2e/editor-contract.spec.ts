@@ -627,6 +627,10 @@ test("the formatting controls are named for a screen reader and answer the keybo
   await page.keyboard.down("Shift");
   await page.keyboard.press("End");
   await page.keyboard.up("Shift");
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString() ?? ""))
+    .toBe("这一行要被加粗。");
+  await expect(page.locator(".nw-floating-toolbar")).toBeVisible();
   const bold = toolbar.getByRole("button", { name: "粗体 B", exact: true });
   await bold.focus();
   await expect(bold).toBeFocused();

@@ -296,13 +296,15 @@ test("an uncertain reply protects navigation and reload; same-key confirmation r
     ).toHaveCount(1);
     expect(keys).toHaveLength(2);
     expect(keys[1]).toBe(keys[0]);
-    expect(
-      await page.evaluate(() => {
-        const event = new Event("beforeunload", { cancelable: true });
-        window.dispatchEvent(event);
-        return event.defaultPrevented;
-      }),
-    ).toBe(false);
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const event = new Event("beforeunload", { cancelable: true });
+          window.dispatchEvent(event);
+          return event.defaultPrevented;
+        }),
+      )
+      .toBe(false);
     await page.getByRole("link", { name: /返回收件箱/ }).click();
     await expect(page).toHaveURL(`${origin}/messages`);
     await expect(
