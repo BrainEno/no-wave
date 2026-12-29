@@ -14,6 +14,7 @@
  */
 
 import type { ArticleContentBlock, ArticleView, Locale } from "../content.ts";
+import { blockInlineRuns, blockItemInlines, inlineSegments, type InlineRun } from "../content-inline.ts";
 import { buildEpubPackage, type BuiltEpubPackage } from "../publishing/epub-builder.ts";
 import type {
   IssueEntryInput,
@@ -21,7 +22,14 @@ import type {
   LiterarySectionKind,
 } from "../publishing/issue-curation.ts";
 import { readingMinutes, textLength } from "../reading.ts";
-import { extractLiteraryFootnotes, type ResolvedFootnote } from "./literary-footnotes.ts";
+import {
+  buildFootnoteNumberMap,
+  extractLiteraryFootnotes,
+  rewriteTextFootnotesToMarkdown,
+  tokenizeTextWithFootnotes,
+  type FootnoteTextSegment,
+  type ResolvedFootnote,
+} from "./literary-footnotes.ts";
 
 export interface OfflineEditionOptions {
   readonly siteOrigin?: string;
@@ -131,22 +139,53 @@ function normalizeIsoDate(raw: string | undefined): string {
   return new Date(parsed).toISOString().slice(0, 10);
 }
 
-function flattenBlocksToEpubParagraphs(blocks: readonly ArticleContentBlock[]): string[] {
+function rewriteTextRespectingInlines(
+  plainText: string,
+  runs: readonly InlineRun[],
+  numberByKey: ReadonlyMap<string, number>,
+): string {
+  if (numberByKey.size === 0 || !plainText) return plainText;
+  if (runs.length === 0) return rewriteTextFootnotesToMarkdown(plainText, numberByKey);
+  return inlineSegments(runs)
+    .map((seg) =>
+      seg.kind === "text" && !seg.marks.includes("code")
+        ? rewriteTextFootnotesToMarkdown(seg.text, numberByKey)
+        : seg.text,
+    )
+    .join("");
+}
+
+function flattenBlocksToEpubParagraphs(
+  blocks: readonly ArticleContentBlock[],
+  numberByKey: ReadonlyMap<string, number>,
+): string[] {
   const paragraphs: string[] = [];
   for (const block of blocks) {
     switch (block.type) {
       case "paragraph": {
-        const text = block.text.trim();
+        const text = rewriteTextRespectingInlines(
+          block.text,
+          blockInlineRuns(block.inlines),
+          numberByKey,
+        ).trim();
         if (text) paragraphs.push(text);
         break;
       }
       case "heading": {
-        const text = block.text.trim();
+        const text = rewriteTextRespectingInlines(
+          block.text,
+          blockInlineRuns(block.inlines),
+          numberByKey,
+        ).trim();
         if (text) paragraphs.push(text);
         break;
       }
       case "quote": {
-        const q = block.text.trim();
+        const q = rewriteTextRespectingInlines(
+          block.text,
+          blockInlineRuns(block.inlines),
+          numberByKey,
+        ).trim();
         if (q) {
           const line = block.attribution ? `“${q}” — ${block.attribution.trim()}` : `“${q}”`;
           paragraphs.push(line);
@@ -154,8 +193,14 @@ function flattenBlocksToEpubParagraphs(blocks: readonly ArticleContentBlock[]): 
         break;
       }
       case "list": {
+        const itemRuns = blockItemInlines(block.itemInlines);
         for (let i = 0; i < block.items.length; i += 1) {
-          const item = block.items[i]?.trim();
+          const rawItem = block.items[i] ?? "";
+          const item = rewriteTextRespectingInlines(
+            rawItem,
+            itemRuns[i] ?? [],
+            numberByKey,
+          ).trim();
           if (!item) continue;
           const prefix = block.ordered ? `${i + 1}. ` : "• ";
           paragraphs.push(`${prefix}${item}`);
@@ -168,7 +213,10 @@ function flattenBlocksToEpubParagraphs(blocks: readonly ArticleContentBlock[]): 
         break;
       }
       case "image": {
-        const caption = (block.caption || block.alt || "").trim();
+        const rawCaption = block.caption
+          ? rewriteTextFootnotesToMarkdown(block.caption, numberByKey)
+          : block.alt || "";
+        const caption = rawCaption.trim();
         if (caption) paragraphs.push(`[${caption}]`);
         break;
       }
@@ -189,6 +237,8 @@ export function buildArticleEpubEdition(
   const extracted = includeFootnotes
     ? extractLiteraryFootnotes(article.contentBlocks)
     : { bodyBlocks: article.contentBlocks, footnotes: [] as readonly ResolvedFootnote[] };
+  const referencedFootnotes = extracted.footnotes.filter((fn) => fn.refIds.length > 0);
+  const numberByKey = buildFootnoteNumberMap(extracted.footnotes, { referencedOnly: true });
 
   const wordCount = textLength(article.contentBlocks, article.locale);
   const minutes = readingMinutes(wordCount, article.locale);
@@ -215,8 +265,8 @@ export function buildArticleEpubEdition(
     wordCount,
     readingMinutes: minutes,
     tags: article.tags,
-    paragraphs: flattenBlocksToEpubParagraphs(extracted.bodyBlocks),
-    footnotes: extracted.footnotes.map((fn) => ({
+    paragraphs: flattenBlocksToEpubParagraphs(extracted.bodyBlocks, numberByKey),
+    footnotes: referencedFootnotes.map((fn) => ({
       id: String(fn.number),
       text: fn.text,
     })),
@@ -257,36 +307,99 @@ export function buildArticleEpubEdition(
     pkg,
     wordCount,
     readingMinutes: minutes,
-    footnoteCount: extracted.footnotes.length,
+    footnoteCount: referencedFootnotes.length,
   };
 }
 
-function renderBlockToHtml(block: ArticleContentBlock): string {
+interface HtmlFootnoteContext {
+  readonly numberByKey: ReadonlyMap<string, number>;
+  readonly refCounter: Map<number, number>;
+  readonly jumpLabel: (n: number) => string;
+}
+
+function renderHtmlTextWithFootnotes(text: string, fnCtx?: HtmlFootnoteContext): string {
+  if (!fnCtx || fnCtx.numberByKey.size === 0 || !text) return escapeHtml(text);
+  const tokens = tokenizeTextWithFootnotes(text, fnCtx.numberByKey, fnCtx.refCounter);
+  return tokens
+    .map((tok) => {
+      if (tok.kind === "ref" && tok.footnoteNumber && tok.footnoteAnchorId && tok.refAnchorId) {
+        return `<sup class="fn-sup"><a id="${escapeHtml(tok.refAnchorId)}" href="#${escapeHtml(tok.footnoteAnchorId)}" class="fn-ref" aria-label="${escapeHtml(fnCtx.jumpLabel(tok.footnoteNumber))}">${tok.footnoteNumber}</a></sup>`;
+      }
+      return escapeHtml(tok.value);
+    })
+    .join("");
+}
+
+function renderHtmlBlockText(
+  plainText: string,
+  runs: readonly InlineRun[],
+  fnCtx?: HtmlFootnoteContext,
+): string {
+  if (runs.length === 0) return renderHtmlTextWithFootnotes(plainText, fnCtx);
+  return inlineSegments(runs)
+    .map((seg) => {
+      if (seg.kind === "link") {
+        const safeHref = sanitizeOfflineUrl(seg.href);
+        const inner = escapeHtml(seg.text);
+        return safeHref
+          ? `<a href="${escapeHtml(safeHref)}" rel="noopener noreferrer" target="_blank">${inner}</a>`
+          : inner;
+      }
+      const rendered = seg.marks.includes("code")
+        ? `<code>${escapeHtml(seg.text)}</code>`
+        : renderHtmlTextWithFootnotes(seg.text, fnCtx);
+      return seg.marks.reduceRight((acc, mark) => {
+        switch (mark) {
+          case "bold": return `<strong>${acc}</strong>`;
+          case "italic": return `<em>${acc}</em>`;
+          case "underline": return `<u>${acc}</u>`;
+          case "strikethrough": return `<s>${acc}</s>`;
+          case "code": return acc;
+        }
+      }, rendered);
+    })
+    .join("");
+}
+
+function renderFootnoteSegmentsHtml(segments: readonly FootnoteTextSegment[]): string {
+  return segments
+    .map((seg) =>
+      seg.kind === "link"
+        ? `<a href="${escapeHtml(seg.href)}" rel="noopener noreferrer" target="_blank">${escapeHtml(seg.label)}</a>`
+        : escapeHtml(seg.value),
+    )
+    .join("");
+}
+
+function renderBlockToHtml(block: ArticleContentBlock, fnCtx?: HtmlFootnoteContext): string {
   switch (block.type) {
     case "paragraph":
-      return `<p>${escapeHtml(block.text)}</p>`;
+      return `<p>${renderHtmlBlockText(block.text, blockInlineRuns(block.inlines), fnCtx)}</p>`;
     case "heading": {
       const level = block.level === 2 ? "h2" : block.level === 3 ? "h3" : "h4";
       const idAttr = block.anchor ? ` id="${escapeHtml(block.anchor)}"` : "";
-      return `<${level}${idAttr}>${escapeHtml(block.text)}</${level}>`;
+      return `<${level}${idAttr}>${renderHtmlBlockText(block.text, blockInlineRuns(block.inlines), fnCtx)}</${level}>`;
     }
     case "quote": {
       const cite = block.attribution
         ? `\n  <footer>— ${escapeHtml(block.attribution)}</footer>`
         : "";
-      return `<blockquote>\n  <p>${escapeHtml(block.text)}</p>${cite}\n</blockquote>`;
+      return `<blockquote>\n  <p>${renderHtmlBlockText(block.text, blockInlineRuns(block.inlines), fnCtx)}</p>${cite}\n</blockquote>`;
     }
     case "list": {
       const tag = block.ordered ? "ol" : "ul";
-      const items = block.items.map((item) => `  <li>${escapeHtml(item)}</li>`).join("\n");
+      const itemRuns = blockItemInlines(block.itemInlines);
+      const items = block.items
+        .map((item, idx) => `  <li>${renderHtmlBlockText(item, itemRuns[idx] ?? [], fnCtx)}</li>`)
+        .join("\n");
       return `<${tag}>\n${items}\n</${tag}>`;
     }
     case "image": {
       const safeSrc = sanitizeOfflineUrl(block.src);
       if (!safeSrc) {
-        return block.caption ? `<p class="caption">${escapeHtml(block.caption)}</p>` : "";
+        return block.caption ? `<p class="caption">${renderHtmlTextWithFootnotes(block.caption, fnCtx)}</p>` : "";
       }
-      const cap = block.caption ? `\n  <figcaption>${escapeHtml(block.caption)}</figcaption>` : "";
+      const cap = block.caption ? `\n  <figcaption>${renderHtmlTextWithFootnotes(block.caption, fnCtx)}</figcaption>` : "";
       return `<figure>\n  <img src="${escapeHtml(safeSrc)}" alt="${escapeHtml(block.alt)}" />${cap}\n</figure>`;
     }
     case "code":
@@ -306,6 +419,8 @@ export function buildPrintableHtmlEdition(
   const extracted = includeFootnotes
     ? extractLiteraryFootnotes(article.contentBlocks)
     : { bodyBlocks: article.contentBlocks, footnotes: [] as readonly ResolvedFootnote[] };
+  const referencedFootnotes = extracted.footnotes.filter((fn) => fn.refIds.length > 0);
+  const numberByKey = buildFootnoteNumberMap(extracted.footnotes, { referencedOnly: true });
 
   const wordCount = textLength(article.contentBlocks, article.locale);
   const minutes = readingMinutes(wordCount, article.locale);
@@ -315,20 +430,40 @@ export function buildPrintableHtmlEdition(
   const isPoetry = article.workType === "poetry";
   const zh = article.locale === "zh-CN";
 
+  const fnCtx: HtmlFootnoteContext | undefined =
+    referencedFootnotes.length > 0
+      ? {
+          numberByKey,
+          refCounter: new Map<number, number>(),
+          jumpLabel: (n) => (zh ? `注释 ${n}` : `Footnote ${n}`),
+        }
+      : undefined;
+
   const bodyHtml = extracted.bodyBlocks
-    .map(renderBlockToHtml)
+    .map((block) => renderBlockToHtml(block, fnCtx))
     .filter(Boolean)
     .join("\n      ");
 
+  const backLabel = zh ? "返回正文" : "Back to text";
   const footnotesHtml =
-    extracted.footnotes.length > 0
+    referencedFootnotes.length > 0
       ? [
           `      <section class="footnotes" aria-label="${zh ? "注释" : "Notes"}">`,
           `        <h2>${zh ? "注释" : "Notes"}</h2>`,
           `        <ol>`,
-          ...extracted.footnotes.map(
-            (fn) => `          <li id="${escapeHtml(fn.anchorId)}">${escapeHtml(fn.text)}</li>`,
-          ),
+          ...referencedFootnotes.map((fn) => {
+            const backlinks =
+              fn.refIds.length > 0
+                ? " " +
+                  fn.refIds
+                    .map(
+                      (refId) =>
+                        `<a class="fn-back" href="#${escapeHtml(refId)}" aria-label="${escapeHtml(backLabel)}">↩</a>`,
+                    )
+                    .join(" ")
+                : "";
+            return `          <li id="${escapeHtml(fn.anchorId)}">${renderFootnoteSegmentsHtml(fn.segments)}${backlinks}</li>`;
+          }),
           `        </ol>`,
           `      </section>`,
         ].join("\n")
@@ -364,6 +499,9 @@ export function buildPrintableHtmlEdition(
     "    figcaption { font-size: 0.85rem; color: #5b554c; margin-top: 0.5rem; }",
     "    .footnotes { margin-top: 2.5rem; padding-top: 1.2rem; border-top: 1px solid #d7d0c4; font-size: 0.9rem; }",
     "    .footnotes h2 { font-size: 1rem; letter-spacing: 0.08em; text-transform: uppercase; color: #5b554c; }",
+    "    .fn-sup { font-size: 0.75em; line-height: 0; }",
+    "    .fn-ref, .fn-back { color: #7a261a; text-decoration: none; padding: 0 0.12rem; }",
+    "    .fn-back { margin-left: 0.35rem; }",
     "    .colophon { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid #d7d0c4; font-family: system-ui, sans-serif; font-size: 0.8rem; color: #5b554c; }",
     "    @media print { body { background: #fff; padding: 0; } }",
     "  </style>",
@@ -397,7 +535,7 @@ export function buildPrintableHtmlEdition(
     content: html,
     wordCount,
     readingMinutes: minutes,
-    footnoteCount: extracted.footnotes.length,
+    footnoteCount: referencedFootnotes.length,
   };
 }
 
@@ -417,6 +555,8 @@ export function buildCleanLiteraryMarkdown(
   const extracted = includeFootnotes
     ? extractLiteraryFootnotes(article.contentBlocks)
     : { bodyBlocks: article.contentBlocks, footnotes: [] as readonly ResolvedFootnote[] };
+  const referencedFootnotes = extracted.footnotes.filter((fn) => fn.refIds.length > 0);
+  const numberByKey = buildFootnoteNumberMap(extracted.footnotes, { referencedOnly: true });
 
   const wordCount = textLength(article.contentBlocks, article.locale);
   const minutes = readingMinutes(wordCount, article.locale);
@@ -454,15 +594,28 @@ export function buildCleanLiteraryMarkdown(
   for (const block of extracted.bodyBlocks) {
     switch (block.type) {
       case "paragraph":
-        lines.push(block.text, "");
+        lines.push(
+          rewriteTextRespectingInlines(block.text, blockInlineRuns(block.inlines), numberByKey),
+          "",
+        );
         break;
       case "heading": {
         const hashes = "#".repeat(Math.min(4, Math.max(2, block.level)));
-        lines.push(`${hashes} ${block.text}`, "");
+        const text = rewriteTextRespectingInlines(
+          block.text,
+          blockInlineRuns(block.inlines),
+          numberByKey,
+        );
+        lines.push(`${hashes} ${text}`, "");
         break;
       }
       case "quote": {
-        const quoted = block.text
+        const rewritten = rewriteTextRespectingInlines(
+          block.text,
+          blockInlineRuns(block.inlines),
+          numberByKey,
+        );
+        const quoted = rewritten
           .split(/\r?\n/)
           .map((l) => `> ${l}`)
           .join("\n");
@@ -474,8 +627,10 @@ export function buildCleanLiteraryMarkdown(
         break;
       }
       case "list": {
+        const itemRuns = blockItemInlines(block.itemInlines);
         block.items.forEach((item, idx) => {
-          lines.push(block.ordered ? `${idx + 1}. ${item}` : `- ${item}`);
+          const rewritten = rewriteTextRespectingInlines(item, itemRuns[idx] ?? [], numberByKey);
+          lines.push(block.ordered ? `${idx + 1}. ${rewritten}` : `- ${rewritten}`);
         });
         lines.push("");
         break;
@@ -485,7 +640,8 @@ export function buildCleanLiteraryMarkdown(
         if (safeSrc) {
           lines.push(`![${block.alt.replace(/[\[\]]/g, "")}](${safeSrc})`);
           if (block.caption?.trim()) {
-            lines.push(`*${block.caption.trim()}*`);
+            const cap = rewriteTextFootnotesToMarkdown(block.caption.trim(), numberByKey);
+            lines.push(`*${cap}*`);
           }
           lines.push("");
         }
@@ -497,8 +653,8 @@ export function buildCleanLiteraryMarkdown(
     }
   }
 
-  if (extracted.footnotes.length > 0) {
-    for (const fn of extracted.footnotes) {
+  if (referencedFootnotes.length > 0) {
+    for (const fn of referencedFootnotes) {
       lines.push(`[^${fn.number}]: ${fn.text}`);
     }
     lines.push("");
@@ -510,6 +666,6 @@ export function buildCleanLiteraryMarkdown(
     content: lines.join("\n"),
     wordCount,
     readingMinutes: minutes,
-    footnoteCount: extracted.footnotes.length,
+    footnoteCount: referencedFootnotes.length,
   };
 }

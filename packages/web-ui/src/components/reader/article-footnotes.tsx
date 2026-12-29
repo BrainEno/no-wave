@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Locale } from "@/lib/content.ts";
 import { literaryFootnotesCopy } from "@/lib/reader/literary-footnotes-copy.ts";
 import type { FootnoteTextSegment, ResolvedFootnote } from "@/lib/reader/literary-footnotes.ts";
@@ -33,6 +33,22 @@ export function ArticleFootnotes({ footnotes, locale }: ArticleFootnotesProps) {
   const copy = literaryFootnotesCopy(locale);
   const [expanded, setExpanded] = useState(true);
   const [activeNoteNumber, setActiveNoteNumber] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncHash = () => {
+      const match = /^#fn-(\d+)$/.exec(window.location.hash);
+      if (!match?.[1]) return;
+      const num = Number.parseInt(match[1], 10);
+      if (Number.isFinite(num)) {
+        setExpanded(true);
+        setActiveNoteNumber(num);
+      }
+    };
+    syncHash();
+    window.addEventListener("hashchange", syncHash);
+    return () => window.removeEventListener("hashchange", syncHash);
+  }, []);
 
   if (footnotes.length === 0) return null;
 

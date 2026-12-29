@@ -17,6 +17,7 @@
  */
 
 import type { ArticleContentBlock } from "../content.ts";
+import { blockInlineRuns, blockItemInlines, inlineSegments } from "../content-inline.ts";
 
 export type FootnoteTextSegment =
   | { readonly kind: "text"; readonly value: string }
@@ -172,18 +173,76 @@ export function tokenizeTextWithFootnotes(
   return tokens;
 }
 
-function blockPlainText(block: ArticleContentBlock): string {
+/**
+ * Builds the canonical `key -> 1..N` lookup map from resolved footnotes.
+ * Set `referencedOnly: true` when an output format (such as Markdown) must
+ * omit unused definitions that have zero inline references.
+ */
+export function buildFootnoteNumberMap(
+  footnotes: readonly ResolvedFootnote[],
+  options: { readonly referencedOnly?: boolean } = {},
+): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const fn of footnotes) {
+    if (options.referencedOnly && fn.refIds.length === 0) continue;
+    map.set(fn.key, fn.number);
+  }
+  return map;
+}
+
+/**
+ * Rewrites resolved inline footnote markers (`[^key]`, `[注1]`, `[註1]`) into
+ * canonical Markdown `[^N]` syntax using the shared canonical number map.
+ */
+export function rewriteTextFootnotesToMarkdown(
+  text: string,
+  numberByKey: ReadonlyMap<string, number>,
+): string {
+  if (numberByKey.size === 0 || !text) return text;
+  const tokens = tokenizeTextWithFootnotes(text, numberByKey, new Map<number, number>());
+  return tokens
+    .map((tok) => (tok.kind === "ref" && tok.footnoteNumber ? `[^${tok.footnoteNumber}]` : tok.value))
+    .join("");
+}
+
+/**
+ * Extracts text slices eligible for footnote resolution from any Content Contract v1 block.
+ * Mirrors `<InlineRuns>` rules: inline `link` segments and `code`-marked runs are skipped so
+ * renderers never emit nested `<a>` tags or mutate inline code literals, and `refIds` stay
+ * 1-to-1 with rendered DOM anchors.
+ */
+export function extractEligibleFootnoteTexts(block: ArticleContentBlock): string[] {
   switch (block.type) {
     case "paragraph":
     case "heading":
-    case "quote":
-      return block.text;
-    case "list":
-      return block.items.join("\n");
+    case "quote": {
+      const runs = blockInlineRuns(block.inlines);
+      if (runs.length === 0) return [block.text];
+      return inlineSegments(runs)
+        .filter((seg) => seg.kind === "text" && !seg.marks.includes("code"))
+        .map((seg) => seg.text);
+    }
+    case "list": {
+      const itemRuns = blockItemInlines(block.itemInlines);
+      const texts: string[] = [];
+      for (let i = 0; i < block.items.length; i += 1) {
+        const runs = itemRuns[i] ?? [];
+        if (runs.length === 0) {
+          texts.push(block.items[i] ?? "");
+        } else {
+          for (const seg of inlineSegments(runs)) {
+            if (seg.kind === "text" && !seg.marks.includes("code")) {
+              texts.push(seg.text);
+            }
+          }
+        }
+      }
+      return texts;
+    }
     case "image":
-      return block.caption ?? "";
+      return block.caption ? [block.caption] : [];
     case "code":
-      return "";
+      return [];
   }
 }
 
@@ -223,15 +282,16 @@ export function extractLiteraryFootnotes(
   if (definitions.size === 0) {
     for (const block of blocks) {
       if (block.type === "code") continue;
-      const text = blockPlainText(block);
-      INLINE_REF_RE.lastIndex = 0;
-      let m: RegExpExecArray | null;
-      while ((m = INLINE_REF_RE.exec(text)) !== null) {
-        diagnostics.push({
-          code: "orphan_reference",
-          key: normalizeKey(m[1], m[2]),
-          blockId: block.id,
-        });
+      for (const text of extractEligibleFootnoteTexts(block)) {
+        INLINE_REF_RE.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = INLINE_REF_RE.exec(text)) !== null) {
+          diagnostics.push({
+            code: "orphan_reference",
+            key: normalizeKey(m[1], m[2]),
+            blockId: block.id,
+          });
+        }
       }
     }
     return {
@@ -252,32 +312,33 @@ export function extractLiteraryFootnotes(
 
   for (const block of bodyBlocks) {
     if (block.type === "code") continue;
-    const text = blockPlainText(block);
-    INLINE_REF_RE.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = INLINE_REF_RE.exec(text)) !== null) {
-      const key = normalizeKey(m[1], m[2]);
-      if (!definitions.has(key)) {
-        diagnostics.push({
-          code: "orphan_reference",
-          key,
-          blockId: block.id,
-        });
-        continue;
-      }
-      let num = keyToNumber.get(key);
-      if (!num) {
-        orderKeys.push(key);
-        num = orderKeys.length;
-        keyToNumber.set(key, num);
-        keyToRefIds.set(key, []);
-        keyToBlockIds.set(key, []);
-      }
-      const refs = keyToRefIds.get(key)!;
-      refs.push(`fn-ref-${num}-${refs.length + 1}`);
-      const blockIds = keyToBlockIds.get(key)!;
-      if (!blockIds.includes(block.id)) {
-        blockIds.push(block.id);
+    for (const text of extractEligibleFootnoteTexts(block)) {
+      INLINE_REF_RE.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = INLINE_REF_RE.exec(text)) !== null) {
+        const key = normalizeKey(m[1], m[2]);
+        if (!definitions.has(key)) {
+          diagnostics.push({
+            code: "orphan_reference",
+            key,
+            blockId: block.id,
+          });
+          continue;
+        }
+        let num = keyToNumber.get(key);
+        if (!num) {
+          orderKeys.push(key);
+          num = orderKeys.length;
+          keyToNumber.set(key, num);
+          keyToRefIds.set(key, []);
+          keyToBlockIds.set(key, []);
+        }
+        const refs = keyToRefIds.get(key)!;
+        refs.push(`fn-ref-${num}-${refs.length + 1}`);
+        const blockIds = keyToBlockIds.get(key)!;
+        if (!blockIds.includes(block.id)) {
+          blockIds.push(block.id);
+        }
       }
     }
   }

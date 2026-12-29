@@ -123,3 +123,73 @@ test("buildOfflineEditionFilename and sanitizeOfflineUrl harden edge inputs", ()
   assert.equal(sanitizeOfflineUrl("data:text/html,<script>1</script>"), null);
   assert.equal(sanitizeOfflineUrl("https://nowave.press/pic.webp"), "https://nowave.press/pic.webp");
 });
+
+test("EPUB, HTML, and Markdown exports share canonical footnote numbering, inline links, backlinks, and zero orphan definitions", () => {
+  const article = makeSampleArticle({
+    contentBlocks: [
+      { id: "h1", type: "heading", level: 2, text: "一、潮汐表[^tide]", anchor: "tide-table" },
+      {
+        id: "p1",
+        type: "paragraph",
+        text: "清晨五点，防波堤上的雾灯仍在闪烁[注1]，详见[^tide]。",
+        inlines: [
+          { text: "清晨五点，防波堤上的雾灯仍在闪烁[注1]，", marks: ["bold"] },
+          { text: "详见[^tide]。" },
+        ],
+      },
+      { id: "q1", type: "quote", text: "引文再证[注1]。", attribution: "老引水员" },
+      { id: "l1", type: "list", ordered: false, items: ["清单项[^list-note]"] },
+      { id: "c1", type: "code", language: "ts", code: "const marker = '[^tide]';" },
+      { id: "fn-a", type: "paragraph", text: "[注1]：见《东海航道志》1987年修订本。" },
+      { id: "fn-b", type: "paragraph", text: "[^tide]: 港口潮汐观测记录，见 https://example.org/tide。" },
+      { id: "fn-c", type: "paragraph", text: "[^list-note]: 列表注释内容。" },
+      { id: "fn-unused", type: "paragraph", text: "[^unused]: 未被引用的定义不应出现在导出中。" },
+    ],
+  });
+
+  // 1. EPUB 3.3 verification
+  const epub = buildArticleEpubEdition(article, { siteOrigin: "https://nowave.press" });
+  assert.equal(epub.footnoteCount, 3, "unused definition must not be counted in EPUB");
+  const report = validateEpubArchive(epub.archiveBytes);
+  assert.equal(report.valid, true, `Expected valid EPUB, got issues: ${JSON.stringify(report.issues)}`);
+  const chapterEntry = epub.pkg.files.find((e) => e.path.startsWith("OEBPS/ch-"));
+  assert.ok(chapterEntry, "chapter XHTML should exist in EPUB package");
+  const chapterXml = chapterEntry.content;
+  assert.ok(chapterXml.includes('epub:type="noteref" id="fn-ref-1-1" href="#fn-1"'));
+  assert.ok(chapterXml.includes('epub:type="noteref" id="fn-ref-1-2" href="#fn-1"'));
+  assert.ok(chapterXml.includes('epub:type="noteref" id="fn-ref-2-1" href="#fn-2"'));
+  assert.ok(chapterXml.includes('epub:type="noteref" id="fn-ref-2-2" href="#fn-2"'));
+  assert.ok(chapterXml.includes('epub:type="noteref" id="fn-ref-3-1" href="#fn-3"'));
+  assert.ok(chapterXml.includes('<li id="fn-1" epub:type="footnote">'));
+  assert.ok(chapterXml.includes('href="#fn-ref-1-1"') && chapterXml.includes('href="#fn-ref-1-2"'));
+  assert.ok(!chapterXml.includes("未被引用的定义不应出现在导出中"));
+
+  // 2. HTML5 print-ready edition verification
+  const html = buildPrintableHtmlEdition(article);
+  assert.equal(html.footnoteCount, 3);
+  assert.ok(html.content.includes("@page { size: A4;"));
+  assert.ok(html.content.includes('id="fn-ref-1-1" href="#fn-1"'));
+  assert.ok(html.content.includes('id="fn-ref-1-2" href="#fn-1"'));
+  assert.ok(html.content.includes('id="fn-ref-2-1" href="#fn-2"'));
+  assert.ok(html.content.includes('id="fn-ref-2-2" href="#fn-2"'));
+  assert.ok(html.content.includes('id="fn-ref-3-1" href="#fn-3"'));
+  assert.ok(html.content.includes('<li id="fn-1">'));
+  assert.ok(html.content.includes('class="fn-back" href="#fn-ref-1-1"'));
+  assert.ok(html.content.includes('class="fn-back" href="#fn-ref-1-2"'));
+  assert.ok(html.content.includes('<pre><code>const marker = &#39;[^tide]&#39;;</code></pre>'));
+  assert.ok(!html.content.includes("未被引用的定义不应出现在导出中"));
+
+  // 3. Markdown edition verification (Obsidian / Logseq / Pandoc compatible)
+  const md = buildCleanLiteraryMarkdown(article);
+  assert.equal(md.footnoteCount, 3);
+  assert.ok(md.content.includes("## 一、潮汐表[^1]"));
+  assert.ok(md.content.includes("清晨五点，防波堤上的雾灯仍在闪烁[^2]，详见[^1]。"));
+  assert.ok(md.content.includes("> 引文再证[^2]。"));
+  assert.ok(md.content.includes("- 清单项[^3]"));
+  assert.ok(md.content.includes("const marker = '[^tide]';"), "code block must stay literal");
+  assert.ok(md.content.includes("[^1]: 港口潮汐观测记录，见 https://example.org/tide。"));
+  assert.ok(md.content.includes("[^2]: 见《东海航道志》1987年修订本。"));
+  assert.ok(md.content.includes("[^3]: 列表注释内容。"));
+  assert.ok(!md.content.includes("[^unused]"), "unused definition must not be emitted in Markdown");
+  assert.ok(!md.content.includes("[^4]:"), "no extra definition without inline reference");
+});
