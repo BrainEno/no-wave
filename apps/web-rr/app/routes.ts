@@ -98,6 +98,7 @@ export default [
   route("write/insights", "routes/write.insights.tsx"),
   route("write/issues", "routes/write.issues.tsx"),
   route("write/proofread", "routes/write.proofread.tsx"),
+  route("write/craft", "routes/write.craft.tsx"),
   route("write/newsletter", "routes/write.newsletter.tsx"),
   route("write/submissions", "routes/write.submissions.tsx"),
   route("write/translate", "routes/write.translate.tsx"),

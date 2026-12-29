@@ -7,6 +7,11 @@
  */
 export const DEEP_WRITING_TOOLS = [
   {
+    href: "/write/craft",
+    label: "文学创作工坊",
+    hint: "叙事分场与伏笔审计、文体节奏诊断、多分支快照时光机与期刊标准投稿编纂",
+  },
+  {
     href: "/write/insights",
     label: "创作洞察",
     hint: "作品产能、多语对照、发稿体检与连载辑录",

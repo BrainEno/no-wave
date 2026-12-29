@@ -1,0 +1,345 @@
+/* Local-first Literary Authoring Craft Studio (/write/craft) */
+
+.nw-craft-studio {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding-bottom: var(--space-12);
+}
+
+.nw-craft-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: var(--space-4);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.nw-craft-eyebrow {
+  font-family: var(--f-mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+  margin: 0 0 var(--space-1);
+}
+
+.nw-craft-title {
+  font-family: var(--f-zh);
+  font-size: clamp(1.75rem, 3vw, 2.35rem);
+  font-weight: 600;
+  line-height: 1.2;
+  margin: 0 0 var(--space-2);
+}
+
+.nw-craft-lead {
+  color: var(--t2);
+  max-width: 66ch;
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.nw-craft-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.nw-craft-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--field);
+  color: var(--ink);
+  font-size: 0.875rem;
+  line-height: 1.25;
+  transition: background-color 0.15s var(--ease-out), border-color 0.15s var(--ease-out);
+}
+
+.nw-craft-btn:hover {
+  background: var(--wash);
+  border-color: var(--ink);
+}
+
+.nw-craft-btn--primary {
+  background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
+}
+
+.nw-craft-btn--primary:hover {
+  background: var(--accent-text);
+  border-color: var(--accent-text);
+  color: var(--paper);
+}
+
+.nw-craft-btn--danger {
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.nw-craft-btn--sm {
+  padding: var(--space-1) var(--space-2);
+  font-size: 0.8rem;
+}
+
+.nw-craft-buffer-card,
+.nw-craft-panel {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper-2);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.nw-craft-buffer-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.nw-craft-field-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: flex-end;
+}
+
+.nw-craft-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1 1 180px;
+}
+
+.nw-craft-label {
+  font-size: 0.82rem;
+  color: var(--t2);
+  font-weight: 500;
+}
+
+.nw-craft-input,
+.nw-craft-select,
+.nw-craft-textarea {
+  width: 100%;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--field);
+  color: var(--ink);
+  padding: var(--space-2) var(--space-3);
+  font-size: 0.92rem;
+}
+
+.nw-craft-textarea {
+  font-family: var(--f-zh);
+  line-height: 1.75;
+  min-height: 210px;
+  resize: vertical;
+}
+
+.nw-craft-textarea--compact {
+  min-height: 84px;
+}
+
+.nw-craft-stats-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: var(--space-2);
+}
+
+.nw-craft-stat {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  padding: var(--space-2) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.nw-craft-stat-label {
+  font-size: 0.76rem;
+  color: var(--t2);
+}
+
+.nw-craft-stat-value {
+  font-family: var(--f-mono);
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.nw-craft-tabs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: var(--space-2);
+}
+
+.nw-craft-tab {
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  transition: border-color 0.15s var(--ease-out), background-color 0.15s var(--ease-out);
+}
+
+.nw-craft-tab[aria-selected="true"] {
+  border-color: var(--ink);
+  background: var(--wash);
+}
+
+.nw-craft-tab-title {
+  font-weight: 600;
+  font-size: 0.94rem;
+}
+
+.nw-craft-tab-hint {
+  font-size: 0.78rem;
+  color: var(--t2);
+}
+
+.nw-craft-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.nw-craft-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.nw-craft-section-title {
+  font-family: var(--f-zh);
+  font-size: 1.15rem;
+  font-weight: 600;
+  margin: 0;
+}
+
+.nw-craft-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nw-craft-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.nw-craft-card--warn {
+  border-left: 3px solid var(--or);
+}
+
+.nw-craft-card--error {
+  border-left: 3px solid var(--red);
+}
+
+.nw-craft-card--ok {
+  border-left: 3px solid var(--ok);
+}
+
+.nw-craft-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  font-family: var(--f-mono);
+  font-size: 0.74rem;
+  border: 1px solid var(--line-2);
+  background: var(--paper-2);
+}
+
+.nw-craft-badge--high,
+.nw-craft-badge--error {
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.nw-craft-badge--ok {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.nw-craft-progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent-text);
+}
+
+.nw-craft-diff-hunk {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.nw-craft-diff-span--added {
+  background: color-mix(in srgb, var(--ok) 22%, transparent);
+  padding: 0 2px;
+}
+
+.nw-craft-diff-span--removed {
+  background: color-mix(in srgb, var(--red) 20%, transparent);
+  text-decoration: line-through;
+  padding: 0 2px;
+}
+
+.nw-craft-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 0.88rem;
+}
+
+.nw-craft-muted {
+  color: var(--t2);
+  font-size: 0.86rem;
+  margin: 0;
+}
+
+.nw-craft-excerpt {
+  font-family: var(--f-zh);
+  font-size: 0.88rem;
+  color: var(--t2);
+  border-left: 2px solid var(--line-2);
+  padding-left: var(--space-2);
+  margin: 0;
+}
+
+.nw-craft-status-banner {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-2);
+  background: var(--wash);
+  font-size: 0.88rem;
+}
